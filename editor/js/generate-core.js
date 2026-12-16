@@ -9041,10 +9041,12 @@
      * under "Port  Vlan  Status  Errors", #966 round 13; or a value that
      * neither starts nor ends where a word of two of the table's rows
      * above it does, or of its one row: a table with no header sized to
-     * its own content, #966 round 14). A value after a tab-separated cell
-     * that ends at or past the tab stop after its start, one tab between
-     * them, is pushed one tab stop right, and it and the values after it
-     * are not counted (#966 round 15). The columns are counted block by
+     * its own content, #966 round 14). A value one raw tab after the
+     * value before it (one field break, never an empty cell) that sits
+     * under a column past the one next to that value's column was pushed one
+     * tab stop right by a cell too wide for its column, and it and the
+     * values after it are not counted (#966 round 15). The columns are
+     * counted block by
      * block (one paragraph of one sample): one variable under one column
      * in every row of a block is a reading by position, and is left as it
      * was, even where it sits under another column in another sample or
@@ -9145,19 +9147,20 @@
                 const block = L.sample + '\u0000' + paraOf.get(L);
                 const edges = tableEdges(L, at.H);
                 if (!at2.every(v => edges.has('s' + v.start) || edges.has('e' + v.end))) return;
-                // (A cell that ends at or past the tab stop after its
-                // start, with one tab to the next value, pushes that value
-                // and every one after it one tab stop right: a single raw
-                // tab between two values is one field break, never an
-                // empty cell. Those values are left out of the count,
-                // "Te1/0/48<TAB>LACP<TAB>up" under "Mode Speed MTU Errors",
-                // #966 round 15.)
+                // (One raw tab between two values is one field break,
+                // never an empty cell. So where the value after it sits
+                // under a header column past the one next to the column
+                // of the value before it, a cell too wide for its column ran past
+                // a tab stop and pushed it one tab stop right, and every
+                // value after it with it: "Te1/0/48<TAB>LACP<TAB>up" under
+                // "Mode Speed MTU Errors" puts LACP under MTU. Those values
+                // are left out of the count, #966 round 15.)
                 let pushed = -1;
-                for (let k = 1, prev = spans[0]; k < spans.length && pushed < 0; k++) {
-                    const v = spans[k];
-                    if (!v) continue;
-                    if (prev && L.raw.slice(prev.re, v.rs) === '\t' && prev.end >= (Math.floor(prev.start / 8) + 1) * 8) pushed = k;
-                    prev = v;
+                for (let k = 1, j = 0; k < spans.length && pushed < 0; k++) {
+                    if (!spans[k]) continue;
+                    const prev = spans[j];
+                    if (prev && under[j] !== null && under[k] > under[j] + 1 && L.raw.slice(prev.re, spans[k].rs) === '\t') pushed = k;
+                    j = k;
                 }
                 vars.forEach((p, k) => {
                     if (under[k] === null || (pushed >= 0 && k >= pushed)) return;
