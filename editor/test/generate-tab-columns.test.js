@@ -510,16 +510,12 @@ test('#925.1 a tab-indented line of words in another sample turns the tab readin
 }));
 
 // #966 item 5 (#963 review r963f): a banner "Uptime<tab>3 days" over a
-// table of tab-indented rows under a header indented with spaces. Before
-// #966 the banner turned the tab reading off for the whole input and the
-// table was read silently wrong (port=up, status=10). The tab reading is
-// was kept or dropped a paragraph at a time: the banner's paragraph was
-// read as written and the table kept the reading, read right. A line at
-// the margin is not tab-led, though, and rows at the margin beside
-// tab-led rows were two groups with an unseen row lost (review r968g
-// M2b): where a line that may be a row is tab-led and another is not,
-// the reading is no longer kept a paragraph at a time, and the banner is
-// read as before #925 again (a known limit, below).
+// table of tab-indented rows under a header indented with spaces. The
+// banner turns the tab reading off for the whole input and the table is
+// read wrong (port=up, status=10), as before #966. Rounds 4 to 10b of #966
+// kept the reading a paragraph at a time; that made other inputs silent
+// (review r968i), so the decision is for the whole input again (a known
+// limit, below).
 const BANNER_H = '        Port    Status  Vlan\n';
 const BANNER_ROWS = '\tGi0/1   up      10\n\tGi0/2   down    20\n\tGi0/3   up      30\n';
 
@@ -528,7 +524,7 @@ test('#966.5 a tabbed banner at the margin over a tab-indented table: read as be
     await asBefore(bridge, named(texts), await check(bridge, named(texts)));
 }));
 
-test('#966.5 known limit: a tabbed banner at the margin over a tab-indented table is read wrong, as before #925', { todo: 'a line at the margin beside tab-led rows turns the tab reading off (review r968g M2b)' }, withEngine(async (t, bridge) => {
+test('#966.5 known limit: a tabbed banner at the margin over a tab-indented table is read wrong, as before #925', { todo: 'the tab reading is kept or dropped for the whole input (#963 review r963f, #966 review r968i)' }, withEngine(async (t, bridge) => {
     const texts = ['Uptime\t3 days\n\n' + BANNER_H + BANNER_ROWS];
     const { tpl, r, fail } = await check(bridge, named(texts));
     assert.equal(r.gate1.passed, true, fail);
@@ -633,27 +629,32 @@ test('#966 indents of tabs alone are read as written', withEngine(async (t, brid
     assert.match(tpl, /^\tmtu \{\{/m, tpl);
 }));
 
-// #966 item 5: the tab reading is kept or dropped a paragraph at a time.
-// A tabbed banner it can't place keeps its tabs as written; the table
-// the reading places keeps it.
+// #966 item 5: a tabbed banner the reading can't place, over a table it
+// places. Rounds 4 to 10b of #966 kept the reading a paragraph at a time,
+// the banner read as written and the table read right; that reading made
+// other inputs silent (review r968i M1, M2), so it was taken out: the
+// banner turns the reading off for the whole input, as before #966.
 const MID_BANNER = ['Uptime\t3 days\n\n' + MID['sparse speed and duplex'][0], MID['sparse speed and duplex'][1]];
 
-test('#966.5 a tabbed banner the reading can\x27t place leaves the reading on for the table', withEngine(async (t, bridge) => {
+test('#966.5 a tabbed banner the reading can\x27t place turns the reading off for the table too, as before', withEngine(async (t, bridge) => {
+    await asBefore(bridge, named(MID_BANNER), await check(bridge, named(MID_BANNER)));
+}));
+
+test('#966.5 known limit: a tabbed banner the reading can\x27t place leaves the reading on for the table', { todo: 'the tab reading is kept or dropped for the whole input (review r968i)' }, withEngine(async (t, bridge) => {
     const { tpl, r, fail } = await check(bridge, named(MID_BANNER));
-    assert.equal(tabReading(), 'part', fail);
+    assert.equal(tabReading(), 'on', fail);
     assert.equal(r.gate1.passed, true, fail);
     const bare = await check(bridge, named(MID['sparse speed and duplex']));
     const recs = (await parse(bridge, tpl, MID_BANNER[0])).filter(x => 'fan' in x);
     assert.deepEqual(recs, await parse(bridge, bare.tpl, MID['sparse speed and duplex'][0]), fail);
-    assert.deepEqual((await parse(bridge, tpl, MID_BANNER[0])).filter(x => !('fan' in x)), [{ uptime_days: 3 }], fail);
 }));
 
 // #966 item 5 (review r968f M2): one table indented with eight spaces in
 // two samples and with a tab in the third, a tab inside its rows. Read a
-// paragraph at a time, it was two groups, one per indent, gate 1 passed,
-// and an unseen row (an empty Duplex cell with Errors) was lost. Where a
-// row is indented with a tab and another with spaces alone, a line the
-// reading can't place turns it off for the whole input, as on base: loud.
+// paragraph at a time (#966 rounds 4 to 10b), it was two groups, one per
+// indent, gate 1 passed, and an unseen row (an empty Duplex cell with
+// Errors) was lost. A line the reading can't place turns it off for the
+// whole input, as on base: loud.
 const MIXED_LEAD = [
     '        Cost          Duplex    Speed           Errors\n        xxxxxxe17     trunk\tno-shut     \t287\n        Te1/0/18      access\trx-only\n        xxGi0/19      access\trx-only\t\t307\n',
     '        Cost          Duplex    Speed           Errors\n        xxTe1/0/20        \trx-only\n        xxTe1/0/21    access\trx-only\t\t8\n        xTe1/0/22     trunk\ttx-only\n        xxe-0/0/23\t\tno-shut\n',

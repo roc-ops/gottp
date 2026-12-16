@@ -304,8 +304,7 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    // 59: the tab reading is kept or dropped per paragraph, not for the
-    //    whole input; a two-line header whose top lines up with the rows stacks where a
+    // 59: a two-line header whose top lines up with the rows stacks where a
     //    rule closes it and its cells meet the top's words; rows a group
     //    with no header reads under two columns of the header above, and
     //    rows with empty cells a one-record group joins with other lines
@@ -4892,7 +4891,6 @@
         const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [], wholes: [] };
         const reading = tabReading && tabReading.on ? tabReading : null;
         if (reading) {
-            if (!reading.asWritten) reading.asWritten = new Set();
             reading.set = new Set();
             reading.read = new Set();
             reading.headed = new Set();
@@ -4903,8 +4901,7 @@
             const tabs = laidOut(raws) ? expandInnerTabs : raw => raw;
             const mixed = mixedParagraphs(raws);
             return raws.map((raw, i) => {
-                // (A paragraph heuristicTemplate reads as written keeps its tabs.)
-                const text = mixed[i] || reading.asWritten.has(`${s.name}\u0000${i}`) ? raw : tabs(raw);
+                const text = mixed[i] ? raw : tabs(raw);
                 const L = lineInfo(text, s.name, i);
                 // (A line whose tabs were set to their stops had a tab
                 // after its first word: tableColumns still reads its table
@@ -13894,23 +13891,20 @@
      * heuristicTemplate builds the template with the tab reading of #925
      * (tabs after a line's first word at their 8-column stops, a tab
      * indent by its width in a tabIndented table), indents as written,
-     * and keeps the reading a paragraph at a time (#966 item 5): a line
-     * whose tabs it set to their stops must be a line of a table read
-     * under a header (whose columns column() checks), and one with a tab
-     * in its indent a line of a table tabIndented reads. A tabbed line
-     * the reading can't place has its paragraph (its lines to a blank
-     * line) read as written, as before #925, and the build is made
-     * again, until no line is loose; a paragraph the reading places
-     * keeps it, so one stray tabbed line (a banner "Uptime<tab>3 days")
-     * no longer turns it off for every table. Where a row (a line of a
-     * paragraph but its first, or a line alone in its paragraph) is
-     * indented with a tab and another with spaces alone or not at all,
-     * a loose line turns the reading off for the whole input, as on
-     * base: one table under both indents was read as two groups, and an
-     * unseen row was lost with gate 1 passing (review r968f M2, r968g
-     * M2b; a banner at the margin over tab-led rows is such a pair). Past a few builds, or
-     * when nothing is read so, the template, its doubts and gate 1 are
-     * those heuristicBefore gives.
+     * and keeps it only when it is sound: every line whose tabs it set to
+     * their stops is a line of a table read under a header (whose columns
+     * column() checks), and one with a tab in its indent a line of a
+     * table tabIndented reads. A run of rows with no header, or a line of
+     * no table, is never read so: nothing there checks the columns the
+     * stops would give. Else, or when nothing was read so, it builds again
+     * as before #925, so the template, its doubts and gate 1 are those
+     * heuristicBefore gives (#963 review r963e). The decision is for the
+     * whole input: a tabbed line the reading can't place anywhere in it
+     * turns the reading off for every table (a known limit, #963 review
+     * r963f). Keeping it a paragraph at a time (#966 rounds 4 to 10b)
+     * shifted a table's values a column (rows led by a tab and a space
+     * under a header at the margin) and made loud inputs silent where a
+     * paragraph was read the same wrong way either way (review r968i).
      *
      * Indents are never grouped by width: a header indented with eight
      * spaces over rows indented with a tab is two indents, read as
@@ -13922,32 +13916,18 @@
     function heuristicTemplate(samples, opts = {}) {
         const outer = tabReading;
         try {
+            tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set() };
+            const out = heuristicRun(samples, opts);
             const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
-            const asWritten = new Set();
-            // (A paragraph at a time only where no row is indented with a
-            // tab while another is indented with spaces alone or not
-            // at all: one
-            // table written under both indents was read as two groups,
-            // each reading a part of it, and an unseen row was lost
-            // with gate 1 passing; review r968f M2. There, a line the
-            // reading can't place reads the whole input as written, as
-            // on base.)
-            const mixed = leadsMixed(lines);
-            for (let pass = 0; pass < TAB_PASSES; pass++) {
-                tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set(), asWritten };
-                const out = heuristicRun(samples, opts);
-                const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
-                if (!tabReading.set.size && !tabReading.read.size) {
-                    // (Nothing read so: the build is the one before #925.)
-                    lastTabReading = asWritten.size ? 'off' : 'none';
-                    return out;
-                }
-                if (!loose.length) {
-                    lastTabReading = asWritten.size ? 'part' : 'on';
-                    return out;
-                }
-                if (mixed) break;
-                loose.forEach(k => paragraphKeys(lines, k).forEach(x => asWritten.add(x)));
+            const loose = [...tabReading.set].filter(k => (/^[ \t]*\t/.test(lineOfKey(lines, k)) ? !tabReading.read.has(k) : !tabReading.headed.has(k)));
+            if (!tabReading.set.size && !tabReading.read.size) {
+                // (Nothing read so: the build is the one before #925.)
+                lastTabReading = 'none';
+                return out;
+            }
+            if (!loose.length) {
+                lastTabReading = 'on';
+                return out;
             }
             tabReading = { on: false };
             lastTabReading = 'off';
@@ -13955,48 +13935,6 @@
         } finally {
             tabReading = outer;
         }
-    }
-    // The most builds heuristicTemplate makes before it reads the whole
-    // input as before #925.
-    const TAB_PASSES = 4;
-
-    /**
-     * leadsMixed tells whether a line that may be a table's row is
-     * indented with a tab (a tab in its indent) while another is
-     * indented with spaces alone or not at all (review r968g M2b: rows at
-     * the margin in two samples and tab-led in a third were two
-     * groups). A row here is any line of a paragraph but its first (a
-     * header over the rows), and a line alone in its
-     * paragraph: by lines and indents alone, never by what they say.
-     */
-    function leadsMixed(lines) {
-        let tab = false;
-        let space = false;
-        for (const raws of lines.values()) {
-            raws.forEach((raw, i) => {
-                if (!raw.trim()) return;
-                const first = i === 0 || !raws[i - 1].trim();
-                const alone = first && (i + 1 >= raws.length || !raws[i + 1].trim());
-                if (first && !alone) return;
-                const lead = /^[ \t]*/.exec(raw)[0];
-                if (lead.includes('\t')) tab = true;
-                else space = true;
-            });
-        }
-        return tab && space;
-    }
-
-    /** paragraphKeys is the line keys of the paragraph (its lines to a blank line) that holds the line of key k. */
-    function paragraphKeys(lines, k) {
-        const [name, i] = k.split('\u0000');
-        const raws = lines.get(name) || [];
-        let a = Number(i);
-        let b = a;
-        while (a > 0 && raws[a - 1].trim()) a--;
-        while (b + 1 < raws.length && raws[b + 1].trim()) b++;
-        const out = [];
-        for (let n = a; n <= b; n++) out.push(`${name}\u0000${n}`);
-        return out;
     }
 
     /**

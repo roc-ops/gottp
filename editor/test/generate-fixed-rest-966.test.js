@@ -711,3 +711,82 @@ test('#966 round 3: NX-OS one-row port-channel table under a two-line header: it
     const vals = Object.values(po);
     for (const v of ['routed', 'down', 'No operational members', 'auto(I)', 'lacp']) assert.ok(vals.includes(v), `${v} read\n${JSON.stringify(po)}\n${fail}`);
 }));
+
+// --- #966 round 11 (review r968i) ---
+//
+// The tab reading was kept a paragraph at a time in rounds 4-10b: a
+// tabbed line it couldn't place had its paragraph read as written, and
+// the other paragraphs kept the reading. Two shapes went silent that way,
+// so the reading is again kept or dropped for the whole input, as on
+// base. Each test asserts right or loud: gate 1 fails, or every unseen
+// row named reads as written.
+
+/**
+ * rightOrLoud asserts that samples give a template that fails gate 1, or
+ * reads each record of want (its fields by header name) from unseen as
+ * written: the record holding its first value holds every field of it.
+ */
+async function rightOrLoud(bridge, texts, unseen, want) {
+    const samples = named(texts);
+    const { tpl, r, fail } = await check(bridge, samples);
+    if (!r.gate1.passed) return 'loud';
+    const recs = await parse(bridge, tpl, unseen);
+    for (const row of want) {
+        const key = Object.values(row)[0];
+        const rec = recs.find(x => Object.values(x).map(String).includes(key));
+        assert.ok(rec, `${key} read\n${JSON.stringify(recs)}\n${fail}`);
+        const got = Object.fromEntries(Object.entries(rec).filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)]));
+        assert.deepEqual(got, row, `${key}\n${fail}`);
+    }
+    return 'right';
+}
+
+// M1: rows led by a tab and a space ("\t ") under a header at the margin,
+// a banner "<tab>Uptime<tab>3 days" above in a paragraph of its own. The
+// banner turns the reading off for the whole input, as on base, and the
+// table reads right. Kept for the table's paragraph alone, the tab indent
+// was read by its width and every value went one column to the right
+// (vlan="n12"), with gate 1 passing.
+const R11_H = 'Name    Vlan    Errors  Status\n';
+const r11Rows = (lead, rs) => rs.map(r => lead + r[0].padEnd(8) + r[1].padEnd(8) + r[2].padEnd(8) + r[3]).join('\n') + '\n';
+const R11_A = [['n3', '631', 'up', '737'], ['n4', '858', 'down', '789']];
+const R11_B = [['n7', '295', 'full', '100'], ['n8', '278', 'trunk', '926']];
+const R11_U = [['n12', '441', 'access', '295'], ['n13', '88', 'trunk', '817']];
+const R11_UW = R11_U.map(([name, vlan, errors, status]) => ({ name, vlan, errors, status }));
+
+for (const [name, lead] of [['tab and a space', '\t '], ['tab and two spaces', '\t  ']]) {
+    test(`#966 round 11: rows led by a ${name} under a header at the margin, a tabbed banner above: right or loud`, withEngine(async (t, bridge) => {
+        const texts = ['\tUptime\t3 days\n\n' + R11_H + r11Rows(lead, R11_A), '\tUptime\t5 days\n\n' + R11_H + r11Rows(lead, R11_B)];
+        const unseen = '\tUptime\t9 days\n\n' + R11_H + r11Rows(lead, R11_U);
+        assert.equal(await rightOrLoud(bridge, texts, unseen, R11_UW), 'right');
+    }));
+}
+
+// M2: two paragraphs, one read the same wrong way on base and with the
+// reading (a header indented with a tab over rows at the margin; rows
+// indented with two spaces under a header indented with eight), base loud
+// through a double-match the reading of the other paragraph removed. The
+// reading is kept for the whole input or not at all: loud, as on base.
+const R11_N21 = {
+    samples: [
+        '\tPort\tSpeed   Vlan\tMode\nGi0/1\ttrunk   auto\ttrunk\nGi0/2\tauto    access\taccess\nGi0/3\tauto    full\taccess\n\nName\tSpeed\tType\tStatus\tVlan\nn4\tdown\tfull\taccess\tdown\nn5\taccess\ttrunk\ttrunk\tdown\nn6\tfull\tup\tauto\tauto\nn7\tdown\tauto\tauto\tfull\n',
+        '\tPort\tSpeed   Vlan\tMode\nGi0/8\tfull    full\taccess\nGi0/9\tauto    up\tfull\nGi0/10\tup      trunk\tauto\nGi0/11\tfull    full\taccess\n\nName\tSpeed\tType\tStatus\tVlan\nn12\taccess\ttrunk\tfull\tfull\nn13\tdown\taccess\tup\tup\nn14\taccess\ttrunk\tdown\taccess\nn15\taccess\tup\tdown\ttrunk\n',
+    ],
+    unseen: '\tPort\tSpeed   Vlan\tMode\nGi0/16\tauto    trunk\tauto\nGi0/17\tup      auto\tauto\nGi0/18\taccess  access\tfull\n\nName\tSpeed\tType\tStatus\tVlan\nn19\tdown\ttrunk\tup\ttrunk\nn20\tup\taccess\ttrunk\ttrunk\n',
+    want: [{ port: 'Gi0/16', speed: 'auto', vlan: 'trunk', mode: 'auto' }, { name: 'n19', speed: 'down', type: 'trunk', status: 'up', vlan: 'trunk' }],
+};
+const R11_N23 = {
+    samples: [
+        'Uptime\t3 days\n\n        Port\tType\tCost\tSpeed\tErrors\n        Gi0/1\tup\t954\tfull\t449\n        Gi0/2\tfull\t10\ttrunk\t811\n\n        Name\tSpeed   Mode\tStatus  Vlan\n  n3\t117     787\tfull    837\n  n4\t172     424\tfull    649\n  n5\t426     591\taccess  881\n',
+        'Uptime\t3 days\n\n        Port\tType\tCost\tSpeed\tErrors\n        Gi0/6\ttrunk\t417\tup\t584\n        Gi0/7\tauto\t206\ttrunk\t941\n        Gi0/8\tauto\t718\tauto\t862\n        Gi0/9\tfull\t442\tdown\t471\n\n        Name\tSpeed   Mode\tStatus  Vlan\n  n10\t357     770\tup      32\n  n11\t834     762\tauto    244\n  n12\t991     920\tdown    824\n  n13\t570     562\taccess  914\n',
+        'Uptime\t3 days\n\n        Port\tType\tCost\tSpeed\tErrors\n        Gi0/14\tup\t900\tauto\t381\n        Gi0/15\tfull\t76\tfull\t598\n        Gi0/16\tdown\t595\tup\t715\n\n        Name\tSpeed   Mode\tStatus  Vlan\n  n17\t661     819\tup      168\n  n18\t165     754\tauto    467\n  n19\t219     551\ttrunk   696\n',
+    ],
+    unseen: 'Uptime\t3 days\n\n        Port\tType\tCost\tSpeed\tErrors\n        Gi0/20\ttrunk\t601\tfull\t152\n        Gi0/21\tup\t208\tup\t308\n\n        Name\tSpeed   Mode\tStatus  Vlan\n  n22\t183     507\taccess  821\n  n23\t229     760\tfull    597\n  n24\t91      481\tauto    599\n',
+    want: [{ port: 'Gi0/20', type: 'trunk', cost: '601', speed: 'full', errors: '152' }, { name: 'n22', speed: '183', mode: '507', status: 'access', vlan: '821' }],
+};
+
+for (const [name, c] of [['a tab-indented header over rows at the margin', R11_N21], ['rows indented with two spaces under a header indented with eight', R11_N23]]) {
+    test(`#966 round 11: ${name}, beside a table the tab reading places: right or loud`, withEngine(async (t, bridge) => {
+        await rightOrLoud(bridge, c.samples, c.unseen, c.want);
+    }));
+}
