@@ -8885,7 +8885,7 @@
             if (i < 0) return null;
             const before = expandTabs(raw.slice(0, i));
             const start = Array.from(before).length;
-            out.push({ start, end: Array.from(expandTabs(raw.slice(0, i + c.length))).length });
+            out.push({ start, end: Array.from(expandTabs(raw.slice(0, i + c.length))).length, rs: i, re: i + c.length });
             cur = i + c.length;
         }
         return out;
@@ -9041,7 +9041,10 @@
      * under "Port  Vlan  Status  Errors", #966 round 13; or a value that
      * neither starts nor ends where a word of two of the table's rows
      * above it does, or of its one row: a table with no header sized to
-     * its own content, #966 round 14). The columns are counted block by
+     * its own content, #966 round 14). A value after a tab-separated cell
+     * that ends at or past the tab stop after its start, one tab between
+     * them, is pushed one tab stop right, and it and the values after it
+     * are not counted (#966 round 15). The columns are counted block by
      * block (one paragraph of one sample): one variable under one column
      * in every row of a block is a reading by position, and is left as it
      * was, even where it sits under another column in another sample or
@@ -9142,8 +9145,22 @@
                 const block = L.sample + '\u0000' + paraOf.get(L);
                 const edges = tableEdges(L, at.H);
                 if (!at2.every(v => edges.has('s' + v.start) || edges.has('e' + v.end))) return;
+                // (A cell that ends at or past the tab stop after its
+                // start, with one tab to the next value, pushes that value
+                // and every one after it one tab stop right: a single raw
+                // tab between two values is one field break, never an
+                // empty cell. Those values are left out of the count,
+                // "Te1/0/48<TAB>LACP<TAB>up" under "Mode Speed MTU Errors",
+                // #966 round 15.)
+                let pushed = -1;
+                for (let k = 1, prev = spans[0]; k < spans.length && pushed < 0; k++) {
+                    const v = spans[k];
+                    if (!v) continue;
+                    if (prev && L.raw.slice(prev.re, v.rs) === '\t' && prev.end >= (Math.floor(prev.start / 8) + 1) * 8) pushed = k;
+                    prev = v;
+                }
                 vars.forEach((p, k) => {
-                    if (under[k] === null) return;
+                    if (under[k] === null || (pushed >= 0 && k >= pushed)) return;
                     if (!seen.has(g)) seen.set(g, new Map());
                     if (!seen.get(g).has(block)) seen.get(g).set(block, new Map());
                     const per = seen.get(g).get(block);

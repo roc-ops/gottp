@@ -944,3 +944,36 @@ for (const [name, texts] of Object.entries(R14_BLOCKS)) {
         }
     }));
 }
+
+// --- #966 round 15 (review r968m) ---
+// A tab-separated block with no header under a table: a cell that ends at or
+// past a tab stop (Te1/0/48, eight characters) pushes the next field one tab
+// stop right, so its later values sit under the next columns of the header.
+// The raw text has one tab between the fields (an empty cell would be two),
+// so the row is three fields, read in order, right on base. Those values are
+// left out of the stray doubt's column count.
+const R15_TT = 'Mode\tSpeed\tMTU\tErrors\nGi0/1\tauto\t1500\t0\nGi0/2\t1000\t9216\t3\n';
+const R15_TS = 'Mode    Speed   MTU     Errors\nGi0/1   auto    1500    0\nGi0/2   1000    9216    3\n';
+const R15_BL = '\nPo1\tLACP\tup\nTe1/0/48\tLACP\tup\nPo2\tPAgP\tdown\n';
+const R15_BLOCKS = {
+    'an all-tab block with an eight-character cell (r968m tab_all)': [R15_TT + R15_BL],
+    'the same in two samples (r968m tab_2s)': [R15_TT + R15_BL, R15_TT.replace(/Gi0/g, 'Gi1') + '\nPo7\tLACP\tup\nPo8\tPAgP\tdown\n'],
+    'a space-laid table over the tab block (r968m sp_tbl_tab_blk)': [R15_TS + R15_BL],
+    'a four-cell tab block (r968m tab4)': [R15_TT + '\nPo1\tLACP\tup\t1\nTe1/0/48\tLACP\tup\t2\nPo2\tPAgP\tdown\t3\n'],
+    'a tab block of two-cell rows (r968m awt209)': ['State\tMTU\tDescription\nGi0/45\tdown\t2406\nGi0/14\t3040\t3767\nGi0/20\tdown\t591\n\nTe3/0xxx\tx17316\nPo2/4xxx\t16519\nCable4/5\tauto\nPo5/2\tenabled\n'],
+};
+
+for (const [name, texts] of Object.entries(R15_BLOCKS)) {
+    test(`#966 round 15: ${name}: no doubt, gate 1 passes, each block line read in order`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(gc.positionDoubts(samples).length, 0, fail);
+        assert.ok(r.gate1.passed, fail);
+        const key = ws => JSON.stringify([...ws].sort());
+        for (const text of texts) {
+            const recs = await parse(bridge, tpl, text);
+            const block = text.split('\n\n').slice(1).join('\n').split('\n').filter(l => l.trim()).map(l => l.trim().split(/\s+/));
+            for (const words of block) assert.ok(recs.some(x => key(Object.values(x).map(String).filter(Boolean)) === key(words)), `${words}\n${JSON.stringify(recs)}\n${fail}`);
+        }
+    }));
+}
