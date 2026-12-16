@@ -33,6 +33,19 @@ func TestJSMemStopsNearBudget(t *testing.T) {
 		{"join long item texts", "var o = {toString() { return 'x'.repeat(30000); }};", "keep.push(new Array(20000).fill(o).join(''));"},
 		{"typed spread", "", "for (var r = 0; r < 8; r++) keep.push([...new Uint8Array(4000000)]);"},
 		{"typed entries spread", "", "for (var r = 0; r < 8; r++) keep.push([...new Uint8Array(400000).entries()]);"},
+		// flat of many small pieces: each piece's own arrays count, and
+		// an array inside itself is an item (#952 review r952k M1).
+		{"flat one-item pieces", "var b = new Array(1000000).fill([1]);", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
+		{"flat two-item pieces", "var b = new Array(400000).fill([1, 2]);", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
+		{"flat self-nested pieces", "var a = []; a.push(a); var b = new Array(1000000).fill(a);", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
+		// map's result made by a species that isn't an array: each item
+		// is a property of a plain object (#952 review r952k M2).
+		{"map species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(1000000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
+		{"map species plain object, Proxy", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = new Proxy(B.from(new Array(1000000).fill(1)), {});", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
+		{"filter species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(1000000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.filter(function (x) { return true; }));"},
+		// A text with a char past Latin-1 takes two bytes a char (#952
+		// review r952k S1).
+		{"join wide separator", "var a = new Array(200000).fill('');", "for (var r = 0; r < 8; r++) keep.push(a.join('\u20ac'.repeat(100)));"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.loop = "try { " + c.loop + " } catch (e) { keep.err = String(e); }"
@@ -63,6 +76,16 @@ func TestJSMemWithinBudgetPasses(t *testing.T) {
 		{"typed join floats", "var ta = new Float64Array(1000000); for (var i = 0; i < ta.length; i++) ta[i] = i / 7;", "keep.push(ta.join());"},
 		{"iterator loop grows its array", "", "var q = [0]; for (var x of q) if (x < 200000) q.push(x + 1); keep.push(q.length);"},
 		{"typed loop", "var ta = new Uint8Array(1000000);", "var n = 0; for (var x of ta) n += x; for (var [i, x] of ta.entries()) n += x; keep.push(n);"},
+		// flat of small pieces and of empty ones (#952 review r952k M1).
+		{"flat one-item pieces", "var b = new Array(400000).fill([1]);", "keep.push(b.flat());"},
+		{"flat ten-item pieces", "var b = new Array(100000).fill([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);", "keep.push(b.flat());"},
+		{"flat empty pieces", "var b = new Array(2000000).fill([]);", "keep.push(b.flat());"},
+		// map of a subclass, or of a Proxy with a get trap, makes an
+		// array: counted as one (#952 review r952k M2).
+		{"map subclass", "class B extends Array {} var b = B.from(new Array(1000000).fill(1));", "keep.push(b.map(function (x) { return x; }));"},
+		{"map Proxy get trap", "var b = new Proxy(new Array(1000000).fill(1), {get: function (t, k, r) { return Reflect.get(t, k, r); }});", "keep.push(b.map(function (x) { return x; })); keep.push(b.map(function (x) { return x; }));"},
+		// A join of mostly holes (#952 review r952k S2).
+		{"join holes", "var a = []; a.length = 10000000; a[5] = 'x';", "keep.push(a.join(','));"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			grown, err := runKept(t, c, budget)

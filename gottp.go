@@ -381,7 +381,8 @@ type MacroLimits struct {
 	// stand-in with that length that reads the rest through (its holes
 	// stay holes, and an array's is an array, so a subclass's species
 	// makes the result); a map callback's third argument is the
-	// array-like itself.
+	// array-like itself. An array, or a Proxy of one with no get trap,
+	// gets no stand-in; USER_GUIDE lists how an escaped stand-in differs.
 	// The default of 1 GiB is below a common container's memory and far
 	// above what any macro of an ordinary template makes. With child
 	// templates it bounds them all together.

@@ -157,6 +157,53 @@ func TestParseAllocBuiltins(t *testing.T) {
 	}
 }
 
+// flat of many small or empty pieces keeps to the budget and passes
+// when the result fits: the work per piece is counted, not only the
+// items (#952 review r952k M1).
+func TestParseAllocFlatPieces(t *testing.T) {
+	if raceEnabled {
+		t.Skip("walks millions of pieces a step at a time in goja; runs without -race")
+	}
+	limit := func(n int64) *gottp.CompileOptions {
+		return &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseMemory: n, Timeout: 30 * time.Second, ParseTimeout: time.Minute}}
+	}
+	for _, tc := range []struct {
+		name   string
+		tmpl   string
+		budget int64
+		fail   bool
+	}{
+		{"empty pieces, small budget", jsMacro("var b = new Array(750000).fill([]); var k = []; for (var r = 0; r < 8; r++) k.push(b.flat(), b.flat().concat(b)); data.n = k.length;"), 128 << 20, true},
+		{"empty pieces, big budget", jsMacro("var b = new Array(2000000).fill([]); data.n = b.flat().length;"), 1 << 30, false},
+		{"one-item pieces, big budget", jsMacro("var b = new Array(2000000).fill([1]); data.n = b.flat().length;"), 1 << 30, false},
+		{"one-item pieces, small budget", jsMacro("var b = new Array(750000).fill([1]); var k = []; for (var r = 0; r < 8; r++) k.push(b.flat()); data.n = k.length;"), 128 << 20, true},
+		{"self-nested pieces, big budget", jsMacro("var a = []; a.push(a); var b = new Array(2000000).fill(a); data.n = b.flat().length;"), 1 << 30, false},
+		{"self-nested pieces, small budget", jsMacro("var a = []; a.push(a); var b = new Array(750000).fill(a); var k = []; for (var r = 0; r < 8; r++) k.push(b.flat()); data.n = k.length;"), 128 << 20, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grew, err := parsePeak(t, tc.tmpl, limit(tc.budget))
+			t.Logf("the heap grew by %d MiB (%v)", grew>>20, err)
+			if tc.fail != (err != nil) || err != nil && !errors.Is(err, gottp.ErrMemoryLimit) {
+				t.Fatalf("error %v, want ErrMemoryLimit: %v", err, tc.fail)
+			}
+			// The kept results are a fair use of the budget, and what
+			// each flat leaves behind is garbage the collector lets
+			// grow to about the live heap again before it runs (Sandbox
+			// off peaks at 1.6 times this budget for the one-item script): failing,
+			// the heap stays under half as much again as the budget.
+			// That what is kept stays within an eighth of it is checked
+			// by internal/macro's TestJSMemStopsNearBudget.
+			max := tc.budget + tc.budget/8
+			if tc.fail {
+				max = tc.budget + tc.budget/2
+			}
+			if grew > max {
+				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
+			}
+		})
+	}
+}
+
 // A value made and dropped between two of the ParseMemory watcher's
 // ticks is checked by its built-in all the same (#952 review M4).
 func TestParseAllocOneOff(t *testing.T) {

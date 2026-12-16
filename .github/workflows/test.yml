@@ -134,8 +134,9 @@ jobs:
             exit 1
           fi
 
+      # -timeout 20m: as the root's race job, past the 10 m default.
       - name: go test -race
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 20m ./...
 
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
