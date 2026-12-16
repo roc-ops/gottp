@@ -43,11 +43,29 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # The Sandbox's budget tests (TestJSMem*, internal/macro) run in
+      # the sandbox job below: next to ./test here they took internal/macro
+      # to 535-600 s of its 10 m (#952 r13b).
       - name: go test
-        run: go test -count=1 ./...
+        run: go test -count=1 -skip '^TestJSMem' ./...
 
       - name: Build WASM editor target
         run: GOOS=js GOARCH=wasm go build ./...
+
+  sandbox:
+    name: go test (Sandbox budgets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Each test makes values near its budget; one package alone keeps
+      # their timing from other packages' (#952 r13b).
+      - name: go test
+        run: go test -count=1 -run '^TestJSMem' ./internal/macro/
 
   race:
     name: go test -race

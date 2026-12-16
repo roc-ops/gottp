@@ -673,10 +673,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		// read the budget's worth, past the macro's Timeout on CI (#952 r12).
 		var least = est(mmax(l - 1, 0) * sep.length * w);
 		if (least >= small) fits(least, what);
-		function add(t, v) {
-			parts[parts.length] = t;
-			n += t.length + sep.length;
-			if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
+		// Each loop below adds an item's text t by the same lines, not a
+		// call: a call an item added a fifth to a join's time (#952 r13b).
+		function more() {
 			// The text read so far must fit every small's worth of it, not
 			// every 65536 parts: 20000 items whose texts were 30000 chars
 			// each grew 9.8 times a 64 MiB budget before the first check
@@ -686,7 +685,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				var f = est(3 * n * w);
 				if (f >= small) fits(f, what);
 			}
-			if (parts.length === 65536) {
+			if (parts.length >= 65536) {
 				chunks[chunks.length] = apply(arrJoin, parts, [sep]);
 				parts = [];
 			}
@@ -695,10 +694,11 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		// separators.
 		function holes(r) {
 			if (r <= 0) return;
-			n += (r - 1) * sep.length;
-			add(r > 1 ? apply(strRepeat, sep, [r - 1]) : "", "");
+			parts[parts.length] = r > 1 ? apply(strRepeat, sep, [r - 1]) : "";
+			n += r * sep.length;
+			more();
 		}
-		var i, x;
+		var i, x, t, sl = sep.length;
 		for (x = getProto(o); x !== null && kind(x) !== 2; x = getProto(x));
 		if (kind(o) === 1 && x === null) {
 			// An array a Proxy isn't (nor any of its prototypes): its
@@ -710,13 +710,21 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			apply(arrForEach, o, [function (v, k) {
 				if (k !== last + 1) holes(k - last - 1);
 				last = k;
-				add(v == null ? "" : conv(v), v);
+				t = v == null ? "" : conv(v);
+				parts[parts.length] = t;
+				n += t.length + sl;
+				if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
+				if (n * w - seen >= small || parts.length >= 65536) more();
 			}]);
 			holes(l - last - 1);
 		} else {
 			for (i = 0; i < l; i++) {
 				var v = o[i];
-				add(v == null ? "" : conv(v), v);
+				t = v == null ? "" : conv(v);
+				parts[parts.length] = t;
+				n += t.length + sl;
+				if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
+				if (n * w - seen >= small || parts.length >= 65536) more();
 			}
 		}
 		if (est(3 * n * w) >= small) check(est(3 * n * w), what);
@@ -908,7 +916,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 					if (bn + n > batchMost || bl === 65536) flush();
 					batch[bl++] = e; bn += n;
 				} else if (ds[t] >= 1 && isArray(e)) {
-					flush();
+					if (bl > 0) flush();
 					// An empty plain array adds nothing.
 					if (plainArr(e) && len(e) === 0) continue;
 					t++;

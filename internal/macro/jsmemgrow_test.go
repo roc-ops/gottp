@@ -15,7 +15,7 @@ func TestJSMemStopsNearBudget(t *testing.T) {
 	const budget = 64 << 20
 	for _, c := range []backCase{
 		{"typed toLocaleString", "", "for (var r = 0; r < 8; r++) keep.push(new Uint8Array(3000000).fill(255).toLocaleString());"},
-		{"typed join", "", "for (var r = 0; r < 8; r++) keep.push(new Float64Array(3000000).join());"},
+		{"typed join", "var sep = 'x'.repeat(15);", "for (var r = 0; r < 16; r++) keep.push(new Float64Array(750000).join(sep));"},
 		{"array toLocaleString", "", "for (var r = 0; r < 8; r++) { var a = []; for (var i = 0; i < 1000000; i++) a.push(i * 7); keep.push(a.toLocaleString()); }"},
 		{"iterator spread after grow", "", "for (var r = 0; r < 8; r++) { var a = []; var it = a[Symbol.iterator](); a.length = 4000000; keep.push([...it]); }"},
 		{"iterator Array.from after grow", "", "for (var r = 0; r < 8; r++) { var a = []; var it = a[Symbol.iterator](); a.length = 4000000; keep.push(Array.from(it)); }"},
@@ -40,9 +40,9 @@ func TestJSMemStopsNearBudget(t *testing.T) {
 		{"flat self-nested pieces", "var a = []; a.push(a); var b = new Array(1000000).fill(a);", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
 		// map's result made by a species that isn't an array: each item
 		// is a property of a plain object (#952 review r952k M2).
-		{"map species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(1000000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
-		{"map species plain object, Proxy", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = new Proxy(B.from(new Array(1000000).fill(1)), {});", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
-		{"filter species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(1000000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.filter(function (x) { return true; }));"},
+		{"map species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(500000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
+		{"map species plain object, Proxy", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = new Proxy(B.from(new Array(500000).fill(1)), {});", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
+		{"filter species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(500000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.filter(function (x) { return true; }));"},
 		// A text with a char past Latin-1 takes two bytes a char (#952
 		// review r952k S1).
 		{"join wide separator", "var a = new Array(200000).fill('');", "for (var r = 0; r < 8; r++) keep.push(a.join('\u20ac'.repeat(100)));"},
@@ -79,11 +79,13 @@ func TestJSMemWithinBudgetPasses(t *testing.T) {
 		// flat of small pieces and of empty ones (#952 review r952k M1).
 		{"flat one-item pieces", "var b = new Array(400000).fill([1]);", "keep.push(b.flat());"},
 		{"flat ten-item pieces", "var b = new Array(100000).fill([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);", "keep.push(b.flat());"},
-		{"flat empty pieces", "var b = new Array(2000000).fill([]);", "keep.push(b.flat());"},
+		{"flat empty pieces", "var b = new Array(1000000).fill([]);", "keep.push(b.flat());"},
 		// map of a subclass, or of a Proxy with a get trap, makes an
-		// array: counted as one (#952 review r952k M2).
-		{"map subclass", "class B extends Array {} var b = B.from(new Array(1000000).fill(1));", "keep.push(b.map(function (x) { return x; }));"},
-		{"map Proxy get trap", "var b = new Proxy(new Array(1000000).fill(1), {get: function (t, k, r) { return Reflect.get(t, k, r); }});", "keep.push(b.map(function (x) { return x; })); keep.push(b.map(function (x) { return x; }));"},
+		// array: counted as one (#952 review r952k M2); counted as a
+		// plain object's items (128 bytes each), 600000 are past the
+		// budget.
+		{"map subclass", "class B extends Array {} var b = B.from(new Array(600000).fill(1));", "keep.push(b.map(function (x) { return x; }));"},
+		{"map Proxy get trap", "var b = new Proxy(new Array(600000).fill(1), {get: function (t, k, r) { return Reflect.get(t, k, r); }});", "keep.push(b.map(function (x) { return x; }));"},
 		// A join of mostly holes (#952 review r952k S2).
 		{"join holes", "var a = []; a.length = 10000000; a[5] = 'x';", "keep.push(a.join(','));"},
 	} {

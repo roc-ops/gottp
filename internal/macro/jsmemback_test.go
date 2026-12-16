@@ -48,20 +48,23 @@ func TestJSMemBackstopCatchesUnderEstimate(t *testing.T) {
 	jsMemScale = 0
 	const budget = 64 << 20
 	const big = "var s = 'b'.repeat(1 << 21); var a = new Array(1 << 18).fill(1); var ta = new Float64Array(1 << 18);"
+	// Fewer, longer items or matches: each call's result is as big,
+	// a row reaches its budget in a quarter of the steps (#952 r13b).
+	const few = big + " var s4 = 'b'.repeat(1 << 19); var x8 = 'x'.repeat(8); var a4 = new Array(1 << 16).fill(1); var ta4 = new Float64Array(1 << 16); var sep = 'x'.repeat(16);"
 	for _, c := range []backCase{
 		{"wrap repeat", big, "for (var r = 0; r < 40; r++) keep.push('ab'.repeat(1 << 21));"},
 		{"wrap padEnd", big, "for (var r = 0; r < 40; r++) keep.push('ab'.padEnd(1 << 22, 'xy'));"},
 		{"wrap slice", big, "for (var r = 0; r < 80; r++) keep.push(a.slice());"},
 		{"wrap map", big, "for (var r = 0; r < 80; r++) keep.push(a.map(function (x) { return x; }));"},
-		{"replace", big, "for (var r = 0; r < 20; r++) keep.push(s.replaceAll('b', 'xx'));"},
-		{"Symbol.replace", big, "for (var r = 0; r < 20; r++) keep.push(s.replace(/b/g, 'xx'));"},
+		{"replace", few, "for (var r = 0; r < 20; r++) keep.push(s4.replaceAll('b', x8));"},
+		{"Symbol.replace", few, "for (var r = 0; r < 20; r++) keep.push(s4.replace(/b/g, x8));"},
 		{"split", big, "for (var r = 0; r < 4; r++) keep.push(s.split(''));"},
 		{"Symbol.split", big, "for (var r = 0; r < 4; r++) keep.push(s.split(/(?:)/));"},
-		{"join", big, "for (var r = 0; r < 120; r++) keep.push(a.join('xxxx'));"},
-		{"typed join", big, "for (var r = 0; r < 120; r++) keep.push(ta.join('xxxx'));"},
+		{"join", few, "for (var r = 0; r < 120; r++) keep.push(a4.join(sep));"},
+		{"typed join", few, "for (var r = 0; r < 120; r++) keep.push(ta4.join(sep));"},
 		{"concat", big, "for (var r = 0; r < 80; r++) keep.push(a.concat(a));"},
 		{"flat", big, "var n = [a, a]; for (var r = 0; r < 80; r++) keep.push(n.flat());"},
-		{"flatMap", big, "for (var r = 0; r < 80; r++) keep.push(a.flatMap(function (x) { return [x, x]; }));"},
+		{"flatMap", few, "for (var r = 0; r < 80; r++) keep.push(a4.flatMap(function (x) { return [x, x, x, x, x, x, x, x]; }));"},
 		{"Array.from", big, "var o = {length: 1 << 18}; for (var r = 0; r < 80; r++) keep.push(Array.from(o));"},
 		{"counted toReversed", big, "for (var r = 0; r < 80; r++) keep.push(a.toReversed());"},
 		{"counted Object.keys", big, "for (var r = 0; r < 20; r++) keep.push(Object.keys(a));"},
