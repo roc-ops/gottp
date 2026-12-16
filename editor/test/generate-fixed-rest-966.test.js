@@ -916,3 +916,31 @@ for (const [name, texts] of Object.entries(R13_BLOCKS)) {
         for (const words of block) assert.ok(recs.some(x => key(Object.values(x).map(String).filter(Boolean)) === key(words)), `${words}\n${JSON.stringify(recs)}\n${fail}`);
     }));
 }
+
+// --- #966 round 14 (review r968l) ---
+// A second table with no header, its columns sized to its own content, so
+// they sit at different places in each sample (or each paragraph), or its
+// values two or more spaces apart lined up with nothing: every cell full,
+// read in order, right on base. The stray doubt counts a variable's columns
+// per block (one paragraph of one sample), against the table's own rows.
+const R14_BLOCKS = {
+    'a second table sized per sample (r968l m4)': ["Mode    Speed    MTU    Errors\nGi0/1   auto     1500   0\nGi0/2   1000     9216   3\n\nCable5/3  71023  half\nCable6/4  97415  full\n","Mode    Speed    MTU    Errors\nGi0/3   auto     1500   1\nGi0/4   100      9000   0\n\nPo1/1/85     x807514      31060\nEth9/5/56    x313131      3180\n"],
+    'a second table sized per paragraph (r968l m5)': ["Mode    Speed    MTU    Errors\nGi0/1   auto     1500   0\nGi0/2   1000     9216   3\n\nCable5/3  71023  half\nCable6/4  97415  full\n\nPo1/1/85     x807514      31060\nEth9/5/56    x313131      3180\n"],
+    'a second table sized per sample, four lines (awz auto3_17)': ["Speed    Port    Cost    Flaps    Errors    Vlan\nGi0/1    4047    1380    enabled  full      fwd\nGi0/6    lag     fwd     full     1041      915\n\nPo5/4/21       83842      x646044\nEth1/8         89164      down\nCable6/8/57    x454316    access\nTe8/3/61       x275670    auto\n","Speed    Port    Cost    Flaps    Errors    Vlan\nGi0/15   3145    2871    trunk    connected  up\nGi0/11   1029    3898    2768     connected  fwd\nGi0/31   disabled  530     2048     fwd       full\n\nTe4/8/7  enabled    connected\nGi1/7    10348      lag\n"],
+    'a Page 2 block two to five spaces apart (awz rag2_37)': ["Type    Cost    Mode    Vlan    Port    Errors\nGi0/34  2272    fwd     1879    fwd     3507\nGi0/34  blk     663     up      down    up\nGi0/1   3461    access  auto    half    down\n\nPage 2\nCable4/6    54723    72573\nTe6/9  11230  84797\nGi1/0   fwd   x973601\nTe7/6  full  trunk\n","Type    Cost    Mode    Vlan    Port    Errors\nGi0/32  321     2754    fwd     3143    3312\nGi0/5   half    enabled  half    full    594\nGi0/15  1133    down    blk     741     trunk\n\nPage 2\nCable6/7    73203    auto\nCable9/3   disabled   x406130\nCable4/3     x150191     x513639\nGi2/7   x734886   58393\n"],
+};
+
+for (const [name, texts] of Object.entries(R14_BLOCKS)) {
+    test(`#966 round 14: ${name}: no doubt, gate 1 passes, each block line read in order`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(gc.positionDoubts(samples).length, 0, fail);
+        assert.ok(r.gate1.passed, fail);
+        const key = ws => JSON.stringify([...ws].sort());
+        for (const text of texts) {
+            const recs = await parse(bridge, tpl, text);
+            const block = text.split('\n\n').slice(1).join('\n').split('\n').filter(l => l.trim() && l !== 'Page 2').map(l => l.trim().split(/\s+/));
+            for (const words of block) assert.ok(recs.some(x => key(Object.values(x).map(String).filter(Boolean)) === key(words)), `${words}\n${JSON.stringify(recs)}\n${fail}`);
+        }
+    }));
+}

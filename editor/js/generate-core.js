@@ -304,8 +304,8 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    // 59: rows set in columns that a group with no header reads under two
-    //    columns of the header above, and rows with empty cells a
+    // 59: rows set in the table's columns that a group with no header
+    //    reads under two columns of the header above in one paragraph, and rows with empty cells a
     //    one-record group joins with other lines (rows on both sides), are
     //    in doubt (strayDoubts, sparseDoubts) (#966, #923). Doubts only:
     //    the template is that of 58.
@@ -9036,13 +9036,16 @@
      * by position alone (columnPass, ADR 0007): a value under no single
      * column of it leaves the row out of the check, so a table of another
      * layout under the header is never put in doubt by it; nor is a row
-     * under a header of words one space apart, nor a row not set in
-     * columns itself (its values one space apart, or lined up with no
-     * word of the table's rows or of its group's other rows: "Gi0/1
-     * abcdefg upxx" under "Port  Vlan  Status  Errors", read in order,
-     * #966 round 13). One variable
-     * under one column, in every row of every sample, is a reading by
-     * position, and is left as it was.
+     * under a header of words one space apart, nor a row not set in the
+     * table's columns (its values one space apart, "Gi0/1 abcdefg upxx"
+     * under "Port  Vlan  Status  Errors", #966 round 13; or a value that
+     * neither starts nor ends where a word of two of the table's rows
+     * above it does, or of its one row: a table with no header sized to
+     * its own content, #966 round 14). The columns are counted block by
+     * block (one paragraph of one sample): one variable under one column
+     * in every row of a block is a reading by position, and is left as it
+     * was, even where it sits under another column in another sample or
+     * paragraph.
      */
     function strayDoubts(ctx, groups, all) {
         const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
@@ -9068,30 +9071,42 @@
             });
             return best;
         };
-        // (The rows of a table, and the rows of each group with no header,
-        // per sample: a stray row is set in columns only where each of
-        // its values starts or ends where a word of another of them does,
-        // #966 round 13.)
-        const rowsOf = new Map();
+        // (The rows of the tables, per sample: a stray row is set in
+        // columns only where each of its values starts or ends where a
+        // word of the rows of the table above it does, #966 rounds 13
+        // and 14.)
+        const pinned = new Map();
         dataEntries(groups).forEach(({ tl, g }) => {
-            if (tl.pipe) return;
-            const key = g.pin ? 'pin' : g;
+            if (tl.pipe || !g.pin) return;
             (tl.src || []).forEach(L => {
                 if (!L || L.raw === undefined) return;
-                if (!rowsOf.has(L.sample)) rowsOf.set(L.sample, new Map());
-                const per = rowsOf.get(L.sample);
-                if (!per.has(key)) per.set(key, new Set());
-                per.get(key).add(L);
+                if (!pinned.has(L.sample)) pinned.set(L.sample, new Set());
+                pinned.get(L.sample).add(L);
             });
         });
-        const edgesBut = (L, g) => {
-            const per = rowsOf.get(L.sample) || new Map();
-            const out = new Set();
-            [per.get('pin'), per.get(g)].forEach(ls => ls && ls.forEach(R => {
-                if (R !== L) tokensOf(expandTabs(R.raw)).forEach(t => out.add('s' + t.start).add('e' + t.end));
-            }));
-            return out;
+        const tableEdges = (L, H) => {
+            const n = new Map();
+            let rows = 0;
+            (pinned.get(L.sample) || new Set()).forEach(R => {
+                if (!(R.index > H.index && R.index < L.index)) return;
+                rows++;
+                new Set(tokensOf(expandTabs(R.raw)).flatMap(t => ['s' + t.start, 'e' + t.end])).forEach(e => n.set(e, (n.get(e) || 0) + 1));
+            });
+            // (An edge two of the table's rows share, or the one row's: a
+            // column's edge, not one word pushed out of line by a wide
+            // cell, which values two to five spaces apart hit by chance.)
+            const need = Math.min(2, rows);
+            return new Set([...n].filter(([, c]) => c >= need).map(([e]) => e));
         };
+        // (A block: the lines of one paragraph of one sample. A table
+        // with no header sized to its own content sits at other places
+        // in each sample and each paragraph, so one variable is counted
+        // under the header's columns block by block, #966 round 14.)
+        const paraOf = new Map();
+        all.forEach(lines => {
+            let p = 0;
+            lines.forEach(x => { if (x.kind === 'blank') p++; else paraOf.set(x, p); });
+        });
         const seen = new Map();
         dataEntries(groups).forEach(({ tl, g }) => {
             if (g.pin || tl.pipe || tl.startIndicator) return;
@@ -9114,20 +9129,24 @@
                     return js.length === 1 && cells.others.every(c => overlap(v, c) === 0) ? js[0] : -1;
                 });
                 if (under.some(j => j === -1)) return;
-                // (A row set in columns: its values two or more spaces
-                // apart, each starting or ending where a word of the
-                // table's rows or of the group's other rows does. Words
-                // one space apart, "Gi0/1 abcdefg upxx" under "Port  Vlan
-                // Status  Errors", or a block that lines up with nothing,
-                // are read in order, and are left as they were.)
+                // (A row set in the table's columns: its values two or
+                // more spaces apart, each starting or ending at an edge
+                // of the table above it (where a word of two of its rows
+                // starts or ends, or of its one row). Words one space
+                // apart, "Gi0/1 abcdefg upxx" under "Port  Vlan  Status
+                // Errors", and a block that lines up only with itself or
+                // with nothing, are read in order, and are left as they
+                // were, #966 rounds 13 and 14.)
                 const at2 = spans.filter(Boolean);
                 if (at2.some((v, k) => k > 0 && v.start - at2[k - 1].end < 2)) return;
-                const edges = edgesBut(L, g);
+                const block = L.sample + '\u0000' + paraOf.get(L);
+                const edges = tableEdges(L, at.H);
                 if (!at2.every(v => edges.has('s' + v.start) || edges.has('e' + v.end))) return;
                 vars.forEach((p, k) => {
                     if (under[k] === null) return;
                     if (!seen.has(g)) seen.set(g, new Map());
-                    const per = seen.get(g);
+                    if (!seen.get(g).has(block)) seen.get(g).set(block, new Map());
+                    const per = seen.get(g).get(block);
                     if (!per.has(p.name)) per.set(p.name, new Map());
                     const cols = per.get(p.name);
                     if (!cols.has(under[k])) cols.set(under[k], []);
@@ -9135,10 +9154,10 @@
                 });
             });
         });
-        seen.forEach((per, g) => per.forEach(cols => {
+        seen.forEach((blocks, g) => blocks.forEach(per => per.forEach(cols => {
             if (cols.size < 2) return;
             cols.forEach(Ls => Ls.forEach(L => ctx.doubts.push({ L, g })));
-        }));
+        })));
     }
 
     /**
