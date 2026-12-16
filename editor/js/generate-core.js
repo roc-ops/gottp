@@ -9134,7 +9134,12 @@
      * of any shape, a fixed line, a line read by another group (a row with
      * a flag, "*  777 ... static", read as text of its own; a row past a
      * page title; a second table of the same positions), a line no group
-     * reads. The rule can name a column the header alone can't (its doubt
+     * reads, a row that leaves a cell empty (no character but spaces under
+     * one of the rule's dash runs, or a row that ends before the last;
+     * review r968g M1: the build without the rule pins such a table's
+     * columns and is loud, the rule's build dropped the pins, and an
+     * unseen row that leaves another cell empty was read one column
+     * over, gate 1 passing). The rule can name a column the header alone can't (its doubt
      * gone, gate 1 passing) while such lines stay misread, so
      * heuristicTemplate then reads the input without the rule. Positions
      * alone: the template's lines and the sample lines they read.
@@ -9151,9 +9156,14 @@
             if (!mine.length || mine.some(x => x !== H && x.index !== H.index)) return true;
             const rule = lines[at + 1];
             if (!rule || rule.kind !== 'sep' || !rule.raw.includes('+')) return true;
+            const runs = [];
+            const re = /[^+\s]+/g;
+            for (let m; (m = re.exec(expandTabs(rule.raw))) !== null;) runs.push([m.index, m.index + m[0].length]);
             return lines.slice(at + 2).some(L => {
                 if (isBlank(L)) return false;
                 if (L.kind === 'sep') return true;
+                const raw = expandTabs(L.raw);
+                if (runs.some(([a, b]) => !raw.slice(a, b).trim())) return true;
                 const gs = new Set(entries.filter(({ tl }) => (tl.src || []).includes(L) || simMatch(tl, L.raw)).map(({ g }) => g));
                 if (gs.size !== 1) return true;
                 const g = [...gs][0];
@@ -13991,10 +14001,11 @@
      * keeps it, so one stray tabbed line (a banner "Uptime<tab>3 days")
      * no longer turns it off for every table. Where a row (a line of a
      * paragraph but its first, or a line alone in its paragraph) is
-     * indented with a tab and another with spaces alone, a loose line
-     * turns the reading off for the whole input, as on base: one table
-     * under both indents was read as two groups, and an unseen row was
-     * lost with gate 1 passing (review r968f M2). Past a few builds, or
+     * indented with a tab and another with spaces alone or not at all,
+     * a loose line turns the reading off for the whole input, as on
+     * base: one table under both indents was read as two groups, and an
+     * unseen row was lost with gate 1 passing (review r968f M2, r968g
+     * M2b; a banner at the margin over tab-led rows is such a pair). Past a few builds, or
      * when nothing is read so, the template, its doubts and gate 1 are
      * those heuristicBefore gives.
      *
@@ -14008,7 +14019,8 @@
      * A table whose columns a "+" rule gave (#923 item 1) keeps that
      * reading only where plusForeign finds every sample the table alone
      * (its header, the "+" rule under it, then rows each read by the
-     * table's one group and by no other; review r968f M1); otherwise,
+     * table's one group and by no other, no row leaving a cell empty;
+     * review r968f M1, r968g M1); otherwise,
      * and where the reading changes nothing, the template, its doubts
      * and gate 1 are those of the build without
      * it (heuristicNoPlus: the tab reading and two-line headers as here,
@@ -14067,7 +14079,8 @@
             const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
             const asWritten = new Set();
             // (A paragraph at a time only where no row is indented with a
-            // tab while another is indented with spaces alone: one
+            // tab while another is indented with spaces alone or not
+            // at all: one
             // table written under both indents was read as two groups,
             // each reading a part of it, and an unseen row was lost
             // with gate 1 passing; review r968f M2. There, a line the
@@ -14104,7 +14117,8 @@
     /**
      * leadsMixed tells whether a line that may be a table's row is
      * indented with a tab (a tab in its indent) while another is
-     * indented with spaces alone. A row here is any line of a paragraph
+     * indented with spaces alone or not at all (review r968g M2b: rows at
+     * the margin in two samples and tab-led in a third were two groups). A row here is any line of a paragraph
      * but its first (a header over the rows), and a line alone in its
      * paragraph: by lines and indents alone, never by what they say.
      */
@@ -14119,7 +14133,7 @@
                 if (first && !alone) return;
                 const lead = /^[ \t]*/.exec(raw)[0];
                 if (lead.includes('\t')) tab = true;
-                else if (lead) space = true;
+                else space = true;
             });
         }
         return tab && space;

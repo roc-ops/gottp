@@ -513,12 +513,22 @@ test('#925.1 a tab-indented line of words in another sample turns the tab readin
 // table of tab-indented rows under a header indented with spaces. Before
 // #966 the banner turned the tab reading off for the whole input and the
 // table was read silently wrong (port=up, status=10). The tab reading is
-// now kept or dropped a paragraph at a time: the banner's paragraph is
-// read as written and the table keeps the reading, read right.
+// was kept or dropped a paragraph at a time: the banner's paragraph was
+// read as written and the table kept the reading, read right. A line at
+// the margin is not tab-led, though, and rows at the margin beside
+// tab-led rows were two groups with an unseen row lost (review r968g
+// M2b): where a line that may be a row is tab-led and another is not,
+// the reading is no longer kept a paragraph at a time, and the banner is
+// read as before #925 again (a known limit, below).
 const BANNER_H = '        Port    Status  Vlan\n';
 const BANNER_ROWS = '\tGi0/1   up      10\n\tGi0/2   down    20\n\tGi0/3   up      30\n';
 
-test('#966.5 a tabbed banner no reading places leaves the table under it read right', withEngine(async (t, bridge) => {
+test('#966.5 a tabbed banner at the margin over a tab-indented table: read as before #925', withEngine(async (t, bridge) => {
+    const texts = ['Uptime\t3 days\n\n' + BANNER_H + BANNER_ROWS];
+    await asBefore(bridge, named(texts), await check(bridge, named(texts)));
+}));
+
+test('#966.5 known limit: a tabbed banner at the margin over a tab-indented table is read wrong, as before #925', { todo: 'a line at the margin beside tab-led rows turns the tab reading off (review r968g M2b)' }, withEngine(async (t, bridge) => {
     const texts = ['Uptime\t3 days\n\n' + BANNER_H + BANNER_ROWS];
     const { tpl, r, fail } = await check(bridge, named(texts));
     assert.equal(r.gate1.passed, true, fail);
@@ -652,6 +662,20 @@ const MIXED_LEAD = [
 
 test('#966.5 one table indented with spaces in two samples and with a tab in a third stays loud', withEngine(async (t, bridge) => {
     const samples = named(MIXED_LEAD);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(tabReading(), 'off', fail);
+    assert.equal(tpl, gc._internal.heuristicBefore(samples), fail);
+}));
+
+// The same table with no indent at all in the first two samples and a
+// tab in the third: a row with no indent is not tab-led either. It was
+// two groups again, gate 1 passing, an unseen row lost (review r968g
+// M2b); it falls back as above and stays loud, as on base.
+const NONE_LEAD = [MIXED_LEAD[0].replace(/^ {8}/gm, ''), MIXED_LEAD[1].replace(/^ {8}/gm, ''), MIXED_LEAD[2]];
+
+test('#966.5 one table with no indent in two samples and a tab in a third stays loud', withEngine(async (t, bridge) => {
+    const samples = named(NONE_LEAD);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, false, fail);
     assert.equal(tabReading(), 'off', fail);

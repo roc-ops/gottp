@@ -241,6 +241,31 @@ for (const [what, texts] of Object.entries(NOT_ALONE)) {
     }));
 }
 
+// A "+" table alone whose sample rows leave a cell empty: the build
+// without the "+" reading pins its columns (column()) and is loud; the
+// "+" reading dropped the pins and passed gate 1, and an unseen row that
+// leaves another cell empty was read with its values one column over
+// (review r968g M1). A "+" table whose samples leave any cell empty is
+// read without the "+" reading: loud, as before.
+const MAC_SKIP_TYPE = '   667  0200.0000.0007            Yes        120   Po7';
+const MAC_SKIP_LEARN = '   668  0200.0000.0008   dynamic             120   Po8';
+const EMPTY_CELL = {
+    'a row with no learn value (an unseen row with no type value)': [[lines(...MAC_HEAD, MAC_R1, MAC_SKIP_LEARN, MAC_R4)], lines(...MAC_HEAD, MAC_R1, MAC_SKIP_TYPE), 'type', '0200.0000.0007'],
+    'a row with no type value (an unseen row with no learn value)': [[lines(...MAC_HEAD, MAC_R1, MAC_SKIP_TYPE, MAC_R4)], lines(...MAC_HEAD, MAC_R1, MAC_SKIP_LEARN), 'learn', '0200.0000.0008'],
+};
+
+for (const [what, [texts, unseen, empty, mac]] of Object.entries(EMPTY_CELL)) {
+    test(`#923.1 a "+"-ruled table alone with ${what}: loud, as before`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(r.gate1.passed, false, fail);
+        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+        // (Nor is the unseen row read with a value in its empty cell.)
+        const recs = await parse(bridge, tpl, unseen);
+        assert.ok(!recs.some(x => x.mac_address === mac && x[empty]), fail + '\n' + JSON.stringify(recs));
+    }));
+}
+
 // --- #923 item 6: NX-OS "interface brief", a header of two lines ---
 
 const BRIEF = lines(
