@@ -1,5 +1,6 @@
 // Tests for the fixed-width leftovers of #966 and #923: a rule whose dash
-// runs meet at "+" gives a header its columns (#923 item 1); a second
+// runs meet at "+" is read as before, the shapes the reviews of #968 found
+// read right or loud as on base (#923 item 1, not done); a second
 // header line that lines up with the rows' columns only where the first
 // does too is part of the header, not a row (#923 item 6); and a row with
 // empty cells that a group of one record reads, joined with lines that
@@ -57,6 +58,13 @@ async function parse(bridge, tpl, text) {
 }
 
 // --- #923 item 1: a rule of dash runs joined by "+" ---
+//
+// Generate doesn't read a "+" rule's runs as columns (#966 round 10b):
+// the reading was kept only where every column was pinned with column(),
+// which reads a value by its header word's cell, not the rule's run, and
+// no input tested kept it, so it was taken out. Each test below is a
+// shape a review of #968 found the reading got wrong: each reads right or
+// stays loud, as on base. The notes keep what the reading did.
 
 const MODULES = lines(
     'Chassis Type: C9410R',
@@ -71,7 +79,7 @@ const MODULES = lines(
     ''
 );
 
-test('#923.1 show module: the "+" rule gives Card Type, Model and Serial No. their columns, read right', withEngine(async (t, bridge) => {
+test('#923.1 show module under a "+" rule: Card Type, Model and Serial No. read right, as before', withEngine(async (t, bridge) => {
     const samples = named([MODULES]);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.ok(r.gate1.passed, fail);
@@ -116,9 +124,9 @@ test('#923.1 a "+" rule over a flag column it does not mark: read by the header,
 // no value of their own, and the table was read twice and loud (#923
 // item 1, review r968d). The rule gives each its column, but the engine's
 // column() check reads a value by its header word's cell, not the rule's
-// run, and "1" sits left of "Mod": the table can't be pinned, so the "+"
-// reading is dropped and it stays loud, as before (review r968h M1). The
-// right reading is kept as a known limit.
+// run, and "1" sits left of "Mod": the table can't be pinned, so it stays
+// loud, as before (review r968h M1). The right reading is kept as a known
+// limit.
 const CENTRED_ROW = (a, b, c, d) => (a.padEnd(6) + b.padEnd(8) + c.padEnd(21) + d).replace(/\s+$/, '') + '\n';
 const CENTRED_HEAD = '  Mod   Ports       Card Type          Model\n-----+-------+--------------------+---------\n';
 const CENTRED = [
@@ -130,7 +138,6 @@ test('#923.1 header words centred over a "+" rule\'s runs: loud, as before', wit
     const samples = named(CENTRED);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, false, fail);
-    assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
 }));
 
 test('#923.1 known limit: header words centred over a "+" rule\'s runs, each run a column, read right', { todo: 'column() reads by the header word\'s cell, not the rule\'s run (review r968h M1)' }, withEngine(async (t, bridge) => {
@@ -166,7 +173,6 @@ test('#923.1 a "+"-ruled table with a line of its block read by another group: l
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, false, fail);
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
-    assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
 }));
 
 // The table's rows go on past a blank line (or a line of spaces, or a
@@ -211,11 +217,10 @@ for (const [what, texts] of Object.entries(BLANK_SPLIT)) {
         const { tpl, r, fail } = await check(bridge, samples);
         assert.equal(r.gate1.passed, false, fail);
         assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
-        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
     }));
 }
 
-// The "+" reading is kept only where every sample is the table alone:
+// Round 8 kept the "+" reading only where every sample was the table alone:
 // its header first, the "+" rule under it, then rows each read by the
 // table's one group. A sample without the header, rows above it, a
 // dash-only rule under a row, the header printed again over a rule one
@@ -248,7 +253,6 @@ for (const [what, texts] of Object.entries(NOT_ALONE)) {
         const samples = named(texts);
         const { tpl, r, fail } = await check(bridge, samples);
         assert.equal(r.gate1.passed, false, fail);
-        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
     }));
 }
 
@@ -270,7 +274,6 @@ for (const [what, [texts, unseen, empty, mac]] of Object.entries(EMPTY_CELL)) {
         const samples = named(texts);
         const { tpl, r, fail } = await check(bridge, samples);
         assert.equal(r.gate1.passed, false, fail);
-        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
         // (Nor is the unseen row read with a value in its empty cell.)
         const recs = await parse(bridge, tpl, unseen);
         assert.ok(!recs.some(x => x.mac_address === mac && x[empty]), fail + '\n' + JSON.stringify(recs));
@@ -281,10 +284,10 @@ for (const [what, [texts, unseen, empty, mac]] of Object.entries(EMPTY_CELL)) {
 // a later cell of more than one word (review r968h M1). Read by its "+"
 // rule without column() pins, the row line read cells by word order:
 // "158 ... full      spare lab" gave state "spare", description "lab",
-// gate 1 passing. The "+" reading is kept only where every column of the
-// table is pinned (the engine's column() check, by the header's cells);
-// these can't be (a header word over no value of its own, or values in
-// doubt), so they are read as before, and stay loud.
+// gate 1 passing. Round 10 kept the "+" reading only where every column
+// of the table was pinned (the engine's column() check, by the header's
+// cells); these can't be (a header word over no value of its own, or
+// values in doubt), so they are read as before, and stay loud.
 const DESC_HEAD = lines(
     '   vlan   mac address       speed   state                     description',
     '---------+-----------------+-------+--------+-------------------------------',
@@ -327,16 +330,14 @@ for (const [what, texts] of Object.entries(MULTI_WORD)) {
         const samples = named(texts);
         const { tpl, r, fail } = await check(bridge, samples);
         assert.equal(r.gate1.passed, false, fail);
-        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
     }));
 }
 
-// A "+"-ruled table alone, every sample row full, that the build without
-// the "+" reading reads with gate 1 passing: pinned, the "+" build only
-// adds column() pins to that build's row lines (one group per pinned
-// line), and lost an unseen row whose age, one digit shorter than the
-// samples', sits under the header's gap and not its word "age"; the build
-// without the reading is kept, so that row is read, as before (r968h M1
+// A "+"-ruled table alone, every sample row full, read with gate 1
+// passing: round 10's pinned "+" build only added column() pins to the
+// row lines (one group per pinned line), and lost an unseen row whose
+// age, one digit shorter than the samples', sits under the header's gap
+// and not its word "age". Read as before, that row is read (r968h M1
 // follow-up, plus10 ue+uw+two+cen #1).
 const AGE_HEAD = lines(
     '   vlan      mac address      learn      type        flaps          age',
@@ -353,11 +354,10 @@ const AGE_UNSEEN = lines(AGE_HEAD,
     '    324    0200.0000.0098    Yes       dynamic     54314               6286',
 );
 
-test('#923.1 a "+"-ruled table the build without the reading reads: that build is kept, an unseen narrower value is read', withEngine(async (t, bridge) => {
+test('#923.1 a "+"-ruled table read with gate 1 passing: an unseen narrower value is read, as before', withEngine(async (t, bridge) => {
     const samples = named(AGE);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, true, fail);
-    assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
     assert.doesNotMatch(tpl, /column\(/, fail);
     const recs = await parse(bridge, tpl, AGE_UNSEEN);
     assert.deepEqual(recs.find(x => x.vlan === 324), { vlan: 324, mac_address: '0200.0000.0098', learn: 'Yes', type: 'dynamic', flaps: 54314, age: 6286 }, fail);
