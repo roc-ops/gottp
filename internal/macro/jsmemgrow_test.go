@@ -43,6 +43,11 @@ func TestJSMemStopsNearBudget(t *testing.T) {
 		{"map species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(500000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
 		{"map species plain object, Proxy", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = new Proxy(B.from(new Array(500000).fill(1)), {});", "for (var r = 0; r < 8; r++) keep.push(b.map(function (x) { return x; }));"},
 		{"filter species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(500000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.filter(function (x) { return true; }));"},
+		// flat's result made by a species that isn't an array, counted
+		// as it is written (#952 review r952l M1).
+		{"flat species plain object", "Object.defineProperty(Array, Symbol.species, {configurable: true, get: function () { return function () { return {}; }; }}); var b = new Array(500000).fill(1);", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
+		{"flat subclass species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from(new Array(500000).fill(1));", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
+		{"flat nested subclass species plain object", "class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var b = B.from([new Array(500000).fill(1)]);", "for (var r = 0; r < 8; r++) keep.push(b.flat());"},
 		// A text with a char past Latin-1 takes two bytes a char (#952
 		// review r952k S1).
 		{"join wide separator", "var a = new Array(200000).fill('');", "for (var r = 0; r < 8; r++) keep.push(a.join('\u20ac'.repeat(100)));"},
@@ -86,6 +91,8 @@ func TestJSMemWithinBudgetPasses(t *testing.T) {
 		// budget.
 		{"map subclass", "class B extends Array {} var b = B.from(new Array(600000).fill(1));", "keep.push(b.map(function (x) { return x; }));"},
 		{"map Proxy get trap", "var b = new Proxy(new Array(600000).fill(1), {get: function (t, k, r) { return Reflect.get(t, k, r); }});", "keep.push(b.map(function (x) { return x; }));"},
+		// flat of a subclass makes an array (#952 review r952l M1).
+		{"flat subclass", "class B extends Array {} var b = B.from(new Array(400000).fill([1]));", "keep.push(b.flat());"},
 		// A join of mostly holes (#952 review r952k S2).
 		{"join holes", "var a = []; a.length = 10000000; a[5] = 'x';", "keep.push(a.join(','));"},
 	} {

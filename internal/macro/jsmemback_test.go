@@ -2,7 +2,10 @@ package macro
 
 import (
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/roc-ops/gottp/internal/memlimit"
@@ -231,24 +234,160 @@ func TestJSMemSameResults(t *testing.T) {
 		`(function () { var a = [1, , 3, , 5]; var log = []; Object.defineProperty(a, 2, {get: function () { a.length = 3; log.push("g"); return 3; }}); var r = a.join(); return r + log.join(); })()`,
 		`(function () { var a = []; a.length = 6; Object.defineProperty(a, 1, {get: function () { a[4] = "late"; return "b"; }}); return a.join("|"); })()`,
 		`(function () { var t = new Uint8Array([1, 2, 3]); var o = []; for (var x of t) o.push(x); for (var [i, x] of t.entries()) o.push(i * x); o.push([...t.keys()].join("")); var it = t.values(); o.push(JSON.stringify(it.next())); return o.join() + ":" + Uint8Array.prototype[Symbol.iterator].name; })()`,
+		// #952 review r952l M3: join reads its separator after the
+		// length and no item past it; a run of holes with a separator
+		// past ASCII; flat reads each item in order, as without the
+		// Sandbox, whatever a getter or a trap changes, and its depth
+		// after the length.
+		`(function () { var a = [1, 2, 3], b = [1, , 3]; var s = {toString: function () { this.t.push(4, 5); return "-"; }}; s.t = a; var r = a.join(s); s.t = b; return r + ":" + b.join(s) + ":" + a.length + ":" + [1, 2, 3].join({toString: function () { return "+"; }}); })()`,
+		`(function () { var a = [1, 2, 3]; var r = a.join({toString: function () { a.length = 1; return "-"; }}); return r + ":" + a.length; })()`,
+		`(function () { var a = []; a[5] = "x"; a[2] = "y"; return a.join("\u20ac") + ":" + [, , "y"].join("\u20ac") + ":" + new Array(6).join("\u00e9\u20ac") + ":" + [1, , , , 2].join("\u4e2d"); })()`,
+		`(function () { var p1 = [1]; var b = [p1, 0]; Object.defineProperty(b, 1, {get: function () { p1[0] = "changed"; p1.push("late"); return 2; }}); var q1 = [1]; var c = [q1, [2]]; Object.defineProperty(c, 1, {get: function () { q1.length = 0; return [2]; }}); var r1 = [1]; var d = [[r1], 9]; Object.defineProperty(d, 1, {get: function () { r1[0] = "deep"; return 9; }}); return JSON.stringify([b.flat(), c.flat(), d.flat(2)]); })()`,
+		`(function () { var p1 = [1, 2]; var b = [p1, [3], 4]; var p2 = b[1]; Object.defineProperty(b, 2, {get: function () { p1[0] = "X"; p2.push("Y"); return 4; }}); return JSON.stringify(b.flat()); })()`,
+		`(function () { var p1 = [1]; var t = [p1, [2]]; var b = new Proxy(t, {has: function (tg, k) { if (k === "1") p1[0] = "trap"; return k in tg; }}); return JSON.stringify(Array.prototype.flat.call(b)); })()`,
+		`(function () { var log = []; var p1 = [1]; Object.defineProperty(p1, 0, {get: function () { log.push("p1"); return 1; }}); var b = [p1, 0]; Object.defineProperty(b, 1, {get: function () { log.push("b1"); return 0; }}); b.flat(); return log.join(); })()`,
+		`(function () { var p1 = [1]; var b = [p1, , [2]]; Object.defineProperty(Array.prototype, 1, {configurable: true, get: function () { p1[0] = "proto"; return [7]; }}); try { var r = b.flat(); return JSON.stringify([r.length, r[0], r[2], r[3], Object.keys(r)]); } finally { delete Array.prototype[1]; } })()`,
+		`(function () { var b = []; for (var i = 0; i < 10; i++) { b.push([i]); b.push(i); } Object.defineProperty(Array.prototype, 3, {configurable: true, get: function () { return "G"; }, set: function () {}}); try { var r = b.flat(); return r.length + ":" + Object.keys(r).join(); } finally { delete Array.prototype[3]; } })()`,
+		`(function () { var b = [[1], [2]]; var r = b.flat({valueOf: function () { b.push([3]); return 1; }}); return JSON.stringify(r) + JSON.stringify([[1], [[2]]].flat(undefined)) + JSON.stringify([[1], [[2]]].flat(NaN)) + JSON.stringify([[1], [[2]]].flat(-1)); })()`,
+		`(function () { var log = []; var t = [[1], 2]; var p = new Proxy(t, {get: function (tg, k, r) { log.push(String(k)); return Reflect.get(tg, k, r); }}); p.flat({valueOf: function () { log.push("depth"); return 1; }}); return log.join(); })()`,
+		`(function () { var t = [1, 2, 3]; var h = {has: function (tg, k) { h.get = function (tg, k) { return k === "length" ? 5 : "G" + k; }; return k in tg; }}; var p = new Proxy(t, h); return JSON.stringify(p.flat()); })()`,
+		`(function () { var t = [1, 2, 3]; var h = {has: function (tg, k) { h.get = function (tg, k) { return k === "length" ? 5 : "G" + k; }; return k in tg; }}; var p = new Proxy(t, h); return Array.prototype.join.call(p, "-"); })()`,
+		`(function () { var log = []; var t = [[1], 2]; Object.defineProperty(t, "constructor", {get: function () { log.push("c"); return Array; }}); Object.defineProperty(t, 1, {get: function () { log.push("1"); return 2; }}); t.flat(); class B extends Array {} var b = B.from([[1], [2, [3]]]); var r = b.flat(); return log.join() + (r instanceof B) + JSON.stringify(r) + r.length; })()`,
+		`(function () { class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var r = B.from([[1, 2], 3, [, 4]]).flat(); var q = new Proxy([[1], 2], {}); Object.defineProperty(Array, Symbol.species, {configurable: true, get: function () { return function () { return {length: 0, x: 1}; }; }}); try { return JSON.stringify(r) + Object.keys(r) + JSON.stringify([[5], 6].flat()) + JSON.stringify(q.flat()); } finally { delete Array[Symbol.species]; } })()`,
 	} {
-		t.Run(expr, func(t *testing.T) {
-			vm := goja.New()
-			want, err := vm.RunString(expr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			vm = goja.New()
-			if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
-				t.Fatal(err)
-			}
-			got, err := vm.RunString(expr)
-			if err != nil {
-				t.Fatalf("with the Sandbox: %v (without: %v)", err, want)
-			}
-			if !got.StrictEquals(want) {
-				t.Errorf("with the Sandbox %v, without %v", got, want)
-			}
-		})
+		t.Run(expr, func(t *testing.T) { jsSame(t, expr) })
 	}
+}
+
+// jsSame fails t unless expr gives the same value with the Sandbox as
+// without it.
+func jsSame(t *testing.T, expr string) {
+	t.Helper()
+	vm := goja.New()
+	want, err := vm.RunString(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm = goja.New()
+	if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := vm.RunString(expr)
+	if err != nil {
+		t.Fatalf("with the Sandbox: %v (without: %v)", err, want)
+	}
+	if !got.StrictEquals(want) {
+		t.Errorf("with the Sandbox %v, without %v", got, want)
+	}
+}
+
+// The prelude's own arrays are made as data, not written through an
+// index accessor on Array.prototype (#952 review r952l): with a getter
+// and a setter at [1] (and a getter alone), every result is the one
+// without the Sandbox.
+func TestJSMemSameResultsProtoIndex(t *testing.T) {
+	for _, acc := range []string{
+		"get: function () { return 'G'; }, set: function (v) {}",
+		"get: function () { return 'G'; }",
+	} {
+		for _, call := range []string{
+			"[1, 2, 3].join('-')", "[1, 2, 3].toLocaleString()", "[1, , 3].join('-')", "String([1, 2, 3])",
+			"Array.prototype.join.call({length: 3, 0: 'a', 1: 'b', 2: 'c'}, '-')", "new Float64Array([1.5, 2.5, 3.5]).join('-')",
+			"new Int8Array([1, 2, 3]).toLocaleString()", "[[1], [2], [3]].flat()", "[[1, 2], [3, [4, 5]], 6].flat(Infinity)",
+			"[1, 2, 3].flatMap(function (x) { return [x]; })", "[1, 2, 3].flatMap(function (x) { return new Proxy([x, x], {}); })",
+			"[0].concat({length: 3, 0: 'a', 1: 'b', 2: 'c', [Symbol.isConcatSpreadable]: true})", "[0].concat(new Proxy([1, 2, 3], {get: function (t, k, r) { return Reflect.get(t, k, r); }}))",
+			"Array.from({length: 3, 0: 'a', 1: 'b', 2: 'c'})", "[1, 2, 3].map(function (x) { return x; })", "[1, 2, 3].filter(function () { return true; })",
+			"[1, 2, 3].slice()", "[1, 2, 3].splice(0)", "[1, 2, 3].toSpliced(0, 0)", "[1, 2, 3].toReversed()", "[1, 2, 3].toSorted()", "[1, 2, 3].with(0, 9)",
+			"'a,b,c'.split(',')", "Object.entries({a: 1, b: 2, c: 3})", "[...new Set([1, 2, 3])]", "'abc'.match(/./g)", "'a-b-c'.replace(/-/g, function (m, i) { return arguments.length + ':' + i; })",
+			"new Proxy([1, 2, 3], {get: function (t, k, r) { return Reflect.get(t, k, r); }}).map(function (x) { return x; })",
+			"Array.prototype.map.call({length: 3, 0: 'a', 1: 'b', 2: 'c'}, function (x, i, a) { return x + a.length; })",
+			"String.raw({raw: ['a', 'b', 'c']}, 1, 2)", "JSON.stringify([1, [2, 3], {a: [4, 5]}])",
+		} {
+			expr := "(function () { Object.defineProperty(Array.prototype, 1, {configurable: true, " + acc + "}); try { var r = " + call +
+				"; return typeof r === 'object' ? JSON.stringify([r.length, r[0], r[2], Object.keys(r), Array.isArray(r)]) : String(r); } catch (e) { return 'throws ' + e.name; } finally { delete Array.prototype[1]; } })()"
+			t.Run(strings.Fields(acc)[0]+strconv.Itoa(len(acc))+" "+call, func(t *testing.T) { jsSame(t, expr) })
+		}
+	}
+}
+
+// An array inside itself is joined as engines do (an array already
+// being joined is ""), quickly, with the Sandbox: goja without it
+// recurses until Go's stack overflows (#952 review r952l).
+func TestJSMemJoinCycle(t *testing.T) {
+	expr := `(function () { var a = [1]; a.push(a); var b = [1, [2]]; b[1].push(b); var p = new Proxy([3], {}); p.push(p); var l = []; for (var i = 0; i < 70000; i++) l.push(i); l.push(l); return [a.join(), String(a), a.toLocaleString(), b.join("-"), String(p), l.join().length].join("|"); })()`
+	vm := goja.New()
+	vm.SetMaxCallStackSize(DefaultMaxDepth)
+	if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(10*time.Second, func() { vm.Interrupt("timed out") })
+	defer timer.Stop()
+	got, err := vm.RunString(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "1,|1,|1,|1-2,|3,|" + strconv.Itoa(jsJoinedLen(70000)); got.String() != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// jsJoinedLen is the length of 0..n-1 joined by commas, with one more
+// comma for an empty item after them.
+func jsJoinedLen(n int) int {
+	l := 0
+	for i := 0; i < n; i++ {
+		l += len(strconv.Itoa(i)) + 1
+	}
+	return l
+}
+
+// The flat batch path copies arrays later than the built-in would read
+// them, only while no read can run code: jsCalm finds an array whose
+// items are plain values (goja's propValueCount, by reflection) and
+// jsQuiet prototypes with no items. On a goja whose layout isn't the one
+// known, nothing is calm and every read is the built-in's own order
+// (#952 review r952l M3).
+func TestJSMemCalm(t *testing.T) {
+	if !jsArrayLayout().found {
+		t.Fatal("goja's array layout not found: flat never batches")
+	}
+	vm := goja.New()
+	arrProto := vm.Get("Array").ToObject(vm).Get("prototype").ToObject(vm)
+	objProto := vm.Get("Object").ToObject(vm).Get("prototype").ToObject(vm)
+	for src, want := range map[string]bool{
+		"[1, 2, 3]":                    true,
+		"[]":                           true,
+		"var s = []; s[100000] = 1; s": true,
+		"[1, , 3]":                     true,
+		"var g = [1, 2]; Object.defineProperty(g, 1, {get() { return 2; }}); g":                false,
+		"var gs = []; gs[100000] = 1; Object.defineProperty(gs, 5, {get() { return 2; }}); gs": false,
+		"Object.freeze([1, 2])":                          false,
+		"class B extends Array {}; B.of(1)":              false,
+		"new Proxy([1], {})":                             false,
+		"({length: 1, 0: 1})":                            false,
+		"var n = [1]; Object.setPrototypeOf(n, null); n": false,
+		"1": false,
+	} {
+		v, err := vm.RunString(src)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		if got := jsCalm(v, arrProto); got != want {
+			t.Errorf("jsCalm(%s) = %v, want %v", src, got, want)
+		}
+	}
+	quiet := func(src string, want bool) {
+		t.Helper()
+		if _, err := vm.RunString(src); err != nil {
+			t.Fatal(err)
+		}
+		if got := jsQuiet(arrProto, objProto); got != want {
+			t.Errorf("after %q jsQuiet = %v, want %v", src, got, want)
+		}
+	}
+	quiet("", true)
+	quiet("Object.defineProperty(Array.prototype, 3, {configurable: true, get() { return 1; }})", false)
+	quiet("delete Array.prototype[3]", true)
+	quiet("Object.prototype[0] = 1", false)
+	quiet("delete Object.prototype[0]; Array.prototype.x = 1; Object.prototype['01'] = 1", true)
 }

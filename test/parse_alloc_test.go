@@ -35,17 +35,42 @@ func heapObjects() uint64 {
 	return s[0].Value.Uint64()
 }
 
+// heapLive is the heap the last collection found live: what is kept,
+// without the garbage made since.
+func heapLive() uint64 {
+	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
+}
+
 // parsePeak parses tmpl's one-line input and returns the most the heap
 // grew by while it ran, and the error.
 func parsePeak(t *testing.T, tmpl string, opts *gottp.CompileOptions) (int64, error) {
 	t.Helper()
+	peak, _, err := parseHeaps(t, tmpl, opts)
+	return peak, err
+}
+
+// parseHeaps is parsePeak's peak, and the most the live heap (as each
+// collection found it) grew by: what the parse kept, which garbage the
+// collector has yet to reach doesn't change.
+func parseHeaps(t *testing.T, tmpl string, opts *gottp.CompileOptions) (int64, int64, error) {
+	t.Helper()
 	ct := compileT(t, tmpl+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", opts)
 	runtime.GC()
-	base := heapObjects()
-	var peak atomic.Uint64
+	base, baseLive := heapObjects(), heapLive()
+	var peak, live atomic.Uint64
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
+	sample := func() {
+		if h := heapObjects(); h > peak.Load() {
+			peak.Store(h)
+		}
+		if h := heapLive(); h > live.Load() {
+			live.Store(h)
+		}
+	}
 	go func() {
 		defer wg.Done()
 		for {
@@ -54,16 +79,15 @@ func parsePeak(t *testing.T, tmpl string, opts *gottp.CompileOptions) (int64, er
 				return
 			default:
 			}
-			if h := heapObjects(); h > peak.Load() {
-				peak.Store(h)
-			}
+			sample()
 			time.Sleep(200 * time.Microsecond)
 		}
 	}()
 	_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
 	close(done)
 	wg.Wait()
-	return int64(peak.Load()) - int64(base), err
+	sample()
+	return int64(peak.Load()) - int64(base), int64(live.Load()) - int64(baseLive), err
 }
 
 // builtinCases are the r952a review's rows: each value would take from
@@ -181,21 +205,27 @@ func TestParseAllocFlatPieces(t *testing.T) {
 		{"self-nested pieces, small budget", jsMacro("var a = []; a.push(a); var b = new Array(750000).fill(a); var k = []; for (var r = 0; r < 8; r++) k.push(b.flat()); data.n = k.length;"), 128 << 20, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			grew, err := parsePeak(t, tc.tmpl, limit(tc.budget))
-			t.Logf("the heap grew by %d MiB (%v)", grew>>20, err)
+			grew, kept, err := parseHeaps(t, tc.tmpl, limit(tc.budget))
+			t.Logf("the heap grew by %d MiB, kept %d MiB (%v)", grew>>20, kept>>20, err)
 			if tc.fail != (err != nil) || err != nil && !errors.Is(err, gottp.ErrMemoryLimit) {
 				t.Fatalf("error %v, want ErrMemoryLimit: %v", err, tc.fail)
 			}
-			// The kept results are a fair use of the budget, and what
-			// each flat leaves behind is garbage the collector lets
-			// grow to about the live heap again before it runs (Sandbox
-			// off peaks at 1.6 times this budget for the one-item script): failing,
-			// the heap stays under half as much again as the budget.
-			// That what is kept stays within an eighth of it is checked
-			// by internal/macro's TestJSMemStopsNearBudget.
+			// What the script keeps (the live heap at the last
+			// collection) stays within the budget and an eighth. The
+			// peak also counts what each flat leaves behind: garbage
+			// the collector lets grow to about the live heap again
+			// before it runs, so how high it gets depends on when the
+			// collector runs (Sandbox off peaks at 1.6 times this
+			// budget for the one-item script). Failing, the peak stays
+			// under twice the budget at GOMAXPROCS 1, 2, 4 and 8 (181
+			// to 195 MiB, keeping 100 to 128, measured on 128 MiB, 10 runs
+			// each; #952 review r952l M2).
+			if max := tc.budget + tc.budget/8; kept > max {
+				t.Errorf("the heap kept %d MiB, past %d MiB", kept>>20, max>>20)
+			}
 			max := tc.budget + tc.budget/8
 			if tc.fail {
-				max = tc.budget + tc.budget/2
+				max = 2 * tc.budget
 			}
 			if grew > max {
 				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)

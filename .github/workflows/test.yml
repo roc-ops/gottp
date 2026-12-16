@@ -63,9 +63,10 @@ jobs:
           go-version-file: go.mod
 
       # Each test makes values near its budget; one package alone keeps
-      # their timing from other packages' (#952 r13b).
+      # their timing from other packages' (#952 r13b). They took 172 s
+      # on CI; 20 m keeps them well clear of the 10 m default (r952l S5).
       - name: go test
-        run: go test -count=1 -run '^TestJSMem' ./internal/macro/
+        run: go test -count=1 -timeout 20m -run '^TestJSMem' ./internal/macro/
 
   race:
     name: go test -race
