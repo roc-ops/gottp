@@ -4919,10 +4919,9 @@
     let tabReading = null;
     // heuristicTemplate's "+" rule reading (#923 item 1): on, or off for
     // a build without it; heads, the header lines whose columns a "+"
-    // rule gave; foreign, whether a build of the run read a line of such
-    // a table's block by a line of another group (plusForeign; once set,
-    // it stays set for the run's later builds, review r968e N2). Null
-    // outside it: on.
+    // rule gave; foreign, whether a build of the run read anything but
+    // such a table alone (plusForeign; once set, it stays set for the
+    // run's later builds, review r968e N2). Null outside it: on.
     let plusReading = null;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
@@ -9124,83 +9123,44 @@
     }
 
     /**
-     * plusForeign tells whether a line of the block of a table whose
-     * columns a "+" rule gave is read by a line of a group other than the
-     * one that reads most of the block's lines (review r968d M1): a row
-     * with a flag ("*  777 ... static") read as fixed text of a group of
-     * its own, a row one space less indented read by a line nested under
-     * it. The rule can name a column the header alone can't (its doubt
-     * gone, gate 1 passing) while such rows stay misread, so
-     * heuristicTemplate reads that input without the rule.
-     *
-     * The block runs from the line under the header to the end of the
-     * sample, past blank lines and lines of spaces (rows past a blank
-     * line are the table's too, review r968e M1), and is cut into parts
-     * at each later ruled header (a line over a rule line: the two lines
-     * start the next part). The parts under one "+" rule, the same line
-     * (the first part, the header printed again, the table in another
-     * sample), are one table: one group must read every line of them
-     * that any group reads. Each other part (another "+" rule, a rule
-     * without "+") is checked so on its own.
-     * By positions alone: the template's lines and the sample lines they
-     * read.
+     * plusForeign tells whether a build that read a header's columns by a
+     * "+" rule (#923 item 1) read anything but that one table (review
+     * r968d, r968e, r968f M1). The "+" reading is kept only where every
+     * sample is the table alone: its header (a header heads holds, one
+     * per sample, the first line that isn't blank), the "+" rule on the
+     * line under it, and then lines each read as a row by one group, the
+     * same in every sample, and by no other. Anything else is foreign: a
+     * sample without the header, a line above it, a second header or rule
+     * of any shape, a fixed line, a line read by another group (a row with
+     * a flag, "*  777 ... static", read as text of its own; a row past a
+     * page title; a second table of the same positions), a line no group
+     * reads. The rule can name a column the header alone can't (its doubt
+     * gone, gate 1 passing) while such lines stay misread, so
+     * heuristicTemplate then reads the input without the rule. Positions
+     * alone: the template's lines and the sample lines they read.
      */
     function plusForeign(groups, all, heads) {
-        const entries = dataEntries(groups);
+        const entries = dataEntries(groups).filter(({ tl }) => tl.parts.some(isVar));
         const isBlank = x => !x || x.kind === 'blank' || !x.raw || !x.raw.trim();
-        const isRule = x => !isBlank(x) && x.kind === 'sep';
-        const plusRule = x => isRule(x) && x.raw.includes('+');
-        const foreign = part => {
-            const readers = [];
-            part.forEach(L => {
+        let T = null;
+        return all.some(lines => {
+            const at = lines.findIndex(L => !isBlank(L));
+            if (at < 0) return false;
+            const H = lines[at];
+            const mine = heads.filter(x => x.sample === H.sample);
+            if (!mine.length || mine.some(x => x !== H && x.index !== H.index)) return true;
+            const rule = lines[at + 1];
+            if (!rule || rule.kind !== 'sep' || !rule.raw.includes('+')) return true;
+            return lines.slice(at + 2).some(L => {
+                if (isBlank(L)) return false;
+                if (L.kind === 'sep') return true;
                 const gs = new Set(entries.filter(({ tl }) => (tl.src || []).includes(L) || simMatch(tl, L.raw)).map(({ g }) => g));
-                if (gs.size) readers.push(gs);
+                if (gs.size !== 1) return true;
+                const g = [...gs][0];
+                if (T === null) T = g;
+                return g !== T;
             });
-            if (!readers.length) return false;
-            const count = new Map();
-            readers.forEach(gs => gs.forEach(g => count.set(g, (count.get(g) || 0) + 1)));
-            const T = [...count].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
-            return readers.some(gs => !gs.has(T));
-        };
-        // (Where each sample's block starts: under a header heads holds, or
-        // under the first header over a "+" rule.)
-        const from = new Map();
-        const at = (lines, i) => {
-            if (i >= 0 && (!from.has(lines) || from.get(lines) > i)) from.set(lines, i);
-        };
-        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
-        heads.forEach(H => {
-            const lines = bySample.get(H.sample);
-            if (!lines) return;
-            const i = lines.indexOf(H);
-            at(lines, i >= 0 ? i : lines.findIndex(L => L.index === H.index));
         });
-        all.forEach(lines => at(lines, lines.findIndex((L, j) => j + 1 < lines.length && !isBlank(L) && !isRule(L) && plusRule(lines[j + 1]))));
-        // (Parts under one "+" rule, the same line, are one table.)
-        const tables = new Map();
-        const others = [];
-        from.forEach((i, lines) => {
-            let part = [];
-            const close = () => {
-                const rule = part.find(isRule);
-                if (!rule || !plusRule(rule)) return others.push(part);
-                const key = rule.raw.trimEnd();
-                tables.set(key, (tables.get(key) || []).concat(part));
-            };
-            for (let j = i + 1; j < lines.length; j++) {
-                const L = lines[j];
-                if (isBlank(L)) continue;
-                if (isRule(L) && j - 1 > i && !isBlank(lines[j - 1]) && !isRule(lines[j - 1])) {
-                    // (A ruled header: its line opens the next part.)
-                    const H2 = part.pop();
-                    close();
-                    part = H2 ? [H2] : [];
-                }
-                part.push(L);
-            }
-            close();
-        });
-        return [...tables.values()].some(foreign) || others.some(foreign);
     }
 
     /**
@@ -14029,9 +13989,14 @@
      * line) read as written, as before #925, and the build is made
      * again, until no line is loose; a paragraph the reading places
      * keeps it, so one stray tabbed line (a banner "Uptime<tab>3 days")
-     * no longer turns it off for every table. Past a few builds, or when
-     * nothing is read so, the template, its doubts and gate 1 are those
-     * heuristicBefore gives.
+     * no longer turns it off for every table. Where a row (a line of a
+     * paragraph but its first, or a line alone in its paragraph) is
+     * indented with a tab and another with spaces alone, a loose line
+     * turns the reading off for the whole input, as on base: one table
+     * under both indents was read as two groups, and an unseen row was
+     * lost with gate 1 passing (review r968f M2). Past a few builds, or
+     * when nothing is read so, the template, its doubts and gate 1 are
+     * those heuristicBefore gives.
      *
      * Indents are never grouped by width: a header indented with eight
      * spaces over rows indented with a tab is two indents, read as
@@ -14041,10 +14006,11 @@
      * show) was read as a row, with gate 1 passing.
      *
      * A table whose columns a "+" rule gave (#923 item 1) keeps that
-     * reading only where plusForeign finds its block read by one group
-     * (its parts under one "+" rule, in every sample, by one; each other
-     * part by one); otherwise, and where the reading changes nothing,
-     * the template, its doubts and gate 1 are those of the build without
+     * reading only where plusForeign finds every sample the table alone
+     * (its header, the "+" rule under it, then rows each read by the
+     * table's one group and by no other; review r968f M1); otherwise,
+     * and where the reading changes nothing, the template, its doubts
+     * and gate 1 are those of the build without
      * it (heuristicNoPlus: the tab reading and two-line headers as here,
      * the "+" runs not read). A "+" build kept is the first one, with its
      * doubts put back: two builds (review r968d, r968e).
@@ -14100,6 +14066,14 @@
         try {
             const lines = new Map(normalizeSamples(samples).map(s => [s.name, splitLines(s.text)]));
             const asWritten = new Set();
+            // (A paragraph at a time only where no row is indented with a
+            // tab while another is indented with spaces alone: one
+            // table written under both indents was read as two groups,
+            // each reading a part of it, and an unseen row was lost
+            // with gate 1 passing; review r968f M2. There, a line the
+            // reading can't place reads the whole input as written, as
+            // on base.)
+            const mixed = leadsMixed(lines);
             for (let pass = 0; pass < TAB_PASSES; pass++) {
                 tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set(), asWritten };
                 const out = heuristicRun(samples, opts);
@@ -14113,6 +14087,7 @@
                     lastTabReading = asWritten.size ? 'part' : 'on';
                     return out;
                 }
+                if (mixed) break;
                 loose.forEach(k => paragraphKeys(lines, k).forEach(x => asWritten.add(x)));
             }
             tabReading = { on: false };
@@ -14125,6 +14100,30 @@
     // The most builds heuristicTemplate makes before it reads the whole
     // input as before #925.
     const TAB_PASSES = 4;
+
+    /**
+     * leadsMixed tells whether a line that may be a table's row is
+     * indented with a tab (a tab in its indent) while another is
+     * indented with spaces alone. A row here is any line of a paragraph
+     * but its first (a header over the rows), and a line alone in its
+     * paragraph: by lines and indents alone, never by what they say.
+     */
+    function leadsMixed(lines) {
+        let tab = false;
+        let space = false;
+        for (const raws of lines.values()) {
+            raws.forEach((raw, i) => {
+                if (!raw.trim()) return;
+                const first = i === 0 || !raws[i - 1].trim();
+                const alone = first && (i + 1 >= raws.length || !raws[i + 1].trim());
+                if (first && !alone) return;
+                const lead = /^[ \t]*/.exec(raw)[0];
+                if (lead.includes('\t')) tab = true;
+                else if (lead) space = true;
+            });
+        }
+        return tab && space;
+    }
 
     /** paragraphKeys is the line keys of the paragraph (its lines to a blank line) that holds the line of key k. */
     function paragraphKeys(lines, k) {

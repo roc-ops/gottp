@@ -204,6 +204,43 @@ for (const [what, texts] of Object.entries(BLANK_SPLIT)) {
     }));
 }
 
+// The "+" reading is kept only where every sample is the table alone:
+// its header first, the "+" rule under it, then rows each read by the
+// table's one group. A sample without the header, rows above it, a
+// dash-only rule under a row, the header printed again over a rule one
+// character wider, a second "+" table of the same positions: each kept
+// the "+" build with gate 1 passing while rows were run together into
+// one record (review r968f M1). They are read without it, loud, as
+// before.
+const MAC_H2 = [
+    '   id   hw address      kind    sec       ttl              iface',
+    '-----+-----------------+--------+-----+----------+--------------------------',
+];
+const NOT_ALONE = {
+    'a second sample of rows without the header': [
+        lines(...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4),
+        lines(MAC_ST, MAC_R5),
+    ],
+    'rows above the header': [lines(MAC_ST, MAC_R5, '', ...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4)],
+    'a dash-only rule under a row': [lines(...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4, '', MAC_ST, MAC_HEAD[1].replace(/\+/g, '-'), MAC_R5)],
+    'the header printed again over a rule one character wider': [lines(...MAC_HEAD, MAC_R1, MAC_R2, '', MAC_HEAD[0], MAC_HEAD[1] + '-', MAC_ST, MAC_R5)],
+    'a second "+" table of the same positions': [lines(
+        ...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4, '',
+        ...MAC_H2,
+        '   10  0200.0000.00a1   remote   No       7200   Te1/1',
+        '   11  0200.0000.00a2   remote   No        720   Te1/2',
+    )],
+};
+
+for (const [what, texts] of Object.entries(NOT_ALONE)) {
+    test(`#923.1 a "+"-ruled table with ${what}: loud, as before`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(r.gate1.passed, false, fail);
+        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+    }));
+}
+
 // --- #923 item 6: NX-OS "interface brief", a header of two lines ---
 
 const BRIEF = lines(

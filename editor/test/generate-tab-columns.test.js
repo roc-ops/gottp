@@ -637,3 +637,23 @@ test('#966.5 a tabbed banner the reading can\x27t place leaves the reading on fo
     assert.deepEqual(recs, await parse(bridge, bare.tpl, MID['sparse speed and duplex'][0]), fail);
     assert.deepEqual((await parse(bridge, tpl, MID_BANNER[0])).filter(x => !('fan' in x)), [{ uptime_days: 3 }], fail);
 }));
+
+// #966 item 5 (review r968f M2): one table indented with eight spaces in
+// two samples and with a tab in the third, a tab inside its rows. Read a
+// paragraph at a time, it was two groups, one per indent, gate 1 passed,
+// and an unseen row (an empty Duplex cell with Errors) was lost. Where a
+// row is indented with a tab and another with spaces alone, a line the
+// reading can't place turns it off for the whole input, as on base: loud.
+const MIXED_LEAD = [
+    '        Cost          Duplex    Speed           Errors\n        xxxxxxe17     trunk\tno-shut     \t287\n        Te1/0/18      access\trx-only\n        xxGi0/19      access\trx-only\t\t307\n',
+    '        Cost          Duplex    Speed           Errors\n        xxTe1/0/20        \trx-only\n        xxTe1/0/21    access\trx-only\t\t8\n        xTe1/0/22     trunk\ttx-only\n        xxe-0/0/23\t\tno-shut\n',
+    '\tCost          Duplex    Speed           Errors\n\txxxxGi0/24    access   \tno-shut\t\t3\n\txxxxGi0/25    access   \trx-only\n\txxxxxxe26     trunk\ttx-only        \t24\n',
+];
+
+test('#966.5 one table indented with spaces in two samples and with a tab in a third stays loud', withEngine(async (t, bridge) => {
+    const samples = named(MIXED_LEAD);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(tabReading(), 'off', fail);
+    assert.equal(tpl, gc._internal.heuristicBefore(samples), fail);
+}));
