@@ -114,7 +114,11 @@ test('#923.1 a "+" rule over a flag column it does not mark: read by the header,
 // Header words centred over the "+" runs ("Mod" over "-----", values at
 // the run's start): read by the header alone, "Mod" and "Ports" sit over
 // no value of their own, and the table was read twice and loud (#923
-// item 1, review r968d). The rule gives each its column.
+// item 1, review r968d). The rule gives each its column, but the engine's
+// column() check reads a value by its header word's cell, not the rule's
+// run, and "1" sits left of "Mod": the table can't be pinned, so the "+"
+// reading is dropped and it stays loud, as before (review r968h M1). The
+// right reading is kept as a known limit.
 const CENTRED_ROW = (a, b, c, d) => (a.padEnd(6) + b.padEnd(8) + c.padEnd(21) + d).replace(/\s+$/, '') + '\n';
 const CENTRED_HEAD = '  Mod   Ports       Card Type          Model\n-----+-------+--------------------+---------\n';
 const CENTRED = [
@@ -122,7 +126,14 @@ const CENTRED = [
     CENTRED_HEAD + CENTRED_ROW('4', '24', 'Fiber Module', 'WS-X6724'),
 ];
 
-test('#923.1 header words centred over a "+" rule\'s runs: each run is a column, read right (loud before)', withEngine(async (t, bridge) => {
+test('#923.1 header words centred over a "+" rule\'s runs: loud, as before', withEngine(async (t, bridge) => {
+    const samples = named(CENTRED);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+}));
+
+test('#923.1 known limit: header words centred over a "+" rule\'s runs, each run a column, read right', { todo: 'column() reads by the header word\'s cell, not the rule\'s run (review r968h M1)' }, withEngine(async (t, bridge) => {
     const samples = named(CENTRED);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.ok(r.gate1.passed, fail);
@@ -265,6 +276,92 @@ for (const [what, [texts, unseen, empty, mac]] of Object.entries(EMPTY_CELL)) {
         assert.ok(!recs.some(x => x.mac_address === mac && x[empty]), fail + '\n' + JSON.stringify(recs));
     }));
 }
+
+// Every sample row full, and an unseen row that leaves a cell empty with
+// a later cell of more than one word (review r968h M1). Read by its "+"
+// rule without column() pins, the row line read cells by word order:
+// "158 ... full      spare lab" gave state "spare", description "lab",
+// gate 1 passing. The "+" reading is kept only where every column of the
+// table is pinned (the engine's column() check, by the header's cells);
+// these can't be (a header word over no value of its own, or values in
+// doubt), so they are read as before, and stay loud.
+const DESC_HEAD = lines(
+    '   vlan   mac address       speed   state                     description',
+    '---------+-----------------+-------+--------+-------------------------------',
+).replace(/\n$/, '');
+const DESC39 = lines(DESC_HEAD,
+    '    617   0200.0000.000b    full    up       spare printer',
+    '    870   0200.0000.000c    auto    down     printer lab to',
+    '   3771   0200.0000.000d    auto    up       old printer spare',
+    '   3372   0200.0000.000e    auto    down     to uplink lab',
+);
+const PORTS_HEAD = lines(
+    '  port        in errors   admin state   mode       description',
+    '----------+-------------+-------------+----------+---------------------------',
+).replace(/\n$/, '');
+const PORTS = lines(PORTS_HEAD,
+    '  Gi0/1            1200   up            trunk      uplink to core',
+    '  Gi0/2               0   down          access     spare port',
+    '  Gi0/3              17   up            access     printer in lab two',
+);
+const UW_HEAD = lines(
+    '   vlan  mac address      mode                   state',
+    '--------+----------------+---------+----------------------',
+).replace(/\n$/, '');
+const UW6 = [
+    lines(UW_HEAD, '    752  0200.0000.008d   access    up', '    741  0200.0000.008e   access    up', '   3791  0200.0000.008f   access    down', '    641  0200.0000.0090   trunk     up', '   2980  0200.0000.0091   access    up'),
+    lines(UW_HEAD, '    915  0200.0000.0092   access    up', '    363  0200.0000.0093   trunk     down', '    662  0200.0000.0094   access    up', '    866  0200.0000.0095   trunk     up', '    143  0200.0000.0096   trunk     up'),
+    lines(UW_HEAD, '    668  0200.0000.0097   trunk     up', '    962  0200.0000.0098   trunk     up', '    515  0200.0000.0099   trunk     up', '    699  0200.0000.009a   access    up'),
+];
+// (The reviewer's unseen rows for these, r968h a/c4, c6, c8: round 9
+// read them one column over with gate 1 passing. The template now fails
+// gate 1 on the samples, so no reading of them is offered.)
+const MULTI_WORD = {
+    'desc39 (a state or speed left empty, a description of two words)': [DESC39],
+    'desc_nomode / desc_nostate (a mode or admin state left empty, a description of three words)': [PORTS],
+    'uw6 (a mode left empty, a state of two words)': UW6,
+};
+
+for (const [what, texts] of Object.entries(MULTI_WORD)) {
+    test(`#923.1 a "+"-ruled table, samples full, unseen ${what}: loud, as before`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(r.gate1.passed, false, fail);
+        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+    }));
+}
+
+// A "+"-ruled table alone, every sample row full, that the build without
+// the "+" reading reads with gate 1 passing: pinned, the "+" build only
+// adds column() pins to that build's row lines (one group per pinned
+// line), and lost an unseen row whose age, one digit shorter than the
+// samples', sits under the header's gap and not its word "age"; the build
+// without the reading is kept, so that row is read, as before (r968h M1
+// follow-up, plus10 ue+uw+two+cen #1).
+const AGE_HEAD = lines(
+    '   vlan      mac address      learn      type        flaps          age',
+    '----------+-----------------+---------+-----------+------------+-------------',
+).replace(/\n$/, '');
+const AGE = [lines(AGE_HEAD,
+    '     50    0200.0000.0089    Yes       dynamic     53713              75055',
+    '    308    0200.0000.008a    No        dynamic     70175              59796',
+    '     59    0200.0000.008b    No        dynamic     17954              18932',
+    '    400    0200.0000.008c    No        dynamic     2884               26844',
+)];
+const AGE_UNSEEN = lines(AGE_HEAD,
+    '    971    0200.0000.0095    Yes       dynamic     53210              55899',
+    '    324    0200.0000.0098    Yes       dynamic     54314               6286',
+);
+
+test('#923.1 a "+"-ruled table the build without the reading reads: that build is kept, an unseen narrower value is read', withEngine(async (t, bridge) => {
+    const samples = named(AGE);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, true, fail);
+    assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+    assert.doesNotMatch(tpl, /column\(/, fail);
+    const recs = await parse(bridge, tpl, AGE_UNSEEN);
+    assert.deepEqual(recs.find(x => x.vlan === 324), { vlan: 324, mac_address: '0200.0000.0098', learn: 'Yes', type: 'dynamic', flaps: 54314, age: 6286 }, fail);
+}));
 
 // --- #923 item 6: NX-OS "interface brief", a header of two lines ---
 

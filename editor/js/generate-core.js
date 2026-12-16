@@ -9049,7 +9049,14 @@
     // line of which leaves a header word uncovered or a plain hidden word
     // (#875); the latter, when it can't be pinned, is left as it was.
     function needsPins(g, doubtful) {
-        return auditedPins(g, doubtful) || (!!g.pin && (hiddenCells(g).length > 0 || uncovered(g)));
+        return auditedPins(g, doubtful) || plusTable(g) || (!!g.pin && (hiddenCells(g).length > 0 || uncovered(g)));
+    }
+
+    // plusTable: a table under a header the "+" rule reading read (#923
+    // item 1), in the build with that reading; it is always pinned, or
+    // the reading is foreign (plusForeign, review r968h M1).
+    function plusTable(g) {
+        return !!(g.pin && plusReading && plusReading.on && plusReading.heads.length && (g.pin.headers || []).some(H => H && plusReading.heads.includes(H)));
     }
 
     // leftInDoubt: the rows of a table pinColumns leaves in doubt when it
@@ -9139,10 +9146,18 @@
      * review r968g M1: the build without the rule pins such a table's
      * columns and is loud, the rule's build dropped the pins, and an
      * unseen row that leaves another cell empty was read one column
-     * over, gate 1 passing). The rule can name a column the header alone can't (its doubt
-     * gone, gate 1 passing) while such lines stay misread, so
-     * heuristicTemplate then reads the input without the rule. Positions
-     * alone: the template's lines and the sample lines they read.
+     * over, gate 1 passing), or a table whose group isn't pinned with
+     * column() on every value (review r968h M1: unpinned, the rule's
+     * build reads an unseen row's cells by word order, so a row with an
+     * empty cell and a later cell of two words slid one column over,
+     * gate 1 passing; plusTable asks for the pins, and column() reads
+     * by the header word's cell, so a table whose cells sit outside
+     * their header word's cell can't be pinned and is foreign). The
+     * rule can name a column the header alone can't (its doubt gone,
+     * gate 1 passing) while such lines stay misread, so
+     * heuristicTemplate then reads the input without the rule.
+     * Positions alone: the template's lines and the sample lines they
+     * read.
      */
     function plusForeign(groups, all, heads) {
         const entries = dataEntries(groups).filter(({ tl }) => tl.parts.some(isVar));
@@ -9167,6 +9182,7 @@
                 const gs = new Set(entries.filter(({ tl }) => (tl.src || []).includes(L) || simMatch(tl, L.raw)).map(({ g }) => g));
                 if (gs.size !== 1) return true;
                 const g = [...gs][0];
+                if (!g.pinned || !g.lines.every(tl => tl.parts.every(p => !isVar(p) || p.column))) return true;
                 if (T === null) T = g;
                 return g !== T;
             });
@@ -14042,7 +14058,13 @@
             const tabs = lastTabReading;
             plusReading = { on: false, heads: [], foreign: false };
             const before = tabbedRun(samples, opts);
-            if (!sound || before === out) return before;
+            // (A "+" build that differs from the one without the reading
+            // only by the column() pins plusTable gave it, and by the one
+            // group per pinned line that pinning writes, reads no column
+            // that one doesn't: that one is kept, so a table the build
+            // without the reading reads with gate 1 passing reads as
+            // before; review r968h M1.)
+            if (!sound || before === out || unpinnedShape(before) === unpinnedShape(out)) return before;
             if (doubts) {
                 DOUBTS.delete(key);
                 DOUBTS.set(key, doubts);
@@ -14110,6 +14132,31 @@
             tabReading = outer;
         }
     }
+    /**
+     * unpinnedShape is a template with its column() pins taken out and
+     * each run of same-named groups, one after another, written as one
+     * group (the split pinning writes, #875): two templates alike so read
+     * the same lines into the same columns but for the pins' checks.
+     */
+    function unpinnedShape(tpl) {
+        const lines = tpl.replace(/ \| column\("(?:[^"\\]|\\.)*"\)/g, '').split('\n');
+        const out = [];
+        const open = [];
+        for (let i = 0; i < lines.length; i++) {
+            const L = lines[i];
+            if (/^\s*<group\b/.test(L) && !/\/>\s*$/.test(L)) open.push(L);
+            else if (/^\s*<\/group>/.test(L)) {
+                const top = open[open.length - 1];
+                if (top !== undefined && lines[i + 1] === top && / name="/.test(top)) {
+                    i++;
+                    continue;
+                }
+                open.pop();
+            }
+            out.push(L);
+        }
+        return out.join('\n');
+    }
     // The most builds heuristicTemplate makes before it reads the whole
     // input as before #925.
     const TAB_PASSES = 4;
@@ -14118,8 +14165,9 @@
      * leadsMixed tells whether a line that may be a table's row is
      * indented with a tab (a tab in its indent) while another is
      * indented with spaces alone or not at all (review r968g M2b: rows at
-     * the margin in two samples and tab-led in a third were two groups). A row here is any line of a paragraph
-     * but its first (a header over the rows), and a line alone in its
+     * the margin in two samples and tab-led in a third were two
+     * groups). A row here is any line of a paragraph but its first (a
+     * header over the rows), and a line alone in its
      * paragraph: by lines and indents alone, never by what they say.
      */
     function leadsMixed(lines) {
