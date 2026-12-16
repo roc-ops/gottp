@@ -857,3 +857,62 @@ test('#966 round 12: a two-line header, an unseen row with an empty middle cell:
     await readRight(bridge, R12_TWO_S, R12_TWO_U, ['ethernet', 'speed', 'port', 'status', 'vlan'],
         [['Eth1/7', '1123', 'admin down', 'full', '3862'], ['Eth1/8', '3161', 'Link not connected', '', '2140'], ['Eth1/9', '2913', 'up', 'down', '1925']]);
 }));
+
+// --- #966 round 13 (review r968k) ---
+//
+// Valid output read right on base must not be put in doubt (right ->
+// loud): a CLI prompt or a one-word count right after a table's last row
+// (M2), and a block of words one space apart after a table, its own
+// lines read in order (M1). Positions only: no text of a prompt is
+// looked at.
+
+const R13_H = 'Port      Vlan  Status   Errors\n';
+const r13Row = (p, v, s, e) => (p.padEnd(10) + v.padEnd(6) + s.padEnd(9) + e).replace(/\s+$/, '');
+const r13T = rs => R13_H + rs.map(x => r13Row(...x)).join('\n') + '\n';
+const R13_A = [['Gi0/1', '10', 'up', '0'], ['Gi0/2', '20', 'down', '5'], ['Gi0/3', '30', 'up', '2']];
+const R13_B = [['Gi0/4', '11', 'up', '1'], ['Gi0/5', '21', 'down', '7']];
+const R13_CMTS = (h, a) => `${h}#show cable modem summary\nInterface     Total  Active  Offline\nCable${a}/0/0    120    110     10\nCable${a}/0/1    98     90      8\n${h}#\n`;
+
+const R13_PROMPTS = {
+    'an IOS prompt': [`sw1#show interfaces status\n${r13T(R13_A)}sw1#\n`, `sw2#show interfaces status\n${r13T(R13_B)}sw2#\n`],
+    'a prompt with no newline after it': [`sw1#show interfaces status\n${r13T(R13_A)}sw1#`, `sw2#show interfaces status\n${r13T(R13_B)}sw2#`],
+    'a prompt, one sample': [`sw1# show interfaces status\n${r13T(R13_A)}sw1#\n`],
+    'a user-mode prompt, a blank line after the command': [`sw1>show interfaces status\n\n${r13T(R13_A)}sw1>\n`, `sw2>show interfaces status\n\n${r13T(R13_B)}sw2>\n`],
+    'a prompt, CRLF line ends': [`sw1#show interfaces status\n${r13T(R13_A)}sw1#\n`.replace(/\n/g, '\r\n'), `sw2#show interfaces status\n${r13T(R13_B)}sw2#\n`.replace(/\n/g, '\r\n')],
+    'an IOS-XR prompt': [`RP/0/RSP0/CPU0:rtr1#show int brief\n${r13T(R13_A)}RP/0/RSP0/CPU0:rtr1#\n`, `RP/0/RSP0/CPU0:rtr2#show int brief\n${r13T(R13_B)}RP/0/RSP0/CPU0:rtr2#\n`],
+    'a config-mode prompt': [`sw1(config)#show x\n${r13T(R13_A)}sw1(config)#\n`, `sw2(config)#show x\n${r13T(R13_B)}sw2(config)#\n`],
+    'a Junos prompt': [`admin@sw1> show interfaces terse\n${r13T(R13_A)}\n{master:0}\nadmin@sw1>\n`, `admin@sw2> show interfaces terse\n${r13T(R13_B)}\n{master:0}\nadmin@sw2>\n`],
+    'a CMTS prompt': [R13_CMTS('cmts1', 3), R13_CMTS('cmts2', 4)],
+    'a one-word count footer': [`${r13T(R13_A)}3\n\nUptime: 3 days\n`, `${r13T(R13_B)}2\n\nUptime: 9 days\n`],
+};
+
+for (const [name, texts] of Object.entries(R13_PROMPTS)) {
+    test(`#966 round 13: ${name} right after the last row: no doubt, gate 1 passes, the rows read right`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(gc.positionDoubts(samples).length, 0, fail);
+        assert.ok(r.gate1.passed, fail);
+        const recs = await parse(bridge, tpl, texts[0]);
+        const first = name === 'a CMTS prompt' ? ['Cable3/0/0', '120', '110', '10'] : R13_A[0];
+        assert.ok(recs.some(x => first.every(c => Object.values(x).map(String).includes(c))), `${JSON.stringify(recs)}\n${fail}`);
+    }));
+}
+
+const R13_BLOCKS = {
+    'a block after a four-column table': [r13T(R13_A) + '\nGi0/1 abcdefg upxx\nGi0/10 abcd uppp\n'],
+    'a block after a "Mode Flaps Vlan Cost" table': ['Mode    Flaps    Vlan    Cost\nGi0/44  fwd      fwd     871\nGi0/46  up       half    disabled\nGi0/13  3405     1782    down\n\nEth3/73 enabled 23192\nEth3/14 disabled 9397\nEth2/77 up 77438\n'],
+    'a block after an interface status table': ['Port   Name   Status   Vlan  Duplex  Speed\nEth1/1  --     connected 1     full    10G\nEth1/2  --     connected 1     full    10G\nEth1/3  --     notconnec 1     auto    auto\n\nEth1/1 up 1234567\nEth1/22 down 12\nEth1/3 up 99\n'],
+};
+
+for (const [name, texts] of Object.entries(R13_BLOCKS)) {
+    test(`#966 round 13: ${name}, its words one space apart: no doubt, each line read in order`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(gc.positionDoubts(samples).length, 0, fail);
+        assert.ok(r.gate1.passed, fail);
+        const recs = await parse(bridge, tpl, texts[0]);
+        const block = texts[0].split('\n\n')[1].split('\n').filter(Boolean).map(l => l.split(' '));
+        const key = ws => JSON.stringify([...ws].sort());
+        for (const words of block) assert.ok(recs.some(x => key(Object.values(x).map(String).filter(Boolean)) === key(words)), `${words}\n${JSON.stringify(recs)}\n${fail}`);
+    }));
+}

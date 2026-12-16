@@ -304,11 +304,11 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    // 59: rows a group with no header reads under two columns of the
-    //    header above, and rows with empty cells a one-record group joins
-    //    with other lines (rows on both sides, or rows above in its
-    //    paragraph and its end), are in doubt (strayDoubts, sparseDoubts)
-    //    (#966, #923). Doubts only: the template is that of 58.
+    // 59: rows set in columns that a group with no header reads under two
+    //    columns of the header above, and rows with empty cells a
+    //    one-record group joins with other lines (rows on both sides), are
+    //    in doubt (strayDoubts, sparseDoubts) (#966, #923). Doubts only:
+    //    the template is that of 58.
     const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
@@ -9036,7 +9036,11 @@
      * by position alone (columnPass, ADR 0007): a value under no single
      * column of it leaves the row out of the check, so a table of another
      * layout under the header is never put in doubt by it; nor is a row
-     * under a header of words one space apart. One variable
+     * under a header of words one space apart, nor a row not set in
+     * columns itself (its values one space apart, or lined up with no
+     * word of the table's rows or of its group's other rows: "Gi0/1
+     * abcdefg upxx" under "Port  Vlan  Status  Errors", read in order,
+     * #966 round 13). One variable
      * under one column, in every row of every sample, is a reading by
      * position, and is left as it was.
      */
@@ -9064,6 +9068,30 @@
             });
             return best;
         };
+        // (The rows of a table, and the rows of each group with no header,
+        // per sample: a stray row is set in columns only where each of
+        // its values starts or ends where a word of another of them does,
+        // #966 round 13.)
+        const rowsOf = new Map();
+        dataEntries(groups).forEach(({ tl, g }) => {
+            if (tl.pipe) return;
+            const key = g.pin ? 'pin' : g;
+            (tl.src || []).forEach(L => {
+                if (!L || L.raw === undefined) return;
+                if (!rowsOf.has(L.sample)) rowsOf.set(L.sample, new Map());
+                const per = rowsOf.get(L.sample);
+                if (!per.has(key)) per.set(key, new Set());
+                per.get(key).add(L);
+            });
+        });
+        const edgesBut = (L, g) => {
+            const per = rowsOf.get(L.sample) || new Map();
+            const out = new Set();
+            [per.get('pin'), per.get(g)].forEach(ls => ls && ls.forEach(R => {
+                if (R !== L) tokensOf(expandTabs(R.raw)).forEach(t => out.add('s' + t.start).add('e' + t.end));
+            }));
+            return out;
+        };
         const seen = new Map();
         dataEntries(groups).forEach(({ tl, g }) => {
             if (g.pin || tl.pipe || tl.startIndicator) return;
@@ -9086,6 +9114,16 @@
                     return js.length === 1 && cells.others.every(c => overlap(v, c) === 0) ? js[0] : -1;
                 });
                 if (under.some(j => j === -1)) return;
+                // (A row set in columns: its values two or more spaces
+                // apart, each starting or ending where a word of the
+                // table's rows or of the group's other rows does. Words
+                // one space apart, "Gi0/1 abcdefg upxx" under "Port  Vlan
+                // Status  Errors", or a block that lines up with nothing,
+                // are read in order, and are left as they were.)
+                const at2 = spans.filter(Boolean);
+                if (at2.some((v, k) => k > 0 && v.start - at2[k - 1].end < 2)) return;
+                const edges = edgesBut(L, g);
+                if (!at2.every(v => edges.has('s' + v.start) || edges.has('e' + v.end))) return;
                 vars.forEach((p, k) => {
                     if (under[k] === null) return;
                     if (!seen.has(g)) seen.set(g, new Map());
@@ -9114,8 +9152,11 @@
      * words sit at that table's columns, in order, each starting or ending
      * where a word of that column does in its rows (the first at the first
      * column's start), with fewer words than its rows have. (A title, a
-     * prompt or a footer, "sw1#" or "Total5", stands before a table's
-     * first row or after its last, #923 item 5, and is left as it was.)
+     * prompt or a footer, "sw1#", "3" or "Total5", stands before a table's
+     * first row or after its last, with rows on one side only, #923 item
+     * 5, and is left as it was, even right under the last row: a last row
+     * with empty cells is laid out the same, and is read as before,
+     * #966 round 13.)
      * It is a row with empty cells ("xxPo9/900" under "Flaps  Status  Type" over rows of three
      * cells, "o6/13          4" between "/0/12  tun  13" and "/0/14  lag
      * 85"), and a group of one record joins it with lines that are no part
@@ -9158,16 +9199,12 @@
                         }
                         return false;
                     };
-                    // (Or rows above it and the paragraph ending right
-                    // under it: the last row of a table with an empty
-                    // cell, "Po6/27   2   rx-only  trunk" under rows of five
-                    // cells, before a blank line or the sample's end,
-                    // #966 round 2. Only a line in the rows' paragraph,
-                    // one with no blank line right above it: a title in a
-                    // paragraph of its own, "Accounting Servers" between
-                    // two tables, is no row of either.)
-                    const endsPara = i > 0 && !isBlank(lines[i - 1]) && (i + 1 >= lines.length || isBlank(lines[i + 1]));
-                    if (!side(-1) || (!side(1) && !endsPara)) return false;
+                    // (Rows on both sides only: a line right after a
+                    // table's last row, "sw1#" or "3" before the sample's
+                    // end or a blank line, is laid out as a last row with
+                    // empty cells is, and is left as it was, #966 round
+                    // 13.)
+                    if (!side(-1) || !side(1)) return false;
                     const rowToks = lines.filter((x, k) => rowAt[k]).map(x => tokensOf(expandTabs(x.raw)));
                     if (!rowToks.every(ts => ts.length === n) || toks[0].start !== rowToks[0][0].start) return false;
                     // (A table set in columns: each row has two words two
