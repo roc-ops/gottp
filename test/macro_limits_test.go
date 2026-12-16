@@ -244,3 +244,41 @@ interface {{ intf }}
 		})
 	}
 }
+
+// TestMacroLimitsSandboxJoinCycle: with Sandbox, a join of an array that
+// holds itself fails the macro on Python's RecursionError, quickly, and
+// never gives a short string (#952 review r952m M1).
+func TestMacroLimitsSandboxJoinCycle(t *testing.T) {
+	ct := compileT(t, `<macro language="js">
+function m(data) { var a = [1]; a.push(a); data.j = a.join(); return data; }
+</macro>
+<group name="i" macro="m">
+interface {{ intf }}
+</group>`, &gottp.CompileOptions{Sandbox: true})
+	for _, tc := range []struct {
+		name string
+		opts *gottp.ParseOptions
+		want string
+	}{
+		{"default depth", nil, "RecursionError: maximum recursion depth exceeded"},
+		{"parse depth 50", &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{MaxDepth: 50}}, "RecursionError: maximum recursion depth exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, tc.opts)
+			if err == nil {
+				t.Fatalf("no error: %v", res)
+			}
+			found := false
+			for _, w := range strings.Split(tc.want, "|") {
+				found = found || strings.Contains(err.Error(), w)
+			}
+			if !found {
+				t.Errorf("error %q, want %q", err, tc.want)
+			}
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("took %s", d)
+			}
+		})
+	}
+}

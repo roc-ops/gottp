@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dop251/goja"
 	"github.com/roc-ops/gottp/internal/memlimit"
@@ -26,7 +27,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -674,7 +675,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// uncounted (#952 review r952i 1). toString is join (it calls
 	// this.join), and toLocaleString is join with each item's
 	// toLocaleString.
-	var origJoin = A.join, joining = new MapC(), mapDelete = MapC.prototype["delete"];
+	var origJoin = A.join;
 	// rep is s n times, put together by doubling: the built-in repeat
 	// gave one copy too few of a text past ASCII ("\u20ac".repeat(2) was
 	// one char: #952 review r952l M3).
@@ -686,16 +687,15 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		}
 		return r;
 	}
-	// An array already being joined (inside itself) gives "", as other
-	// engines do: its text would be endless, and the join's recursion
-	// ended in a stack overflow that took the host down (#952 review
-	// r952l 5).
+	// A join inside itself (an item's toString or getter joining the
+	// array again, or an array that holds itself) is joined again, as
+	// without the Sandbox: one that ends by itself gives its text, one
+	// that never does fails on goja's call-depth limit, each level a few
+	// JS calls (join, the item's toString), so before Go's stack does.
+	// An array already being joined gave "", as some engines do: a wrong
+	// value, where without the Sandbox there is a text or an error (#952
+	// review r952m M1).
 	function joinItems(o, l, sep, conv, what) {
-		if (apply(mapHas, joining, [o])) return "";
-		apply(mapSet, joining, [o, true]);
-		try { return joinOf(o, l, sep, conv, what); } finally { apply(mapDelete, joining, [o]); }
-	}
-	function joinOf(o, l, sep, conv, what) {
 		// A text with a char past ASCII is UTF-16, two bytes a char: the
 		// result is when its separator or any item is (w, #952 review
 		// r952k S1).
@@ -921,8 +921,6 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		// them first, and may have run code (ep counts such reads), so
 		// what was calm is looked at again after it.
 		var orig = A.flat, what = "Array.prototype.flat", piece = 1024, batchMost = 64 * small / (3 * elem), few = 32;
-		var desc = create(null);
-		desc.writable = true; desc.enumerable = true; desc.configurable = true;
 		// speciesOf is ArraySpeciesCreate(o, 0) as goja's, or null for a
 		// plain array.
 		function speciesOf(o) {
@@ -942,18 +940,23 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			var s0 = spent, tot = 0, kept = 0, seen = 0, deep = 0, made = 0, chg = 0, pend = 0, n0 = est(grown);
 			var out = fresh(), k = 0, t = 0, parts = fresh(), ci = 0, batch = fresh(), bl = 0, bn = 0, ep = 0, pe = -1, pq = false;
 			// The stack: each array the walk is in, its length and next
-			// index, and when it was last found calm (ep) or not (-2 -
-			// ep); its depth is d - t.
+			// index, and when it was last found calm and quiet (ep), or
+			// that it isn't calm (-2); its depth is d - t.
 			var arrs = fresh(), ls = fresh(), is = fresh(), qe = fresh();
 			arrs[0] = o; ls[0] = l0; is[0] = 0; qe[0] = -1;
+			// An array found not calm is never batched from again
+			// (-2): reading it in order is always right, and looking at
+			// it again an item took the prototypes' scan (quiet) an item,
+			// 3.5 to 8 times flat's time (#952 review r952m M3). quiet is
+			// scanned again only for a calm array, once code may have run.
 			function quietAt(t) {
 				var v = qe[t];
 				if (v === ep) return true;
-				if (v === -2 - ep) return false;
+				if (v === -2) return false;
+				if (!calm(arrs[t])) { qe[t] = -2; return false; }
 				if (pe !== ep) { pq = quiet(); pe = ep; }
-				var r = pq && calm(arrs[t]);
-				qe[t] = r ? ep : -2 - ep;
-				return r;
+				if (pq) qe[t] = ep;
+				return pq;
 			}
 			function item(e) {
 				out[ci++] = e; k++; tot += 3 * elem; kept += grown; made += 2 * elem;
@@ -989,10 +992,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				var i = is[t];
 				if (i >= ls[t]) { t--; continue; }
 				is[t] = i + 1;
-				var a = arrs[t], q = into === null && quietAt(t);
+				// Whether a is calm and quiet is looked at only where it
+				// matters: a batch to keep or an item that may join one
+				// (a level whose items are the result's would scan quiet
+				// an item when its parent isn't calm, r952m M3).
+				var a = arrs[t], dt = d - t, q = into === null && (bl > 0 || dt >= 1 ? quietAt(t) : qe[t] === ep);
 				if (!q) { if (bl > 0) flush(); ep++; }
 				if (!(i in a)) continue;
-				var e = a[i], n, dt = d - t, ce = q && dt >= 1 && calm(e);
+				var e = a[i], n, ce = q && dt >= 1 && typeof e === "object" && e !== null && calm(e);
 				if (ce && dt < 2 && (n = e.length) <= batchMost) {
 					// A plain array whose items are the result's: copied
 					// by the built-in, its holes left out, each item
@@ -1013,7 +1020,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				}
 				// The items so far come first.
 				if (bl > 0) flush();
-				if (dt >= 1 && isArray(e)) {
+				if (!q && into === null && dt < 2 && dt >= 1 && typeof e === "object" && e !== null && calm(e) && (n = e.length) <= few) {
+					// A few items of a calm array in one that isn't: read
+					// here, in the walk's order (has, then get), without
+					// a level of their own (300000 one-item arrays took
+					// twice as long as round 13's walk: #952 review r952m
+					// M3).
+					for (var m = 0; m < n; m++) if (m in e) item(e[m]);
+				} else if (dt >= 1 && isArray(e)) {
 					// A Proxy's length is its get. A calm array in a
 					// quiet one is quiet.
 					if (!ce && kind(e) !== 1) ep++;
@@ -1025,9 +1039,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				} else if (into !== null) {
 					pend += n0;
 					if (pend >= small) { check(pend, what); pend = 0; }
-					desc.value = e;
-					defineProperty(into, k++, desc);
-					desc.value = undefined;
+					put(into, k++, e);
 				} else item(e);
 				if (tot - seen >= small) { seen = tot; if (est(tot) >= small) fits(est(tot), what); }
 			}
@@ -1629,6 +1641,21 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			_, ok := goja.AssertConstructor(call.Argument(0))
 			return vm.ToValue(ok)
+		}),
+		// put is CreateDataPropertyOrThrow(o, k, v), as the built-in flat
+		// writes a species result's items: a Proxy's defineProperty trap is
+		// given a fresh ordinary descriptor, its own each write (one shared
+		// descriptor of the prelude's, with no prototype, was the trap's to
+		// keep and change: #952 review r952m M2).
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			o, ok := call.Argument(0).(*goja.Object)
+			if !ok {
+				panic(vm.NewTypeError("put: not an object"))
+			}
+			if err := o.DefineDataProperty(call.Argument(1).String(), call.Argument(2), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE); err != nil {
+				panic(err)
+			}
+			return goja.Undefined()
 		}))
 	return err
 }
@@ -1704,6 +1731,7 @@ func jsCalm(v goja.Value, proto *goja.Object) bool {
 // array's prototypes, have no items (array indices) a hole would read,
 // and are each other's.
 func jsQuiet(arrProto, objProto *goja.Object) bool {
+	jsQuietScans.Add(1)
 	if arrProto.Prototype() != objProto || objProto.Prototype() != nil {
 		return false
 	}
@@ -1716,6 +1744,9 @@ func jsQuiet(arrProto, objProto *goja.Object) bool {
 	}
 	return true
 }
+
+// jsQuietScans counts jsQuiet's scans, for a test that they are few.
+var jsQuietScans atomic.Int64
 
 // jsMemScale is what the prelude's checks count of the sizes they
 // find (est): 1, or less in a test that makes them miss on purpose, so

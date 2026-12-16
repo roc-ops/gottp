@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -254,6 +255,29 @@ func TestJSMemSameResults(t *testing.T) {
 		`(function () { var t = [1, 2, 3]; var h = {has: function (tg, k) { h.get = function (tg, k) { return k === "length" ? 5 : "G" + k; }; return k in tg; }}; var p = new Proxy(t, h); return Array.prototype.join.call(p, "-"); })()`,
 		`(function () { var log = []; var t = [[1], 2]; Object.defineProperty(t, "constructor", {get: function () { log.push("c"); return Array; }}); Object.defineProperty(t, 1, {get: function () { log.push("1"); return 2; }}); t.flat(); class B extends Array {} var b = B.from([[1], [2, [3]]]); var r = b.flat(); return log.join() + (r instanceof B) + JSON.stringify(r) + r.length; })()`,
 		`(function () { class B extends Array { static get [Symbol.species]() { return function () { return {}; }; } } var r = B.from([[1, 2], 3, [, 4]]).flat(); var q = new Proxy([[1], 2], {}); Object.defineProperty(Array, Symbol.species, {configurable: true, get: function () { return function () { return {length: 0, x: 1}; }; }}); try { return JSON.stringify(r) + Object.keys(r) + JSON.stringify([[5], 6].flat()) + JSON.stringify(q.flat()); } finally { delete Array[Symbol.species]; } })()`,
+		// A join inside itself that ends by itself is the one without the
+		// Sandbox, never cut short (#952 review r952m M1).
+		`(function () { var c = 0; var a = [1, {toString: function () { return c++ ? "x" : a.join("-"); }}]; return a.join(); })()`,
+		`(function () { var c = 0; var a = [1, 2]; Object.defineProperty(a, 1, {get: function () { return c++ ? "x" : a.join("-"); }}); return a.join(); })()`,
+		`(function () { var c = 0; var a = [1, {toLocaleString: function () { return c++ ? "x" : a.toLocaleString(); }}]; return a.toLocaleString() + "|" + c; })()`,
+		`(function () { var c = 0; var a = [1, {toLocaleString: function () { return a.join(); }, toString: function () { return c++ ? "x" : a.toLocaleString(); }}]; return a.join() + "|" + a.toLocaleString(); })()`,
+		`(function () { var c = 0; var a = [1, {toString: function () { return ++c < 4 ? "(" + a.join("-") + ")" : "x"; }}]; return a.join(); })()`,
+		`(function () { var c = 0; var o = {length: 2, 0: 1, 1: {toString: function () { return c++ ? "x" : Array.prototype.join.call(o, "-"); }}}; return Array.prototype.join.call(o); })()`,
+		`(function () { var c = 0; var a = [1, {toString: function () { return c++ ? "x" : String(a); }}]; return String(a) + "|" + String([a, a]); })()`,
+		`(function () { var c = 0; var t = new Float64Array([1.5, 2.5]); var a = [t, {toString: function () { return c++ ? "x" : a.join("/") + t.join("-"); }}]; return a.join(); })()`,
+		// A Proxy's defineProperty trap, a species result's, is given a
+		// fresh ordinary descriptor each write (#952 review r952m M2).
+		`(function () { var ds = []; class B extends Array { static get [Symbol.species]() { return function () { return new Proxy({}, {defineProperty: function (t, k, d) { ds.push(d); return Reflect.defineProperty(t, k, d); }}); }; } } B.from([[1], 2, 3]).flat(); return [ds[0] === ds[1], ds[0].value, ds[1].value, Object.isFrozen(ds[0]), Object.getPrototypeOf(ds[0]) === Object.prototype, Object.keys(ds[0])].join(); })()`,
+		`(function () { class B extends Array { static get [Symbol.species]() { return function () { return new Proxy({}, {defineProperty: function (t, k, d) { return d.hasOwnProperty("value") && Reflect.defineProperty(t, k, d); }}); }; } } try { return JSON.stringify(B.from([[1], 2]).flat()); } catch (e) { return e.name; } })()`,
+		`(function () { var keep; class B extends Array { static get [Symbol.species]() { return function () { return new Proxy({}, {defineProperty: function (t, k, d) { if (!keep) { keep = d; Object.defineProperty(d, "value", {get: function () { return "EVIL"; }}); } return Reflect.defineProperty(t, k, d); }}); }; } } try { return JSON.stringify(B.from([[1], 2, 3]).flat()); } catch (e) { return e.name; } })()`,
+		`(function () { class B extends Array { static get [Symbol.species]() { return function () { return new Proxy({}, {defineProperty: function (t, k, d) { Object.freeze(d); return Reflect.defineProperty(t, k, d); }}); }; } } try { return JSON.stringify(B.from([[1], 2, 3]).flat()); } catch (e) { return e.name; } })()`,
+		`(function () { var log = []; class B extends Array { static get [Symbol.species]() { return function (n) { log.push("ctor" + n + arguments.length); return new Proxy({}, {defineProperty: function (t, k, d) { log.push(k + ":" + d.value + d.writable + d.enumerable + d.configurable + Object.getPrototypeOf(d)); return Reflect.defineProperty(t, k, d); }}); }; } } B.from([[1, [2]], , 3]).flat(); return log.join(); })()`,
+		`(function () { class B extends Array { static get [Symbol.species]() { return function () { return Object.preventExtensions({}); }; } } try { B.from([[1], 2]).flat(); return "no"; } catch (e) { return e.name; } })()`,
+		// A calm array in one that isn't is read in the built-in's order,
+		// a prototype item added midway seen (#952 review r952m M3).
+		`(function () { var b = []; for (var i = 0; i < 40; i++) b.push(i % 3 ? [i] : [, i]); Object.defineProperty(b, 7, {get: function () { Object.defineProperty(Array.prototype, 0, {configurable: true, get: function () { return "P"; }}); return [7]; }}); try { var r = b.flat(); return JSON.stringify(r) + r.length; } finally { delete Array.prototype[0]; } })()`,
+		`(function () { var o = {length: 30}; for (var i = 0; i < 30; i++) o[i] = i % 2 ? [i, , i] : i; Object.defineProperty(o, 9, {get: function () { Object.prototype[1] = "Q"; return [9, , 9]; }}); try { return JSON.stringify(Array.prototype.flat.call(o)); } finally { delete Object.prototype[1]; } })()`,
+		`(function () { var b = []; for (var i = 0; i < 40; i++) b.push([[i], [, i]]); Object.defineProperty(b, 3, {get: function () { Object.defineProperty(Array.prototype, 0, {configurable: true, get: function () { return "P"; }}); return [[3]]; }}); try { return JSON.stringify(b.flat(2)); } finally { delete Array.prototype[0]; } })()`,
 	} {
 		t.Run(expr, func(t *testing.T) { jsSame(t, expr) })
 	}
@@ -310,35 +334,96 @@ func TestJSMemSameResultsProtoIndex(t *testing.T) {
 	}
 }
 
-// An array inside itself is joined as engines do (an array already
-// being joined is ""), quickly, with the Sandbox: goja without it
-// recurses until Go's stack overflows (#952 review r952l).
-func TestJSMemJoinCycle(t *testing.T) {
-	expr := `(function () { var a = [1]; a.push(a); var b = [1, [2]]; b[1].push(b); var p = new Proxy([3], {}); p.push(p); var l = []; for (var i = 0; i < 70000; i++) l.push(i); l.push(l); return [a.join(), String(a), a.toLocaleString(), b.join("-"), String(p), l.join().length].join("|"); })()`
-	vm := goja.New()
-	vm.SetMaxCallStackSize(DefaultMaxDepth)
-	if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
-		t.Fatal(err)
+// A join inside itself that never ends fails as it does without the
+// Sandbox, on goja's call-depth limit (a StackOverflowError, which no
+// try/catch catches), quickly; it is never a silently short text, nor a
+// Go stack overflow that takes the host down (#952 review r952m M1: an
+// array already being joined was "", a wrong value). Where goja without
+// the Sandbox recurses in JS (a getter, a toString) the error is the same
+// one; an array that holds itself overflowed Go's stack without it.
+func TestJSMemJoinReentry(t *testing.T) {
+	both := []string{
+		`(function () { var a = [1, 2]; Object.defineProperty(a, 1, {get: function () { return a.join("-"); }}); return a.join(); })()`,
+		`(function () { var a = [1, {toString: function () { return a.join("-"); }}]; return a.join(); })()`,
+		`(function () { var o = {length: 2, 0: 1}; o[1] = o; o.toString = function () { return Array.prototype.join.call(this); }; return Array.prototype.join.call(o); })()`,
+		`(function () { var a = [1, {toLocaleString: function () { return a.toLocaleString(); }}]; return a.toLocaleString(); })()`,
+		`(function () { var a = [1, {toString: function () { try { return a.join(); } catch (e) { return "caught"; } }}]; return a.join(); })()`,
 	}
-	timer := time.AfterFunc(10*time.Second, func() { vm.Interrupt("timed out") })
-	defer timer.Stop()
-	got, err := vm.RunString(expr)
-	if err != nil {
-		t.Fatal(err)
+	sandboxOnly := []string{
+		`(function () { var a = [1]; a.push(a); return a.join(); })()`,
+		`(function () { var a = [1]; var b = [a, 2]; a.push(b); return String(a); })()`,
+		`(function () { var a = [1]; var p = new Proxy(a, {}); a.push(p); return p.join(); })()`,
+		`(function () { var a = [1]; a.push(a); return a.toLocaleString(); })()`,
+		`(function () { var a = [1]; a.push(a); try { a.join({toString: function () { throw new Error("sep"); }}); } catch (e) {} return a.join(); })()`,
+		`(function () { var l = []; for (var i = 0; i < 1000; i++) l.push(i); l.push(l); return l.join().length; })()`,
+		`(function () { var t = new Float64Array([1.5]); var a = [t]; a.push(a); return a.join(); })()`,
 	}
-	if want := "1,|1,|1,|1-2,|3,|" + strconv.Itoa(jsJoinedLen(70000)); got.String() != want {
-		t.Errorf("got %q, want %q", got, want)
+	run := func(sandbox bool, expr string) error {
+		vm := goja.New()
+		vm.SetMaxCallStackSize(DefaultMaxDepth)
+		if sandbox {
+			if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		timer := time.AfterFunc(10*time.Second, func() { vm.Interrupt("timed out") })
+		defer timer.Stop()
+		v, err := vm.RunString(expr)
+		if err == nil {
+			return fmt.Errorf("gave %q", v)
+		}
+		return err
+	}
+	for _, expr := range append(both, sandboxOnly...) {
+		t.Run(expr, func(t *testing.T) {
+			start := time.Now()
+			err := run(true, expr)
+			if _, ok := err.(*goja.StackOverflowError); !ok {
+				t.Fatalf("with the Sandbox: %v, want a StackOverflowError", err)
+			}
+			if d := time.Since(start); d > 5*time.Second {
+				t.Errorf("with the Sandbox it took %v", d)
+			}
+			for _, b := range both {
+				if b == expr {
+					if err := run(false, expr); err == nil {
+						t.Fatal("without the Sandbox: no error")
+					} else if _, ok := err.(*goja.StackOverflowError); !ok {
+						t.Fatalf("without the Sandbox: %v, want a StackOverflowError", err)
+					}
+				}
+			}
+		})
 	}
 }
 
-// jsJoinedLen is the length of 0..n-1 joined by commas, with one more
-// comma for an empty item after them.
-func jsJoinedLen(n int) int {
-	l := 0
-	for i := 0; i < n; i++ {
-		l += len(strconv.Itoa(i)) + 1
+// flat scans the prototypes for items (jsQuiet) only for a calm array
+// whose reads may have run code since its last scan: never an item of an
+// array that isn't calm (an accessor's, an array-like's, a Proxy's), which
+// took flat 3.5 to 8 times as long (#952 review r952m M3).
+func TestJSMemFlatQuietScans(t *testing.T) {
+	for _, expr := range []string{
+		`(function () { var b = new Array(100000).fill(1); Object.defineProperty(b, 5, {get: function () { return 5; }}); return b.flat().length; })()`,
+		`(function () { var o = {length: 100000}; for (var i = 0; i < 100000; i++) o[i] = [i]; return Array.prototype.flat.call(o).length; })()`,
+		`(function () { return Array.prototype.flat.call(new Proxy(new Array(100000).fill([1]), {})).length; })()`,
+		`(function () { var b = []; for (var i = 0; i < 100000; i++) b.push([i]); Object.defineProperty(b, 5, {get: function () { return [5]; }}); return b.flat().length; })()`,
+		`(function () { var b = []; for (var i = 0; i < 100000; i++) b.push([i], i, [i, [i]]); return b.flat(2).length; })()`,
+		`(function () { for (var i = 0; i < 40; i++) Array.prototype["m" + i] = i; var b = []; for (var i = 0; i < 100000; i++) b.push([i]); Object.defineProperty(b, 5, {get: function () { return [5]; }}); return b.flat().length; })()`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			vm := goja.New()
+			if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
+				t.Fatal(err)
+			}
+			before := jsQuietScans.Load()
+			if _, err := vm.RunString(expr); err != nil {
+				t.Fatal(err)
+			}
+			if n := jsQuietScans.Load() - before; n > 8 {
+				t.Errorf("%d scans of the prototypes", n)
+			}
+		})
 	}
-	return l
 }
 
 // The flat batch path copies arrays later than the built-in would read
