@@ -304,15 +304,11 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    // 59: a two-line header whose top lines up with the rows stacks where a
-    //    rule closes it and its cells meet the top's words; rows a group
-    //    with no header reads under two columns of the header above, and
-    //    rows with empty cells a one-record group joins with other lines
-    //    (rows on both sides, or rows above in its paragraph and its end),
-    //    are in doubt (strayDoubts, sparseDoubts) (#966, #923); a stacked
-    //    second line has at most half the top's cells; a one-word second header line
-    //    over a rule is a header line (#966 round 3). Indents are read as
-    //    written, never grouped by width (#966 round 5).
+    // 59: rows a group with no header reads under two columns of the
+    //    header above, and rows with empty cells a one-record group joins
+    //    with other lines (rows on both sides, or rows above in its
+    //    paragraph and its end), are in doubt (strayDoubts, sparseDoubts)
+    //    (#966, #923). Doubts only: the template is that of 58.
     const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
@@ -1455,10 +1451,6 @@
                     return rs.filter(r => !rs.lone.has(r) && !(rs.lead && rs.lead.has(r)));
                 };
                 let j = i + 1;
-                // (Past the header's one-word second line, promoteText's
-                // second, #966 round 3.)
-                const second = L.second && lines[j] === L.second ? 1 : 0;
-                j += second;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 // Its rows after other lines (promoteText's rowsFrom): those
                 // lines are read on their own, between the header and its
@@ -1480,10 +1472,9 @@
                 const rows = depth < 3 && L.tokens.length >= 2 && !L.notHeader && !title ? tableRows(lines, j, null, L) : [];
                 if (rows.length > 0) {
                     items.push({ kind: 'void', line: L, why: 'header' });
-                    if (second) items.push({ kind: 'void', line: lines[i + 1], why: 'header' });
-                    for (let k = i + 1 + second; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
+                    for (let k = i + 1; k < j; k++) items.push({ kind: 'sep', line: lines[k] });
                     // A rule line right under the header marks its columns (#513).
-                    const rule = j === i + 2 + second ? lines[i + 1 + second] : null;
+                    const rule = j === i + 2 ? lines[i + 1] : null;
                     items.push({ kind: 'table', header: L, rows: own(rows), rule });
                     i = j + rows.length;
                     // A sentence among the rows (prose, #594) is a line of
@@ -2121,12 +2112,8 @@
      * top line is lines[i] (#508): lines with no digit that aren't label:
      * value lines (separator lines may come between and under them), then
      * table rows with a digit. The bottom header line has two or more words
-     * and lines up with the first row, as a one-line header must (aligned);
-     * or, with two header lines, the top one does and the bottom one sits
-     * over the rows' columns ("Ethernet  VLAN  Type ... Port" over
-     * "Interface ... Ch #", #923 item 6; a bottom line of words one space
-     * apart is prose, never so). Every line above it must sit over the
-     * rows' columns (stackLineFits),
+     * and lines up with the first row, as a one-line header must (aligned).
+     * Every line above it must sit over the rows' columns (stackLineFits),
      * so a banner or a label value line above a table stays a line of its
      * own. No header line holds a ":", a ";" or a ".." run (a label: value,
      * comment or dot leader line) or a word glued to "," (a sentence,
@@ -2155,37 +2142,10 @@
         if (bodies && texts.slice(0, -1).some(h => varies(h, bodies))) return null;
         if (vary && texts.some(vary)) return null;
         const rows = stackRows(lines, j);
-        if (rows.length === 0) return null;
-        // (Or, with two text lines, the top one lines up with the first
-        // row and the bottom one sits over the rows' columns as well:
-        // NX-OS "Ethernet  VLAN … Port" over "Interface  …  Ch #", whose
-        // "Ch #" ends where "Port" does but no row word does, #923 item 6.
-        // By position alone; and the bottom line is set in columns, two
-        // or more spaces somewhere between its words, so a line of prose
-        // under a header ("Mode  Speed" over "Some other text", #508)
-        // stays a line of its own.)
-        const spaced = bottom.tokens.some((t, k) => k > 0 && t.start - bottom.tokens[k - 1].end >= 2);
-        // (And it is closed by a rule right under it, it has at most half
-        // as many cells (words one space apart) as the top line, and each
-        // starts or ends where a word of the top line does: a note line
-        // ("   see  below   for   more") or a row of words ("mgmt
-        // admin-down  auto  none", a cell under each header word, a rule
-        // under it or not) under a header is no header line, and is read
-        // as before, #966 rounds 2 and 3.)
-        const B = lines.indexOf(bottom);
-        const closed = B >= 0 && lines[B + 1] && lines[B + 1].kind === 'sep' && !markLine(lines[B + 1]);
-        const cellsOf = L => L.tokens.reduce((acc, t, k) => {
-            if (k > 0 && t.start - L.tokens[k - 1].end < 2) acc[acc.length - 1].end = t.end;
-            else acc.push({ start: t.start, end: t.end });
-            return acc;
-        }, []);
-        const cells = cellsOf(bottom);
-        const under = closed && cells.length * 2 <= cellsOf(texts[0]).length && cells.every(c => texts[0].tokens.some(t => t.start === c.start || t.end === c.end));
-        const topAligned = !aligned(bottom, rows[0]) && texts.length === 2 && spaced && under && aligned(texts[0], rows[0]);
-        if (!aligned(bottom, rows[0]) && !topAligned) return null;
+        if (rows.length === 0 || !aligned(bottom, rows[0])) return null;
         const { cols } = rowColumns(rows);
         const rowIndent = rows[0].indent.length;
-        if (!headers.filter(h => h !== bottom || topAligned).every(h => stackLineFits(h, cols, rowIndent))) return null;
+        if (!headers.filter(h => h !== bottom).every(h => stackLineFits(h, cols, rowIndent))) return null;
         return { lines: lines.slice(i, j), headers, span: j - i };
     }
 
@@ -6867,14 +6827,6 @@
                     continue;
                 }
                 let j = i + 1;
-                // (A line of one word right under the header, where its
-                // first word starts, closed by a rule, is the header's
-                // second line, a void line: NX-OS "Port-channel  VLAN ..."
-                // over "Interface" over "-----", its one row read under
-                // the header, #966 round 3.)
-                const W = lines[j];
-                const second = W && W.kind === 'text' && W.tokens.length === 1 && W.tokens[0].start === H.tokens[0].start && lines[j + 1] && lines[j + 1].kind === 'sep' && !markLine(lines[j + 1]);
-                if (second) j++;
                 while (j < lines.length && lines[j].kind === 'sep') j++;
                 // (Lines led by the header's own word are its records', as
                 // "ip-info interface wan-br" over "ip-info mtu 9216".)
@@ -6906,7 +6858,6 @@
                 // ("Auto-duplex, Auto-speed, media type is unknown", #518).
                 if (!isRow(lines[j]) || sentence(H)) continue;
                 headers.add(H);
-                if (second) H.second = W;
                 // (Past a row of one word, its other cells empty, between
                 // two rows: loneRow, #593. tableRows reads it.)
                 const j0 = j;
@@ -13890,28 +13841,17 @@
     /**
      * heuristicTemplate builds the template with the tab reading of #925
      * (tabs after a line's first word at their 8-column stops, a tab
-     * indent by its width in a tabIndented table), indents as written,
-     * and keeps it only when it is sound: every line whose tabs it set to
-     * their stops is a line of a table read under a header (whose columns
-     * column() checks), and one with a tab in its indent a line of a
-     * table tabIndented reads. A run of rows with no header, or a line of
-     * no table, is never read so: nothing there checks the columns the
-     * stops would give. Else, or when nothing was read so, it builds again
-     * as before #925, so the template, its doubts and gate 1 are those
-     * heuristicBefore gives (#963 review r963e). The decision is for the
-     * whole input: a tabbed line the reading can't place anywhere in it
-     * turns the reading off for every table (a known limit, #963 review
-     * r963f). Keeping it a paragraph at a time (#966 rounds 4 to 10b)
-     * shifted a table's values a column (rows led by a tab and a space
-     * under a header at the margin) and made loud inputs silent where a
-     * paragraph was read the same wrong way either way (review r968i).
-     *
-     * Indents are never grouped by width: a header indented with eight
-     * spaces over rows indented with a tab is two indents, read as
-     * before (#966 round 5). Grouping them, the template matched a row
-     * line under either indent, so a line of another block written with
-     * the header's indent (a second table, a line the samples don't
-     * show) was read as a row, with gate 1 passing.
+     * indent by its width in a tabIndented table) and keeps it only when
+     * it is sound: every line whose tabs it set to their stops is a line
+     * of a table read under a header (whose columns column() checks), and
+     * one with a tab in its indent a line of a table tabIndented reads. A
+     * run of rows with no header, or a line of no table, is never read
+     * so: nothing there checks the columns the stops would give. Else, or when
+     * nothing was read so, it builds again as before #925, so the
+     * template, its doubts and gate 1 are those of generate-core/56, byte
+     * for byte (#963 review r963e). The decision is for the whole input:
+     * a tabbed line the reading can't place anywhere in it turns the
+     * reading off for every table (a known limit, #963 review r963f).
      */
     function heuristicTemplate(samples, opts = {}) {
         const outer = tabReading;
@@ -13937,12 +13877,7 @@
         }
     }
 
-    /**
-     * heuristicBefore builds the template with the tab reading of #925
-     * off, as heuristicTemplate falls back to (for tests, #963 review
-     * r963f). Its doubts replace those kept for the samples (review
-     * r968e N4).
-     */
+    /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
     function heuristicBefore(samples, opts = {}) {
         const outer = tabReading;
         try {

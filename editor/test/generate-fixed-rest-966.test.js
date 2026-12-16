@@ -377,7 +377,10 @@ const BRIEF = lines(
     ''
 );
 
-test('#923.6 NX-OS interface brief: "Interface ... Ch #" is the header\'s second line, not a row', withEngine(async (t, bridge) => {
+// (Known limit since #966 round 12: a header of two lines is not read as
+// one. Taking it made unseen rows with an empty or wider cell silent where
+// base was loud, and shifted tab-led rows a column, review r968j.)
+test('#923.6 known limit: NX-OS interface brief: "Interface ... Ch #" is the header\'s second line, not a row', { todo: 'a header of two lines is read as on base; no positions-only rule keeps it sound (review r968j)' }, withEngine(async (t, bridge) => {
     const samples = named([BRIEF]);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.ok(r.gate1.passed, fail);
@@ -684,6 +687,8 @@ test('#966 round 3: a "+" rule run under two header words is read by the header'
 
 // NX-OS: a one-row table whose header's second line is one word
 // ("Interface") over a rule: the row's values are read, under the header.
+// (Known limit since #966 round 12: the one-word second line is read as
+// on base, review r968j.)
 const BRIEF_PO = lines(
     '--------------------------------------------------------------------------------',
     'Ethernet      VLAN   Type Mode   Status  Reason                   Speed     Port',
@@ -701,7 +706,7 @@ const BRIEF_PO = lines(
     '',
 );
 
-test('#966 round 3: NX-OS one-row port-channel table under a two-line header: its values are read', withEngine(async (t, bridge) => {
+test('#966 round 3 known limit: NX-OS one-row port-channel table under a two-line header: its values are read', { todo: 'a one-word second header line is read as on base; no positions-only rule keeps it sound (review r968j)' }, withEngine(async (t, bridge) => {
     const samples = named([BRIEF_PO]);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.ok(r.gate1.passed, fail);
@@ -790,3 +795,65 @@ for (const [name, c] of [['a tab-indented header over rows at the margin', R11_N
         await rightOrLoud(bridge, c.samples, c.unseen, c.want);
     }));
 }
+
+// --- #966 round 12 (review r968j) ---
+//
+// The two-line header (a top line that lines up with the rows over a
+// bottom line set in columns) and the one-word second header line are
+// taken out. M1: over rows led by a tab under a header at the margin,
+// they named the columns from the header's positions and every value
+// went one column right. M2: where they let gate 1 pass on samples base
+// failed, an unseen row with an empty middle cell or a wider cell was
+// read wrong with gate 1 passing (loud to silent). No positions-only
+// rule makes either sound, so the template is base's again. Each test
+// asserts right or loud.
+
+/**
+ * readRight asserts that samples give a template that fails gate 1, or
+ * that reads each row of rows (its cells, first the key) from unseen in
+ * place: a field named after a header word (names) holds that column's
+ * cell, any other field one of the row's cells, and every non-empty cell
+ * is read.
+ */
+async function readRight(bridge, texts, unseen, names, rows) {
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    if (!r.gate1.passed) return 'loud';
+    const recs = await parse(bridge, tpl, unseen);
+    for (const cells of rows) {
+        const rec = recs.find(x => Object.values(x).map(String).includes(cells[0]));
+        assert.ok(rec, `${cells[0]} read\n${JSON.stringify(recs)}\n${fail}`);
+        const got = Object.entries(rec).filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)]);
+        for (const [k, v] of got) {
+            const at = names.indexOf(k);
+            assert.ok(at >= 0 ? v === cells[at] : cells.includes(v), `${k}=${v} in ${JSON.stringify(cells)}\n${JSON.stringify(rec)}\n${fail}`);
+        }
+        for (const c of cells.filter(Boolean)) assert.ok(got.some(([, v]) => v === c), `${c} read\n${JSON.stringify(rec)}\n${fail}`);
+    }
+    return 'right';
+}
+
+// M1 (review r968j c/m1.js one_tab): a header at the margin, a one-word
+// second line, a rule, rows led by a tab.
+const R12_HDR = 'VLAN      Reason Cost    Mode\nInterface\n---------------------------------\n';
+const r12Rows = rs => rs.map(c => '\t' + c[0].padEnd(10) + c[1].padEnd(7) + c[2].padEnd(8) + c[3]).join('\n') + '\n';
+const R12_S = [['Eth1/1', 'trunk', '134', 'full'], ['Eth1/2', 'access', '4030', 'auto'], ['Eth1/3', 'auto', '1135', 'down'], ['Eth1/4', 'up', '1091', 'auto']];
+const R12_U = [['Eth1/5', 'access', '723', 'up'], ['Eth1/6', 'up', '2529', 'up'], ['Eth1/7', 'full', '3480', 'down']];
+
+test('#966 round 12: a one-word second header line over rows led by a tab: right or loud', withEngine(async (t, bridge) => {
+    const got = await readRight(bridge, [R12_HDR + r12Rows(R12_S)], R12_HDR + r12Rows(R12_U), ['vlan', 'reason', 'cost', 'mode'], R12_U);
+    assert.equal(got, 'right');
+}));
+
+// M2 (review r968j c/ctl.js t5_229): a two-line header; an unseen row
+// with an empty middle cell and a cell wider than the samples show.
+const R12_TWO = '----------------------------------------------------------\nEthernet  Speed    Port                 Status    VLAN\n   Admin  Name\n----------------------------------------------------------\n';
+const R12_TWO_S = [
+    R12_TWO + 'Eth1/1    1647     admin down           eth       1827\nEth1/2    2521     admin down           up        2370\nEth1/3    4061     up                   up        2186\nEth1/4    1650     up                   access    22\n',
+    R12_TWO + 'Eth1/5    1355     none                 auto      37\nEth1/6    2507     up                   eth       1380\n',
+];
+const R12_TWO_U = R12_TWO + 'Eth1/7    1123     admin down           full      3862\nEth1/8    3161     Link not connected             2140\nEth1/9    2913     up                   down      1925\n';
+
+test('#966 round 12: a two-line header, an unseen row with an empty middle cell: right or loud', withEngine(async (t, bridge) => {
+    await readRight(bridge, R12_TWO_S, R12_TWO_U, ['ethernet', 'speed', 'port', 'status', 'vlan'],
+        [['Eth1/7', '1123', 'admin down', 'full', '3862'], ['Eth1/8', '3161', 'Link not connected', '', '2140'], ['Eth1/9', '2913', 'up', 'down', '1925']]);
+}));
