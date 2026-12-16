@@ -4919,8 +4919,10 @@
     let tabReading = null;
     // heuristicTemplate's "+" rule reading (#923 item 1): on, or off for
     // a build without it; heads, the header lines whose columns a "+"
-    // rule gave; foreign, whether the last build reads a line of such a
-    // table's block by a line of another group. Null outside it: on.
+    // rule gave; foreign, whether a build of the run read a line of such
+    // a table's block by a line of another group (plusForeign; once set,
+    // it stays set for the run's later builds, review r968e N2). Null
+    // outside it: on.
     let plusReading = null;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
@@ -9123,38 +9125,82 @@
 
     /**
      * plusForeign tells whether a line of the block of a table whose
-     * columns a "+" rule gave (its lines under the header to a blank
-     * line) is read by a line of a group other than the one that reads
-     * most of the block's lines (review r968d M1): a row with a flag
-     * ("*  777 ... static") read as fixed text of a group of its own, a
-     * row one space less indented read by a line nested under it. The
-     * rule can name a column the header alone can't (its doubt gone, gate
-     * 1 passing) while such rows stay misread, so heuristicTemplate reads
-     * that input without the rule, as before. By the template's lines and
-     * the sample lines they read alone.
+     * columns a "+" rule gave is read by a line of a group other than the
+     * one that reads most of the block's lines (review r968d M1): a row
+     * with a flag ("*  777 ... static") read as fixed text of a group of
+     * its own, a row one space less indented read by a line nested under
+     * it. The rule can name a column the header alone can't (its doubt
+     * gone, gate 1 passing) while such rows stay misread, so
+     * heuristicTemplate reads that input without the rule.
+     *
+     * The block runs from the line under the header to the end of the
+     * sample, past blank lines and lines of spaces (rows past a blank
+     * line are the table's too, review r968e M1), and is cut into parts
+     * at each later ruled header (a line over a rule line: the two lines
+     * start the next part). The parts under one "+" rule, the same line
+     * (the first part, the header printed again, the table in another
+     * sample), are one table: one group must read every line of them
+     * that any group reads. Each other part (another "+" rule, a rule
+     * without "+") is checked so on its own.
+     * By positions alone: the template's lines and the sample lines they
+     * read.
      */
     function plusForeign(groups, all, heads) {
-        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
         const entries = dataEntries(groups);
         const isBlank = x => !x || x.kind === 'blank' || !x.raw || !x.raw.trim();
-        return heads.some(H => {
-            const lines = bySample.get(H.sample);
-            if (!lines) return false;
-            let i = lines.indexOf(H);
-            if (i < 0) i = lines.findIndex(L => L.index === H.index);
-            if (i < 0) return false;
+        const isRule = x => !isBlank(x) && x.kind === 'sep';
+        const plusRule = x => isRule(x) && x.raw.includes('+');
+        const foreign = part => {
             const readers = [];
-            for (let j = i + 1; j < lines.length && !isBlank(lines[j]); j++) {
-                const L = lines[j];
+            part.forEach(L => {
                 const gs = new Set(entries.filter(({ tl }) => (tl.src || []).includes(L) || simMatch(tl, L.raw)).map(({ g }) => g));
                 if (gs.size) readers.push(gs);
-            }
+            });
             if (!readers.length) return false;
             const count = new Map();
             readers.forEach(gs => gs.forEach(g => count.set(g, (count.get(g) || 0) + 1)));
             const T = [...count].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
             return readers.some(gs => !gs.has(T));
+        };
+        // (Where each sample's block starts: under a header heads holds, or
+        // under the first header over a "+" rule.)
+        const from = new Map();
+        const at = (lines, i) => {
+            if (i >= 0 && (!from.has(lines) || from.get(lines) > i)) from.set(lines, i);
+        };
+        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
+        heads.forEach(H => {
+            const lines = bySample.get(H.sample);
+            if (!lines) return;
+            const i = lines.indexOf(H);
+            at(lines, i >= 0 ? i : lines.findIndex(L => L.index === H.index));
         });
+        all.forEach(lines => at(lines, lines.findIndex((L, j) => j + 1 < lines.length && !isBlank(L) && !isRule(L) && plusRule(lines[j + 1]))));
+        // (Parts under one "+" rule, the same line, are one table.)
+        const tables = new Map();
+        const others = [];
+        from.forEach((i, lines) => {
+            let part = [];
+            const close = () => {
+                const rule = part.find(isRule);
+                if (!rule || !plusRule(rule)) return others.push(part);
+                const key = rule.raw.trimEnd();
+                tables.set(key, (tables.get(key) || []).concat(part));
+            };
+            for (let j = i + 1; j < lines.length; j++) {
+                const L = lines[j];
+                if (isBlank(L)) continue;
+                if (isRule(L) && j - 1 > i && !isBlank(lines[j - 1]) && !isRule(lines[j - 1])) {
+                    // (A ruled header: its line opens the next part.)
+                    const H2 = part.pop();
+                    close();
+                    part = H2 ? [H2] : [];
+                }
+                part.push(L);
+            }
+            close();
+        });
+        return [...tables.values()].some(foreign) || others.some(foreign);
     }
 
     /**
@@ -13993,6 +14039,15 @@
      * line under either indent, so a line of another block written with
      * the header's indent (a second table, a line the samples don't
      * show) was read as a row, with gate 1 passing.
+     *
+     * A table whose columns a "+" rule gave (#923 item 1) keeps that
+     * reading only where plusForeign finds its block read by one group
+     * (its parts under one "+" rule, in every sample, by one; each other
+     * part by one); otherwise, and where the reading changes nothing,
+     * the template, its doubts and gate 1 are those of the build without
+     * it (heuristicNoPlus: the tab reading and two-line headers as here,
+     * the "+" runs not read). A "+" build kept is the first one, with its
+     * doubts put back: two builds (review r968d, r968e).
      */
     function heuristicTemplate(samples, opts = {}) {
         const outer = plusReading;
@@ -14001,18 +14056,34 @@
             const out = tabbedRun(samples, opts);
             if (!plusReading.heads.length) return out;
             const sound = !plusReading.foreign;
+            // (The "+" build's doubts and tab reading, put back when it is
+            // the one kept: a kept "+" reading costs two builds, review
+            // r968e N1.)
+            const key = doubtKey(normalizeSamples(samples));
+            const doubts = DOUBTS.get(key);
+            const tabs = lastTabReading;
             plusReading = { on: false, heads: [], foreign: false };
             const before = tabbedRun(samples, opts);
             if (!sound || before === out) return before;
-            // (Built once more, so its doubts are the ones kept.)
-            plusReading = { on: true, heads: [], foreign: false };
-            return tabbedRun(samples, opts);
+            if (doubts) {
+                DOUBTS.delete(key);
+                DOUBTS.set(key, doubts);
+                while (DOUBTS.size > 8) DOUBTS.delete(DOUBTS.keys().next().value);
+            } else DOUBTS.delete(key);
+            lastTabReading = tabs;
+            return out;
         } finally {
             plusReading = outer;
         }
     }
 
-    /** heuristicNoPlus builds the template without the "+" rule reading, as heuristicTemplate falls back to (for tests, review r968d). */
+    /**
+     * heuristicNoPlus builds the template without the "+" rule reading, as
+     * heuristicTemplate falls back to (for tests, review r968d). Its
+     * doubts replace those kept for the samples (DOUBTS is the last
+     * build's), so a test calls it after its gate 1 check, or calls
+     * heuristicTemplate again before one (review r968e N4).
+     */
     function heuristicNoPlus(samples, opts = {}) {
         const outer = plusReading;
         try {
@@ -14068,7 +14139,12 @@
         return out;
     }
 
-    /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
+    /**
+     * heuristicBefore builds the template with the tab reading of #925
+     * off, as heuristicTemplate falls back to (for tests, #963 review
+     * r963f). As heuristicNoPlus, its doubts replace those kept for the
+     * samples (review r968e N4).
+     */
     function heuristicBefore(samples, opts = {}) {
         const outer = tabReading;
         try {
@@ -14141,14 +14217,14 @@
                 if (plusReading && plusReading.heads.length > plusAt) {
                     budget.steps = 0;
                     try {
-                        plusReading.foreign = plusForeign(built.groups, built.all, plusReading.heads.slice(plusAt));
+                        if (plusForeign(built.groups, built.all, plusReading.heads.slice(plusAt))) plusReading.foreign = true;
                     } catch (err) {
                         if (!(err instanceof BudgetExceeded)) throw err;
                         plusReading.foreign = true;
                     } finally {
                         budget.steps = spent;
                     }
-                } else if (plusReading) plusReading.foreign = false;
+                }
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 // Out of simulation steps: the same structure, built with
@@ -14157,7 +14233,7 @@
                 budget.out = true;
                 built = buildHeuristic(list);
                 built.noSim = true;
-                if (plusReading) plusReading.foreign = plusReading.heads.length > plusAt;
+                if (plusReading && plusReading.heads.length > plusAt) plusReading.foreign = true;
                 guardCatchAll(built.ctx, built.groups);
                 guardUntyped(built.ctx, built.groups, built.all);
                 unpinnedDoubts(built.ctx, built.groups);

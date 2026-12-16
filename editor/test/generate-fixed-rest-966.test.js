@@ -158,6 +158,52 @@ test('#923.1 a "+"-ruled table with a line of its block read by another group: l
     assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
 }));
 
+// The table's rows go on past a blank line (or a line of spaces, or a
+// repeated header): the block the "+" reading must be read by the
+// table's group in runs to the sample's end, not to the blank line, and
+// every part of it under a "+" rule (the header printed again too) must
+// be read by the one group. The rows past it, read by another group, kept
+// the "+" build with gate 1 passing while they were misread (review r968e
+// M1).
+const MAC_ROWS = MAC_PLUS.split('\n');
+const [MAC_R1, MAC_R2, MAC_ST, MAC_R4, MAC_R5] = [2, 3, 4, 5, 6].map(i => MAC_ROWS[i]);
+const MAC_HEAD = MAC_ROWS.slice(0, 2);
+const NOSTAR_HEAD = [
+    '   vlan  mac address       ports     cost   age               learn',
+    '--------+-----------------+---------+------+-------+-----------------',
+];
+const BLANK_SPLIT = {
+    'a blank line': [lines(...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4, '', MAC_ST, MAC_R5)],
+    'a line of spaces': [lines(...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4, '   ', MAC_ST, MAC_R5)],
+    'a blank line and the header again': [lines(...MAC_HEAD, MAC_R1, MAC_R2, MAC_R4, '', ...MAC_HEAD, MAC_ST, MAC_R5, '   665  0200.0000.0006   dynamic  Yes         60   Gi0/7')],
+    'a blank line, no flag': [
+        lines(...NOSTAR_HEAD, '    793  0200.0000.00a3    Te1/21    41948  91849   No', '    341  0200.0000.00a4    Te1/28    36661  31486   Yes', '', '   1728  0200.0000.00a5    Gi0/14    80577  68596   No'),
+        lines(...NOSTAR_HEAD, '     86  0200.0000.00a6    Po24      51700  84794   Yes', '    634  0200.0000.00a7    Po40      61626  93574   Yes', '    401  0200.0000.00a8    Te1/40    75299  47893   No', '', '    928  0200.0000.00a9    Te1/27    57618  43169   Yes'),
+    ],
+    'the header printed again (both its rows one group)': [lines(
+        '   vlan   mac address     speed                      type',
+        '---------+---------------+--------+-------------------------',
+        '    209   0200.0000.00a2  auto     static',
+        '    330   0200.0000.00a3  auto     dynamic',
+        '',
+        '   vlan   mac address     speed                      type',
+        '---------+---------------+--------+-------------------------',
+        '*    95   0200.0000.00a4  auto     static',
+        '   3495   0200.0000.00a5  full     dynamic',
+        '',
+    )],
+};
+
+for (const [what, texts] of Object.entries(BLANK_SPLIT)) {
+    test(`#923.1 a "+"-ruled table's rows past ${what}, read by another group: loud, as before`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(r.gate1.passed, false, fail);
+        assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+        assert.equal(tpl, gc._internal.heuristicNoPlus(samples), fail);
+    }));
+}
+
 // --- #923 item 6: NX-OS "interface brief", a header of two lines ---
 
 const BRIEF = lines(
