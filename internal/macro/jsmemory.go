@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/dop251/goja"
 	"github.com/roc-ops/gottp/internal/memlimit"
@@ -1658,15 +1659,20 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 // each other while its built-ins' memory is checked (MacroLimits.ParseAlloc,
 // on by default with the Sandbox): past it, the innermost fails with
 // RecursionError, before Go's stack would end the process (#952 review
-// r952n S1). Each level takes 1.6 to 3.2 KB of Go stack, so 10,000
-// levels about 32 MB, against Go's 1 GB limit (goja's own join, without
-// the checks, takes 0.8 to 1.6 KB a level and ends the process somewhere
-// past 650,000); a join inside a join costs no MaxDepth frames (see
-// jsMemPrelude), so without this an array that holds itself had no
-// bound with MaxDepth off. 10,000 levels fail in about 0.25 s; a nested
-// array that deep is joined in 0.3 s, so it is reached well before the
-// Sandbox's 2 s Timeout. A variable for tests.
-var JSJoinNest = 10_000
+// r952n S1). Each level takes 1.6 to 3.2 KB of Go stack (goja's own
+// join, without the checks, takes 0.8 to 1.6 KB a level and ends the
+// process somewhere past 650,000); a join inside a join costs no
+// MaxDepth frames (see jsMemPrelude), so without this an array that
+// holds itself had no bound with MaxDepth off.
+//
+// 1,000, DefaultMaxDepth, as Python's own limit fails a str() of a list
+// nested that deep. Each level runs a few hundred of goja's
+// instructions: 1,000 levels fail in about 15 ms (30 ms when each level
+// joins a Float64Array too), and under -race on a loaded 2-CPU machine
+// in 0.12 to 0.5 s, a quarter of the Sandbox's 2 s Timeout; 2,000 took
+// up to 1 s there, and 10,000, 7 to 12 s under -race on CI, past the
+// Timeout (#952 round 16c). A variable for tests.
+var JSJoinNest = 1_000
 
 // jsMemChecks is jsMemoryChecks; sandbox is whether the limits are the
 // Sandbox's (its errors match sandbox.ErrDisallowed). See jsStops for
@@ -1881,16 +1887,19 @@ func (s *jsStops) interrupt(vm *goja.Runtime, err error) {
 const jsStopGrace = 250 * time.Millisecond
 
 // jsStackLayout is where goja keeps a Runtime's call stack and its
-// limit (vm.callStack, vm.maxCallStackSize), a frame's pc and the
-// program it was in (context.pc, context.prg) and a program's source
-// (Program.src), found once by reflection: goja has no API to read
-// them. found is false when this goja's layout isn't the one known, and
-// then a join's frames aren't given back (jsFrames).
+// limit (vm.callStack, vm.maxCallStackSize), its value stack
+// (vm.stack), a frame's pc and the program it was in (context.pc,
+// context.prg) and a program's source (Program.src), found once by
+// reflection: goja has no API to read them. found is false when this
+// goja's layout isn't the one known, and then a join's frames aren't
+// given back (jsFrames); values is -1 when the value stack isn't found,
+// and then it isn't grown.
 var jsStackLayout = sync.OnceValue(func() (l struct {
-	vm, max, stack, pc, prg, src int
-	prelude                      uintptr
-	found                        bool
+	vm, max, stack, pc, prg, src, values int
+	prelude                              uintptr
+	found                                bool
 }) {
+	l.values = -1
 	defer func() {
 		if recover() != nil {
 			l.found = false
@@ -1917,6 +1926,10 @@ var jsStackLayout = sync.OnceValue(func() (l struct {
 		return
 	}
 	l.vm, l.max, l.stack, l.pc, l.prg, l.src = rt.Index[0], mx.Index[0], cs.Index[0], pc.Index[0], prg.Index[0], src.Index[0]
+	if vs, ok := v.FieldByName("stack"); ok && len(vs.Index) == 1 && vs.Type.Kind() == reflect.Slice &&
+		vs.Type.Elem() == reflect.TypeOf((*goja.Value)(nil)).Elem() {
+		l.values = vs.Index[0]
+	}
 	if jsMemProg == nil {
 		return
 	}
@@ -1962,6 +1975,9 @@ func (f *jsFrames) enter(n int64) int64 {
 		return 0
 	}
 	v := reflect.ValueOf(f.vm).Elem().Field(l.vm).Elem()
+	if l.values >= 0 {
+		growValues(v.Field(l.values))
+	}
 	cs := v.Field(l.stack)
 	top := cs.Len()
 	limit := v.Field(l.max).Int()
@@ -2001,6 +2017,26 @@ func (f *jsFrames) enter(n int64) int64 {
 	f.levels = append(f.levels, lv)
 	f.vm.SetMaxCallStackSize(int(limit + lv.given))
 	return lv.given
+}
+
+// growValues grows goja's value stack s (vm.stack) to twice its size
+// when less than half of it is left: goja grows it 1,024 values at a
+// time, copying all of it each time, so a join level (a dozen values or
+// more) that runs it deeper copied it again every few dozen levels, a
+// cost that grew with the square of the depth (10,000 joins inside each
+// other copied 675 MB, most of their time, and took 7 to 12 s under
+// -race on CI: #952 round 16c). goja replaces the stack with a longer
+// copy in the same way, keeping its length, so code running holds it by
+// index only.
+func growValues(s reflect.Value) {
+	n, c := s.Len(), s.Cap()
+	if c < 1024 || c-n >= c/2 {
+		return
+	}
+	s = reflect.NewAt(s.Type(), unsafe.Pointer(s.UnsafeAddr())).Elem()
+	grown := reflect.MakeSlice(s.Type(), n, 2*c)
+	reflect.Copy(grown, s)
+	s.Set(grown)
 }
 
 func (f *jsFrames) leave(given int64) {

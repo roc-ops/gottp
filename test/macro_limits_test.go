@@ -299,7 +299,7 @@ interface {{ intf }}
 }
 
 // TestMacroLimitsSandboxDepthOff: with Sandbox, a recursion through a
-// built-in fails on the Sandbox's own call-depth limit when MaxDepth is
+// built-in fails on the Sandbox's own call-depth limit (or its join limit) when MaxDepth is
 // off or above it, quickly, where it ended the process (a Go stack
 // overflow) or took minutes to unwind (#952 review r952n S1).
 func TestMacroLimitsSandboxDepthOff(t *testing.T) {
@@ -307,11 +307,16 @@ func TestMacroLimitsSandboxDepthOff(t *testing.T) {
 	if raceEnabled {
 		depthOffBound = 6 * time.Second // 0.4 s here under load
 	}
-	for _, tc := range []struct{ name, body string }{
-		{"toString", "var o = { toString: function () { return String(o); } }; data.j = String(o);"},
-		{"toLocaleString", "var a = [1]; a.push({ toLocaleString: function () { return a.toLocaleString(); } }); data.j = a.toLocaleString();"},
-		{"plain recursion", "function f(n) { return f(n + 1) + 1; } data.j = f(0);"},
-		{"sort comparator", "function f() { [2, 1].sort(function (x, y) { return f(); }); } f();"},
+	const calls = "RecursionError: maximum recursion depth exceeded (the Sandbox's limit: 3000 nested calls"
+	for _, tc := range []struct{ name, body, want string }{
+		{"toString", "var o = { toString: function () { return String(o); } }; data.j = String(o);", calls},
+		// An array joined inside itself reaches the Sandbox's limit of
+		// 1,000 arrays joined inside each other (two calls a level) before
+		// its 3,000 calls (#952 round 16c).
+		{"toLocaleString", "var a = [1]; a.push({ toLocaleString: function () { return a.toLocaleString(); } }); data.j = a.toLocaleString();",
+			"RecursionError: maximum recursion depth exceeded (the Sandbox's limit: arrays joined 1000 deep"},
+		{"plain recursion", "function f(n) { return f(n + 1) + 1; } data.j = f(0);", calls},
+		{"sort comparator", "function f() { [2, 1].sort(function (x, y) { return f(); }); } f();", calls},
 	} {
 		ct := compileT(t, jsMacro(tc.body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: true})
 		for _, lim := range []struct {
@@ -331,7 +336,7 @@ func TestMacroLimitsSandboxDepthOff(t *testing.T) {
 				if err == nil {
 					t.Fatalf("no error: %v", res)
 				}
-				if !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded (the Sandbox's limit: 3000 nested calls") ||
+				if !strings.Contains(err.Error(), tc.want) ||
 					!errors.Is(err, gottp.ErrSandbox) || !errors.Is(err, gottp.ErrMacroLimit) {
 					t.Errorf("error %v, want the Sandbox's depth limit", err)
 				}
@@ -364,7 +369,9 @@ func TestMacroLimitsSandboxDeepJoin(t *testing.T) {
 	nest := func(d int, end string) string {
 		return fmt.Sprintf("var c = [1]; for (var k = 0; k < %d; k++) c = [1, c]; data.j = %s;", d, end)
 	}
-	for _, d := range []int{199, 250, 500, 3000} {
+	// 998 is the deepest [c, c].join() the Sandbox's limit of 1,000
+	// arrays joined inside each other allows (#952 round 16c).
+	for _, d := range []int{199, 250, 500, 998} {
 		for _, end := range []string{"c.join()", "String(c)", "c.toLocaleString()", "c.join('-')", "[c, c].join()"} {
 			t.Run(fmt.Sprintf("%d %s", d, end), func(t *testing.T) {
 				off, err := run(t, nest(d, end), false)
@@ -381,14 +388,36 @@ func TestMacroLimitsSandboxDeepJoin(t *testing.T) {
 			})
 		}
 	}
-	// A time limit that fires thousands of joins deep stops the call
+	// The Sandbox's limit is 1,000 arrays joined inside each other:
+	// c.join() of 999 nestings (1,000 arrays) passes, of 1,000 fails
+	// loudly.
+	t.Run("at the Sandbox's limit", func(t *testing.T) {
+		for _, end := range []string{"c.join()", "String(c)", "c.toLocaleString()"} {
+			off, err := run(t, nest(999, end), false)
+			if err != nil {
+				t.Fatalf("%s without Sandbox: %v", end, err)
+			}
+			on, err := run(t, nest(999, end), true)
+			if err != nil {
+				t.Fatalf("%s with Sandbox: %v", end, err)
+			}
+			if !reflect.DeepEqual(on, off) {
+				t.Errorf("%s: with Sandbox %.200v, without %.200v", end, on, off)
+			}
+			_, err = run(t, nest(1000, end), true)
+			if err == nil || !strings.Contains(err.Error(), "the Sandbox's limit: arrays joined 1000 deep") {
+				t.Errorf("%s one deeper: error %v, want the Sandbox's limit", end, err)
+			}
+		}
+	})
+	// A time limit that fires hundreds of joins deep stops the call
 	// soon after: goja's uncatchable interrupt took 25 to 50 s to get
 	// back out of 9,000 joins inside each other.
 	t.Run("time limit inside joins", func(t *testing.T) {
 		if raceEnabled {
 			t.Skip("the joins' depth at the time limit is too small under -race")
 		}
-		ct := compileT(t, jsMacro(nest(9000, "0; for (var r = 0; r < 1e9; r++) c.join()"))+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: true})
+		ct := compileT(t, jsMacro(nest(990, "0; for (var r = 0; r < 1e9; r++) c.join()"))+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: true})
 		for range 3 {
 			start := time.Now()
 			_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)

@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -370,12 +371,17 @@ func TestJSMemJoinReentry(t *testing.T) {
 	run := func(sandbox bool, expr string) error {
 		vm := goja.New()
 		vm.SetMaxCallStackSize(DefaultMaxDepth)
+		var stops *jsStops
 		if sandbox {
-			if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
+			var err error
+			if stops, err = jsMemChecks(vm, memlimit.Start(1<<40, 0, nil), "m", true); err != nil {
 				t.Fatal(err)
 			}
 		}
-		timer := time.AfterFunc(10*time.Second, func() { vm.Interrupt("timed out") })
+		// Stopped as a call's time limit stops it (jsStops): goja's own
+		// interrupt, uncatchable, took 282 s to get back out of the
+		// Float64Array row's joins under -race on CI (#952 round 16c).
+		timer := time.AfterFunc(10*time.Second, func() { stops.interrupt(vm, errors.New("timed out")) })
 		defer timer.Stop()
 		v, err := vm.RunString(expr)
 		if err == nil {
@@ -391,7 +397,7 @@ func TestJSMemJoinReentry(t *testing.T) {
 				if _, ok := err.(*goja.StackOverflowError); !ok {
 					t.Fatalf("with the Sandbox: %v, want a StackOverflowError", err)
 				}
-			} else if ie, ok := err.(*goja.InterruptedError); !ok || !strings.Contains(ie.Error(), "the Sandbox's limit: arrays joined 10000 deep") {
+			} else if ie, ok := err.(*goja.InterruptedError); !ok || !strings.Contains(ie.Error(), fmt.Sprintf("the Sandbox's limit: arrays joined %d deep", JSJoinNest)) {
 				t.Fatalf("with the Sandbox: %v (%T), want the Sandbox's limit of joins, uncaught", err, err)
 			}
 			if d := time.Since(start); d > 5*time.Second {
@@ -407,6 +413,38 @@ func TestJSMemJoinReentry(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A join inside itself that never ends costs time and memory in step
+// with its depth, not its square: goja grows its value stack 1,024
+// values at a time, copying all of it each time, so 10,000 joins inside
+// each other copied it hundreds of times (most of their time, and 7 to
+// 12 s under -race on CI, #952 round 16c); a join level grows it to
+// twice its size when it runs low (jsFrames.enter).
+func TestJSMemJoinStackLinear(t *testing.T) {
+	saved := JSJoinNest
+	defer func() { JSJoinNest = saved }()
+	alloc := func(n int) uint64 {
+		JSJoinNest = n
+		vm := goja.New()
+		vm.SetMaxCallStackSize(DefaultMaxDepth)
+		if err := jsMemoryChecks(vm, memlimit.Start(1<<40, 0, nil), "m"); err != nil {
+			t.Fatal(err)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := vm.RunString(`(function () { var a = [1]; a.push(a); return a.join(); })()`)
+		runtime.ReadMemStats(&after)
+		if ie, ok := err.(*goja.InterruptedError); !ok || !strings.Contains(ie.Error(), fmt.Sprintf("arrays joined %d deep", n)) {
+			t.Fatalf("%d deep: %v, want the Sandbox's limit of joins", n, err)
+		}
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	small, big := alloc(2500), alloc(10_000)
+	// In step with the depth, 4 times; with its square, 16.
+	if big > 6*small {
+		t.Errorf("10,000 joins deep allocated %d bytes, %.1f times 2,500 deep's %d", big, float64(big)/float64(small), small)
 	}
 }
 
