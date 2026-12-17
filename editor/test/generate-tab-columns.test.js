@@ -116,9 +116,14 @@ for (const [name, texts] of Object.entries(MID)) {
         const tabbed = await check(bridge, named(texts));
         assert.equal(tabbed.r.gate1.passed, true, tabbed.fail);
         // The template is the one the same rows laid out with spaces get,
-        // and it reads each tabbed sample as the spaced one.
+        // and it reads each tabbed sample as the spaced one. Only the
+        // lines of row shapes the samples don't show (#971) are left out
+        // of a tabbed table: an unseen row's tab can move its values to
+        // another stop. They are groups of their own after the others.
         const spaced = await check(bridge, named(texts.map(expand)));
-        assert.equal(tabbed.tpl, spaced.tpl);
+        assert.ok(spaced.tpl.startsWith(tabbed.tpl), `${tabbed.tpl}\n${spaced.tpl}`);
+        const added = spaced.tpl.slice(tabbed.tpl.length);
+        assert.ok(added === '' || added.startsWith('<group name="'), spaced.tpl);
         for (const text of texts) assert.deepEqual(await parse(bridge, tabbed.tpl, text), await parse(bridge, spaced.tpl, expand(text)));
     }));
 }
