@@ -55,6 +55,11 @@ const Tick = 2 * time.Millisecond
 // ParseMemory a later one must still find it before the parse fails.
 const Confirm = 2 * Tick
 
+// MaxRecheck is the longest a Meter waits to collect again after a
+// collection whose marked heap was over the ParseMemory but which, for
+// what was allocated while it marked, could not tell the parse was.
+const MaxRecheck = 64 * Tick
+
 // ErrLimit is the error (errors.Is) of a parse that went over its memory
 // limit. Such an error also matches sandbox.ErrDisallowed.
 var ErrLimit = errors.New("memory limit")
@@ -138,8 +143,10 @@ type Meter struct {
 	done     chan struct{} // closed by Stop; ends run
 	stopped  bool
 	paused   bool
-	pausedAt uint64    // the heap objects at Pause
-	over     time.Time // when a collection first found the parse over limit
+	pausedAt uint64        // the heap objects at Pause
+	over     time.Time     // when a collection first found the parse over limit
+	recheck  time.Time     // when to collect again though the heap hasn't grown; zero for none
+	wait     time.Duration // the last wait before a recheck
 
 	err atomic.Pointer[Error] // set once over a limit
 }
@@ -292,21 +299,28 @@ func (m *Meter) Poll() error {
 // poll is one check; m.mu is held.
 func (m *Meter) poll() error {
 	objects, _ := heap()
-	if objects <= m.trigger || objects-m.trigger <= uint64(m.limit) {
+	// A collection is due, though the heap hasn't grown past the trigger,
+	// while one has found the parse over and Confirm waits for the next,
+	// and at a recheck (doubt): a trigger an earlier collection raised
+	// would leave a heap that stopped growing there unchecked.
+	due := !m.over.IsZero() || (!m.recheck.IsZero() && !time.Now().Before(m.recheck))
+	if !due && (objects <= m.trigger || objects-m.trigger <= uint64(m.limit)) {
 		return nil
 	}
 	// The heap may be mostly garbage: collect it, and count what was
 	// live when the collection began.
-	c := collect()
+	c := collectNow()
 	if c.lower <= m.base || int64(c.lower-m.base) <= m.limit {
 		m.over = time.Time{}
 		m.trigger = c.live
+		m.doubt(c)
 		return nil
 	}
+	m.recheck, m.wait = time.Time{}, 0
 	// Over: it counts once a later collection, Confirm on, still finds
 	// it, so another goroutine's short-lived values, live for a moment
-	// beside the parse's, don't fail it. The trigger is left, so the
-	// next Tick collects again.
+	// beside the parse's, don't fail it. The next Tick collects again
+	// (due, above).
 	if m.over.IsZero() {
 		m.over = c.at
 		return nil
@@ -540,7 +554,28 @@ func (m *Meter) room(n int64) bool {
 		est += objects - c.objects
 	}
 	m.trigger = max(m.trigger, c.live)
+	if c.lower <= m.base || int64(c.lower-m.base) <= m.limit {
+		m.doubt(c)
+	}
 	return n <= m.limit-grown(est)
+}
+
+// doubt follows a collection that didn't find the parse over its limit
+// (m.mu is held). When what it marked was over, it could not tell: the
+// parse may have kept what was allocated while it marked. The trigger is
+// now past that, so a heap that stops growing there would never be
+// collected again and the parse would keep more than its limit without
+// failing (#952 round 17: CI's TestMeterStaleLive under -race). So the
+// Meter collects again, once the heap grows or after a wait that starts
+// at Confirm and doubles to MaxRecheck while collections keep finding
+// it so, which bounds what garbage made fast costs.
+func (m *Meter) doubt(c collection) {
+	if c.live <= m.base || int64(c.live-m.base) <= m.limit {
+		m.recheck, m.wait = time.Time{}, 0
+		return
+	}
+	m.wait = min(max(2*m.wait, Confirm), MaxRecheck)
+	m.recheck = c.at.Add(m.wait)
 }
 
 // collection is what one garbage collection found.
@@ -575,6 +610,10 @@ func lastCollection() collection {
 	defer gc.mu.Unlock()
 	return gc.last
 }
+
+// collectNow is collect; a test replaces it to have a collection find
+// what a busy process's might.
+var collectNow = collect
 
 // collect returns a collection that began after it was called: its own,
 // or one run for another caller meanwhile.

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +65,43 @@ func TestMeterStaleLive(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no error from 64 MiB kept under a 16 MiB limit after 96 MiB became garbage")
+	}
+	keep = nil
+}
+
+// A heap that settles over the limit fails the meter, though a
+// collection that ran while it grew could not tell: what was allocated
+// while it marked (another goroutine's garbage, made fast) left what it
+// surely found live under the limit, and the parse then stopped growing,
+// so the heap never again passed the trigger that collection set (#952
+// round 17: CI's TestMeterStaleLive and TestMeterLiveGrowth under -race).
+func TestMeterSettlesOver(t *testing.T) {
+	runtime.GC()
+	var calls atomic.Int32
+	collectNow = func() collection {
+		c := collect()
+		if calls.Add(1) == 1 {
+			c.lower = 0 // all it marked was allocated while it marked
+		}
+		return c
+	}
+	defer func() { collectNow = collect }()
+	done := make(chan error, 1)
+	m := Start(0, 16<<20, func(err error) { done <- err })
+	defer m.Stop()
+	m.mu.Lock() // no tick while the heap grows; the next one sees it all
+	keep = nil
+	for i := 0; i < 48; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	m.mu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLimit) {
+			t.Fatalf("err = %v, want ErrLimit", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no error from 48 MiB kept under a 16 MiB limit once it stopped growing (%d collections)", calls.Load())
 	}
 	keep = nil
 }
