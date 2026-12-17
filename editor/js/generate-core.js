@@ -9041,11 +9041,12 @@
      * under "Port  Vlan  Status  Errors", #966 round 13; or a value that
      * neither starts nor ends where a word of two of the table's rows
      * above it does, or of its one row: a table with no header sized to
-     * its own content, #966 round 14). A value that sits under a column
-     * past the one next to the column of the value before it, where that
-     * value ends less than two columns short of the next column's header
-     * start or one raw tab separates the two (one field break, never an
-     * empty cell), may have been pushed one column right by a cell too
+     * its own content, #966 round 14). A value that sits under the
+     * column after the one next to the column of the value before it,
+     * where that value ends less than two columns short of the next
+     * column's header start, or that sits past the next column with one
+     * raw tab between the two (one field break, never an empty cell), may
+     * have been pushed one column right by a cell too
      * wide for its column; by positions alone it is laid out like a row
      * with an empty cell, so it and the values after it are not counted
      * (#966 rounds 15 and 16). The columns are
@@ -9166,14 +9167,14 @@
                 const block = L.sample + '\u0000' + paraOf.get(L);
                 const edges = tableEdges(L, at.H);
                 if (!at2.every(v => edges.has('s' + v.start) || edges.has('e' + v.end))) return;
-                // (A value that sits under a header column past the one
-                // next to the column of the value before it, where that
-                // value ends less than two columns short of the next
-                // column's header start (no room for the two-space gap
-                // that sets cells apart), or where one raw tab separates
-                // the two (one field break, never an empty cell): a cell
-                // too wide for its column may have pushed it and every
-                // value after it one column right ("Te1/0/48<TAB>LACP<TAB>up"
+                // (A value that sits under the column after the one next
+                // to the column of the value before it, where that value
+                // ends less than two columns short of the next column's
+                // header start (no room for the two-space gap that sets
+                // cells apart), or that sits past the next column with one
+                // raw tab between the two (one field break, never an empty
+                // cell): a cell too wide for its column may have pushed it
+                // and every value after it one column right ("Te1/0/48<TAB>LACP<TAB>up"
                 // or "Te1/0/48        LACP    up" under "Mode  Speed  MTU
                 // Errors" puts LACP under MTU). By positions alone that row
                 // is laid out exactly like a row with an empty cell, so
@@ -9183,7 +9184,7 @@
                 for (let k = 1, j = 0; k < spans.length && pushed < 0; k++) {
                     if (!spans[k]) continue;
                     const prev = spans[j];
-                    if (prev && under[j] !== null && under[k] > under[j] + 1 && (prev.end > order[under[j] + 1].start - 2 || L.raw.slice(prev.re, spans[k].rs) === '\t')) pushed = k;
+                    if (prev && under[j] !== null && under[k] > under[j] + 1 && ((under[k] === under[j] + 2 && prev.end > order[under[j] + 1].start - 2) || L.raw.slice(prev.re, spans[k].rs) === '\t')) pushed = k;
                     j = k;
                 }
                 vars.forEach((p, k) => {
