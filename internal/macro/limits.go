@@ -79,11 +79,13 @@ const (
 	// option when MaxDepth is set off or above it (#952 review r952n S1):
 	// the Sandbox never lets a recursion end the process on Go's stack
 	// limit (1 GB), as one with no depth limit did, in 20 to 70 s.
-	// 10 times DefaultMaxDepth: 10,000 JavaScript calls (a toString
-	// calling String on itself) take about 5 MB of Go stack, and failing
-	// there takes goja about 2 s to get back out of them (its cost grows
-	// with the square of the depth: 20 s at 30,000).
-	SandboxMaxDepth = 10_000
+	// 3 times DefaultMaxDepth. goja's way back out of an uncatchable error
+	// re-panics at each built-in a recursion passes through (a toString
+	// calling String on itself, a sort comparator), so its cost grows
+	// with the square of the depth: 3,000 such calls take about 0.25 s,
+	// and 10,000 took 2.5 s here and 10 s on CI (#952 round 16b). A plain
+	// JavaScript recursion fails in a few milliseconds at either.
+	SandboxMaxDepth = 3_000
 	// SandboxParseTimeout is the ParseTimeout of a parse with the Sandbox
 	// option.
 	SandboxParseTimeout = 30 * time.Second

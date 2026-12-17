@@ -211,8 +211,11 @@ type MacroLimits struct {
 	// MaxDepth is the deepest one call may nest function calls. Starlark
 	// checks it every few hundred steps, so a recursion can go a little
 	// deeper before it fails. With the Sandbox option, MaxDepth turned
-	// off or set above 10,000 is 10,000, the Sandbox's own limit, so that
-	// a recursion fails before Go's stack would end the process.
+	// off or set above 3,000 is 3,000, the Sandbox's own limit, so that a
+	// recursion fails before Go's stack would end the process. goja's way
+	// back out of a recursion through a built-in (a toString calling
+	// String on itself) takes time that grows with the square of the
+	// depth: about 0.25 s at 3,000, 2.5 s at 10,000.
 	MaxDepth int
 	// ParseSteps is the most Starlark execution steps all the macro calls
 	// of one parse may take together, so that a parse of many records

@@ -303,6 +303,10 @@ interface {{ intf }}
 // off or above it, quickly, where it ended the process (a Go stack
 // overflow) or took minutes to unwind (#952 review r952n S1).
 func TestMacroLimitsSandboxDepthOff(t *testing.T) {
+	depthOffBound := 3 * time.Second
+	if raceEnabled {
+		depthOffBound = 6 * time.Second // 0.4 s here under load
+	}
 	for _, tc := range []struct{ name, body string }{
 		{"toString", "var o = { toString: function () { return String(o); } }; data.j = String(o);"},
 		{"toLocaleString", "var a = [1]; a.push({ toLocaleString: function () { return a.toLocaleString(); } }); data.j = a.toLocaleString();"},
@@ -327,12 +331,16 @@ func TestMacroLimitsSandboxDepthOff(t *testing.T) {
 				if err == nil {
 					t.Fatalf("no error: %v", res)
 				}
-				if !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded (the Sandbox's limit") ||
+				if !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded (the Sandbox's limit: 3000 nested calls") ||
 					!errors.Is(err, gottp.ErrSandbox) || !errors.Is(err, gottp.ErrMacroLimit) {
 					t.Errorf("error %v, want the Sandbox's depth limit", err)
 				}
-				if d := time.Since(start); d > 10*time.Second {
-					t.Errorf("took %s", d)
+				// goja's unwind out of the Sandbox's 3,000 calls (quadratic in
+				// the depth) takes about 0.3 s here under load, so about 1 s
+				// on CI, which ran 4 times slower at 10,000 (10 s, #952 round
+				// 16b); 3 s keeps 3 times that.
+				if d := time.Since(start); d > depthOffBound {
+					t.Errorf("took %s, want at most %s", d, depthOffBound)
 				}
 			})
 		}
