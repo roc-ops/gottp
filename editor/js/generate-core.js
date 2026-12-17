@@ -311,7 +311,9 @@
     //    the template is that of 58.
     // 60: a key=value table's key with a digit ("l2mtu=") is literal text
     //    on an _exact_ line where every line holding it reads two or more
-    //    rows, not a <name>_key capture (eqGroup) (#519). Only those
+    //    rows and gate 1 accepts its digits as literal (each word with a
+    //    digit has a letter and is not a MAC or 0x number), not a
+    //    <name>_key capture (eqGroup) (#519). Only those
     //    lines change; else the template is that of 59.
     const GENERATOR_VERSION = 'generate-core/60';
 
@@ -10900,6 +10902,8 @@
         // each (#540), and its field is the same in every record. Such a
         // line is _exact_, so TTP reads the key's digits as written, not as
         // any digits ("l3mtu=" is not l2mtu=), as the capture's re() did.
+        // Only a key gate 1 accepts as literal text goes literal
+        // (literalKeyText): "port_1=" or "ge-0/0/1=" stays captured.
         const fewest = new Map();
         shapes.forEach(sh => sh.parts.forEach(p => p.keyName && fewest.set(p.name, Math.min(fewest.has(p.name) ? fewest.get(p.name) : Infinity, sh.src.length))));
         [...shapes.values()].sort((a, b) => b.parts.length - a.parts.length).forEach(sh => {
@@ -10908,7 +10912,7 @@
             parts.forEach(p => {
                 if (!p.opt) delete p.opt;
                 if (!p.prefix) delete p.prefix;
-                if (p.keyName && fewest.get(p.name) >= 2) {
+                if (p.keyName && fewest.get(p.name) >= 2 && literalKeyText(p.prefix.slice(0, -1))) {
                     delete p.keyName;
                     exact = true;
                 }
@@ -10917,6 +10921,17 @@
         });
         if (g.lines.length > 1) g.lines.forEach(markStart);
         return g;
+    }
+
+    // literalKeyText: gate 1 accepts the key's digits as literal text
+    // (parser/gate1.go literalWordFree, mirrored here and pinned by
+    // generate-keyvalue-519.test.js): every word of the key (a run of
+    // letters, digits, "." and "-") that holds a digit has a letter and is
+    // not a MAC ("fa16.3e00.0001") or 0x number. "l2mtu" and "max-l2mtu"
+    // are; "port_1" ("1"), "slot/1" and "ge-0/0/1" ("0", "1") are not.
+    function literalKeyText(key) {
+        return key.split(/[^A-Za-z0-9.\-]+/).every(w => !/\d/.test(w) ||
+            (/[A-Za-z]/.test(w) && !/^[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}$|^0[xX][0-9A-Fa-f]+$/.test(w)));
     }
 
     // Words that connect the values of a header-less row (#519): kept as
@@ -15015,6 +15030,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
     }
 
     const api = {
+        literalKeyText,
         stripDoc,
         stripHeuristicDoc,
         GENERATOR_VERSION,

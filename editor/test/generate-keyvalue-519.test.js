@@ -97,3 +97,53 @@ test('a key with a digit is literal only where every line holding it matches 2+ 
     const r = await check(bridge, [rows], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
 }));
+
+// Review r983a: a key gate 1 would not accept as literal text (a word with
+// a digit but no letter, or a MAC-shaped word) stays captured, so gate 1
+// passes and the records are those of generate-core/59.
+const kvRows = key => [0, 1, 2].map(i => ` ${i} name=ether${i + 1} ${key}=${['up', 'down', 'up'][i]} mtu=${[1500, 1500, 9000][i]}`).join('\n') + '\n';
+for (const key of ['port_1', 'tx_queue_0_packets', 'slot/1', 'ge-0/0/1', 'fa16.3e00.0001']) {
+    test(`a key=value key gate 1 won't take as literal ("${key}=") stays a <name>_key capture (#519, r983a)`, withEngine(async (t, bridge) => {
+        assert.equal(gc.literalKeyText(key), false);
+        const rows = kvRows(key);
+        const tpl = gc.heuristicTemplate(rows);
+        assert.match(tpl, /_key \| re\(/, tpl);
+        assert.doesNotMatch(tpl, /_exact_/, tpl);
+        const r = await check(bridge, [rows], tpl);
+        assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+        const recs = records(r);
+        assert.equal(recs.length, 3, JSON.stringify(recs));
+        const field = Object.keys(recs[0]).find(k => !k.endsWith('_key') && recs.map(x => String(x[k])).join() === 'up,down,up');
+        assert.ok(field, JSON.stringify(recs));
+        assert.deepEqual(recs.map(x => String(x.mtu)), ['1500', '1500', '9000']);
+        assert.ok(recs.every(x => Object.values(x).map(String).includes(key)), JSON.stringify(recs));
+    }));
+}
+
+test('a key=value key whose every digit word has a letter ("tx_queue0_packets=") still goes literal (#519, r983a)', withEngine(async (t, bridge) => {
+    assert.equal(gc.literalKeyText('tx_queue0_packets'), true);
+    const rows = kvRows('tx_queue0_packets');
+    const tpl = gc.heuristicTemplate(rows);
+    assert.match(tpl, / tx_queue0_packets=\{\{/, tpl);
+    assert.match(tpl, /\| _exact_/, tpl);
+    assert.doesNotMatch(tpl, /_key\b/, tpl);
+    const r = await check(bridge, [rows], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.deepEqual(records(r).map(x => String(x.tx_queue0_packets)), ['up', 'down', 'up']);
+}));
+
+// literalKeyText mirrors gate 1's literalWordFree (parser/gate1.go): for
+// each key, a hand-written template with the key as literal text passes
+// gate 1 exactly when literalKeyText says it may be literal.
+test('literalKeyText agrees with gate 1 on which keys may be literal text (#519, r983a)', withEngine(async (t, bridge) => {
+    const keys = ['l2mtu', 'max-l2mtu', 'tx_queue0_packets', 'rx-q0.drops', '802.1p', 'v6.0', 'ipv4', '1g-speed', 'a1b2c3',
+        'port_1', 'tx_queue_0_packets', 'slot/1', 'ge-0/0/1', 'fa16.3e00.0001', 'a1b2.c3d4.e5f6', '0x1f', '0X1F', '1.5', 'x/2/y', 'q_0x1'];
+    for (const key of keys) {
+        const rows = kvRows(key);
+        const tpl = `<group name="rows*">\n {{ idx | DIGIT | _exact_ }} name={{ name }} ${key}={{ state }} mtu={{ mtu | DIGIT }}\n</group>\n`;
+        const r = await check(bridge, [rows], tpl);
+        const digitFail = r.gate1.failures.some(f => f.rule === 'uncaptured-digits');
+        assert.equal(!digitFail, gc.literalKeyText(key), `${key}: ${failures(r)}`);
+        assert.ok(!r.gate1.failures.some(f => f.rule !== 'uncaptured-digits'), `${key}: ${failures(r)}`);
+    }
+}));
