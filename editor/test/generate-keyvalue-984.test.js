@@ -159,6 +159,31 @@ test('#984.1 a joined one-pair row whose value is several words is loud, not a v
     }
 }));
 
+test('#984.1 a joined one-pair row of one typed word keeps its key as literal text', withEngine(async (t, bridge) => {
+    // The table's line for a lone descr= reads a run of words (catch-all), so
+    // its rows are read by exact lines; the key stays glued to the value's
+    // capture: the value is the word after "descr=", and a line of one word
+    // that is not "descr=…" is no row of it.
+    const text = lines([
+        ' descr="lab rack" vlan-id=ether2',
+        ' descr=10ms',
+        ' descr="x y" vlan-id=192.0.2.7',
+        ' descr=wlan1 vlan-id=ether2',
+        ' descr=9000',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.equal(recs.length, 5, `${tpl}\n${JSON.stringify(recs)}`);
+    assert.deepEqual(pick(recs[1], ['descr', 'vlan_id']), { descr: '10ms' }, tpl);
+    assert.deepEqual(pick(recs[4], ['descr', 'vlan_id']), { descr: '9000' }, tpl);
+    const r2 = await check(bridge, [' descr=77\n mtu=1500\n'], tpl);
+    const u = JSON.stringify(r2.samples[0].output);
+    assert.match(u, /"descr":"77"/, `${tpl}\n${u}`);
+    assert.doesNotMatch(u, /mtu=1500/, `${tpl}\n${u}`);
+}));
+
 test('#984.3 a value holding "=" does not run over the next key= of its row', withEngine(async (t, bridge) => {
     const text = lines([
         '  0 as4-capability=down comment="a = b" type=yes',

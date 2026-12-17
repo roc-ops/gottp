@@ -326,8 +326,9 @@
     //    key=value line of rows with no digit is kept, not left to the
     //    void group (keyAnchored); a line of joined rows of one pair that
     //    exact lines would leave in part to the void group is kept
-    //    (guardCatchAll), so gate 1 fails it by its catch-all value. Else
-    //    the template is that of 60.
+    //    (guardCatchAll), so gate 1 fails it by its catch-all value; in an
+    //    exact line, the key of such a row of one value word stays literal
+    //    text (descr={{ descr }}). Else the template is that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -11798,9 +11799,26 @@
             if (dry) out.voided += ls.length;
             else ls.forEach(L => addVoid(ctx, L, false));
         };
+        // Joined rows of one key=value pair (joinOnePairs, #984) whose value
+        // is the row's last word: the key stays literal text glued to the
+        // value's capture, as on a key=value line ("descr=10ms" →
+        // descr={{ descr }}), so the line holds the key and the value is
+        // the word after it. (A key with a digit, or a value of several
+        // words, is left as before.)
+        const keyAt = (ls, k) => {
+            const key = ls[0].eqOne && ls[0].eq && ls[0].eq.pairs.length === 1 ? ls[0].eq.pairs[0].key : null;
+            return key && !/\d/.test(key) && k === ls[0].tokens.length - 1 &&
+                ls.every(L => L.eqOne && L.eq.pairs.length === 1 && L.eq.pairs[0].key === key && L.eq.pairs[0].tok === L.tokens[k] && L.tokens[k].text.length > key.length + 1) ? key : null;
+        };
         by.forEach(ls => {
             let v = 0;
             const parts = ls[0].tokens.map((t, k) => {
+                const key = keyAt(ls, k);
+                if (key) {
+                    const name = v < names.length ? names[v] : dry ? 'value' : uniqueName(g, names[0] || 'value');
+                    v++;
+                    return { name, prefix: key + '=', type: colType(ls.map(L => tokType(L.tokens[k].text.slice(key.length + 1)))) };
+                }
                 const vals = ls.map(L => L.tokens[k].text);
                 // A word is fixed text only when two or more lines agree on it:
                 // a word seen once may be a value.
@@ -11815,7 +11833,7 @@
                 toVoid(ls);
                 return;
             }
-            if (!typed && !parts.some(p => !isVar(p) && isAnchor(p.lit))) {
+            if (!typed && !parts.some(p => (!isVar(p) && isAnchor(p.lit)) || (isVar(p) && p.prefix))) {
                 // One word with nothing to anchor it (a name on a line of its
                 // own) takes the value shape of its words ("ACT_OUT" →
                 // [A-Za-z][A-Za-z_-]*), so the line is typed. Several such
@@ -11857,8 +11875,9 @@
                 // stays as it is: its rows are rows, none is dropped, and gate
                 // 1 fails the line by its catch-all rule ('descr="lab rack"':
                 // no reading of the words is sound). Where exactLines types
-                // every row ("Reqid=40b30053  -1407954565:1812"), its lines
-                // are used, as for any other line.
+                // every row ("Reqid=40b30053  -1407954565:1812", "descr=10ms"
+                // read as descr={{ descr }}), its lines are used, as for any
+                // other line.
                 const joined = tl => tl.src && tl.src.length > 0 && tl.src.every(L => L.eqOne);
                 const keep = tl => joined(tl) && exactLines(ctx, g, tl, true).voided > 0;
                 g.lines = g.lines.flatMap(tl => (catchAll(tl) && !keep(tl) ? exactLines(ctx, g, tl) : [tl])).filter(tl => {
