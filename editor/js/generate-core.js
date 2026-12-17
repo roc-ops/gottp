@@ -314,8 +314,10 @@
     //    the table with the mark as an optional field (flagMarks,
     //    flagRows, addFlags) (#972). Decided by places alone: the mark
     //    sits at one column before every cell of the header line and
-    //    every row, and some row of the table has none. Elsewhere the
-    //    template is that of 59.
+    //    every row, and some row of the table has none. Every value of
+    //    a flag line is pinned with column() to its header, so an unseen
+    //    line is read by it only with each value under its own column.
+    //    Elsewhere the template is that of 59.
     const GENERATOR_VERSION = 'generate-core/60';
 
     // ------------------------------------------------------------ samples
@@ -9784,9 +9786,12 @@
             if (markOf(L).col !== t.col) return false;
             t.rows.push(x);
         }
-        // (A line's flag copy is pinned as the line is: a row with the
-        // mark reads as one without it.)
-        const flagLine = (tl, col) => ({ indent: ' '.repeat(col), flagged: true, parts: [{ name: '\u0000flag', type: 're', re: '\\S' }, ...tl.parts.map(p => Object.assign({}, p))] });
+        // (A line's flag copy has every value pinned with column() to
+        // its header, even where the line itself needs no pins: the flag
+        // line reads a line only with each value under its own column,
+        // never by word order (review r982b: a footer "* 2 entries
+        // flagged", a value under another column's header).)
+        const flagLine = (tl, col, heads) => ({ indent: ' '.repeat(col), flagged: true, parts: [{ name: '\u0000flag', type: 're', re: '\\S' }, ...tl.parts.map(p => Object.assign({}, p, { column: heads.get(p.name) }))] });
         for (const [g, t] of tables) {
             const pin = g.pin;
             // The mark before every cell of its header line.
@@ -9802,7 +9807,8 @@
             if (!pin.rows.some(r => !marked.has(r.line))) return false;
             if (pin.rows.some(r => r.line.raw.slice(0, t.col + 1).trim() !== '')) return false;
             const own = g.lines;
-            const flags = own.map(tl => flagLine(tl, t.col));
+            const heads = new Map(own.flatMap(tl => tl.parts.map(p => [p.name, pin.heads.get(pin.colOf.get(p.name))])));
+            const flags = own.map(tl => flagLine(tl, t.col, heads));
             const reads = tableReads(pin, sm => asIs.get(sm), x => x);
             const mine = new Set(t.rows.map(x => x.r.line));
             for (const lines of all) {
@@ -9822,7 +9828,7 @@
                     if (vals.length !== want.length || vals.some(([c, x]) => (r.cells[c] || []).join(' ') !== x.v)) return false;
                 }
             }
-            g.flags = { col: t.col };
+            g.flags = { col: t.col, heads };
         }
         // No line of another group reads a flagged row.
         const others = dataEntries(groups).filter(({ g }) => !tables.has(g));
@@ -9832,7 +9838,8 @@
 
     /**
      * addFlags puts the lines flagRows planned into their tables: each line of the table has a line of the flag before it,
-     * kept with it (pinWith), named "flag" (or the next free name).
+     * kept with it (pinWith), named "flag" (or the next free name), every
+     * value pinned with column() to its header (flagRows).
      */
     function addFlags(groups) {
         groups.forEach(g => {
@@ -9843,7 +9850,7 @@
             const out = [];
             g.lines.forEach(tl => {
                 out.push(tl);
-                out.push({ indent: ' '.repeat(g.flags.col), flagged: true, pinWith: tl, parts: [{ name, type: 're', re: '\\S' }, ...tl.parts.map(p => Object.assign({}, p))] });
+                out.push({ indent: ' '.repeat(g.flags.col), flagged: true, pinWith: tl, parts: [{ name, type: 're', re: '\\S' }, ...tl.parts.map(p => Object.assign({}, p, { column: g.flags.heads.get(p.name) }))] });
             });
             g.lines = out;
             delete g.flags;

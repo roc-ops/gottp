@@ -236,6 +236,36 @@ test('#972: a flagged table whose template as before is loud stays loud, read as
     assert.doesNotMatch(tpl, /\{\{ flag/, fail);
 }));
 
+// An unseen line with a one-character word at the mark's column is read by
+// the flag line only with every value under its own header (column(), ADR
+// 0007), as for a pinned table, never by word order where the table's own
+// line needs no pins (review r982b): a footer, or a row with a value under
+// another column's header, stays unmatched as on 59.
+const W1 = lines('  Port      Status    Mode', '  Gi0/1     up        access', '* Gi0/2     down      trunk', '  Gi0/3     up        access');
+const W2 = lines('  Port      Status    Mode', '* Gi0/4     up        trunk', '  Gi0/5     down      access');
+const V1 = lines('   Vlan   Port      State', '   10     Gi1/0/1   up', '*  20     Gi1/0/2   down', '   30     Gi1/0/3   up');
+const V2 = lines('   Vlan   Port      State', '*  40     Gi1/0/4   up', '   50     Gi1/0/5   down');
+for (const [name, texts, unseen, line, key, want] of [
+    ['a flagged footer after a blank line', [W1, W2], lines('  Port      Status    Mode', '  Gi0/7     up        access', '', '* 2 entries flagged'), 4, 'port', [['Gi0/7', 'up', 'access', '']]],
+    ['a flagged row with a value under another column (dot1q under Mode)', [W1, W2], lines('  Port      Status    Mode', '  Gi0/7     up        access', 'D Gi0/8               dot1q tunnel'), 3, 'port', [['Gi0/7', 'up', 'access', '']]],
+    ['a flagged row with a value under another column (Gi1/0/6 under State)', [V1, V2], lines('   Vlan   Port      State', '   10     Gi1/0/1   up', '>  60               Gi1/0/6 down'), 3, 'vlan', [[10, 'Gi1/0/1', 'up', '']]],
+    ['a flagged short line after a blank line (fuzz seed 91, id 145)', ['  Type        Peer\n  Po5/24      2755\n| Te2/18      1590\n', '  Type        Peer\n  Eth2/37     auto\n  xe-4/20     847\n| Gi6/46      2737\n| Po8/6       1060\n'], '  Type        Peer\n  Po3/11      574\n  xe-6/40     no-shut\n  Eth2/4      3892\n  Te3/25      enabled\n  xe-4/28     201\n\n| 71 disabled\n', 8, 'type', null],
+]) {
+    test(`#972: ${name} is never read by the flag line (unmatched, as on 59)`, withEngine(async (t, bridge) => {
+        const { tpl, r, fail } = await check(bridge, named(texts));
+        // The flagged samples keep their reading: no right -> loud.
+        assert.ok(r.gate1.passed, fail);
+        assert.match(tpl, /\{\{ flag \| re\("\\\\S"\)/, fail);
+        const { recs, unmatched } = await parse(bridge, tpl, unseen);
+        assert.ok(unmatched.includes(line), `line ${line} read: ${JSON.stringify(recs)}\n${fail}`);
+        assert.ok(!recs.some(x => x.flag), JSON.stringify(recs) + '\n' + fail);
+        if (want) {
+            const rows = recs.filter(x => x[key] !== undefined);
+            const cols = Object.keys(rows[0] || {}).filter(k => k !== 'flag');
+            assert.deepEqual(rows.map(x => [...(key === 'vlan' ? [x.vlan, x.port, x.state] : [x.port, x.status, x.mode]), x.flag || '']), want, fail + cols);
+        }
+    }));
+}
 
 // The flag is decided by places alone, never by its character (review
 // r982a): the same layouts with "*", ">", "S", "D", "1", "|" or "x" as the
