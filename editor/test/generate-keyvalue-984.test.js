@@ -325,3 +325,65 @@ test('#984.5 known limit: a key with a character EQ_KEY does not allow ("k1:x=")
     const recs = records(r);
     assert.equal(String(recs[0].name), 'ether1', tpl);
 }));
+
+// Round 2 (review r985a).
+
+test('#984.1 guard: a one-pair row with a word before its key= that is no index does not join (the index/flags reading stays)', withEngine(async (t, bridge) => {
+    // (Joining " R vlan-id=373" would read every row's "0 X" as flags
+    // "0 X", not index 0 and flags "X": right to silent-wrong on rows the
+    // join never touched.)
+    for (const last of [' R vlan-id=373', ' * vlan-id=99', ' ;;; uplink vlan-id=99']) {
+        const text = lines([' 0 X name=ether1 vlan-id=10 mtu=1500', ' 1   name=ether2 vlan-id=20 mtu=1500', ' 2 X name=ether3 vlan-id=30 mtu=1500', last]);
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, [text], tpl);
+        const top = [].concat(r.samples[0].output)[0] || {};
+        const recs = Object.values(top).find(Array.isArray) || [];
+        const first = recs.find(x => x.name === 'ether1');
+        assert.ok(first, `${tpl}\n${JSON.stringify(top)}`);
+        assert.deepEqual(pick(first, ['index', 'flags']), { index: '0', flags: 'X' }, `${last}\n${tpl}`);
+    }
+}));
+
+test('#984.2 guard: a header keeps its columns the same way whatever the kind of the word before key= ("1 eth0" as "A eth0")', withEngine(async (t, bridge) => {
+    // (Two words before the first key=, counted whatever their kind: both
+    // keep the header, as generate-core/60 read them.)
+    for (const [a, b] of [['1', '2'], ['A', 'B']]) {
+        const text = lines(['Port  Name   Options', `${a}     eth0   mtu=1500 vlan=10`, `${b}     eth1   mtu=9000 vlan=20`]);
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, [text], tpl);
+        assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+        const recs = records(r);
+        assert.deepEqual(recs.map(x => pick(x, ['port', 'name', 'flags'])), [{ port: a, name: 'eth0' }, { port: b, name: 'eth1' }], tpl);
+    }
+}));
+
+test('#984 guard: a one-pair row that joins no table, or a value a pair split cuts at a quote, keeps the input loud as generate-core/60 read it', withEngine(async (t, bridge) => {
+    // (generate-core/60 failed gate 1 by a double-match; refusing the
+    // header left "speed=10ms" to an info value, or read comment as
+    // '"see' and x as '1"', with gate 1 passing.)
+    for (const text of [
+        lines(['Interface settings', 'disabled=9000 proto=down', 'proto=edge speed=198.51.100.9/24', 'speed=10ms', 'proto=wlan speed=core', 'disabled=wlan comment=198.51.100.9/24 speed=ether1']),
+        lines(['Current values', '  name=9000 type=100 vlan-id=wlan1', '  name=ether1', '  name=edge type=192.0.2.7 vlan-id=198.51.100.9/24 comment="see x=1"', '  name=9000 type=ether2 vlan-id=down', '  name=down type=ether1 comment="see x=1"', '      total=2']),
+    ]) {
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, [text], tpl);
+        assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+    }
+}));
+
+test('#984 a lone key=value line is no table: its keys name no fields, as generate-core/60 read it', () => {
+    // (Lead decision 2026-12-17: a run of one key=value line, whatever its
+    // pairs, is not a table; a run of two or more lines at one indent is.)
+    const text = lines(['Id Name   Mode', '1  uplink B', '2  trunk  A', '', 'MODE Legend:', 'B=Basic, A=Advance, Man=ManLag, Dyn=DynLag']);
+    const tpl = gc.heuristicTemplate(text);
+    assert.doesNotMatch(tpl, /B=\{\{|entries/, tpl);
+});
+
+test('#984.1 one-pair lines after a blank line, two or more at one indent, are still a table of their own', withEngine(async (t, bridge) => {
+    const text = lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 vlan-id=373', ' 2 name=ether3 vlan-id=20 mtu=1500', '', 'total=ok', 'state=done']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.deepEqual(recs.slice(-2).map(x => pick(x, ['total', 'state'])), [{ total: 'ok' }, { state: 'done' }], tpl);
+}));

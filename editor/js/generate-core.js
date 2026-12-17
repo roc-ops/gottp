@@ -318,10 +318,11 @@
     // 61: key=value rows (#984): a key= token is layout, not cell text. A
     //    row of one pair joins the key=value table of its run at its
     //    indent where a row of several has its key and each key of those
-    //    rows is on two rows or more (rows of one pair each, two or more
+    //    rows is on two rows or more, and the index/flags reading of
+    //    every row stays (rows of one pair each, two or more
     //    at one indent, are a table; not under a header with a word over
     //    each word of every row) (joinOnePairs); key=value rows with at
-    //    most an index and one word before their first key= take no
+    //    most one word before their first key= take no
     //    header line, unless the
     //    header has a word over each of their words (eqHeaderless); a
     //    key=value line of rows with no digit is kept, not left to the
@@ -330,8 +331,9 @@
     //    (guardCatchAll), so gate 1 fails it by its catch-all value; in an
     //    exact line, the key of such a row of one value word stays literal
     //    text (descr={{ descr }}). None of these where a sample holds a
-    //    lone key=value line with no digit, or a key=value value holding
-    //    "=" (kvOff). Else the template is that of 60.
+    //    row of one pair that joins no table, a lone key=value line, or a
+    //    value a pair split leaves holding "=" or an odd number of quotes
+    //    (kvOff). Else the template is that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -1372,8 +1374,22 @@
                 const keys = new Set(runs.filter(x => !x.e).flatMap(x => x.L.eq.pairs.map(p => p.key)));
                 const rows = key => runs.filter(x => (x.e || x.L.eq).pairs.some(p => p.key === key)).length;
                 const twice = [...keys].every(key => rows(key) >= 2);
-                const join = full.size ? twice ? ones.filter(x => full.has(x.L.indent) && keys.has(x.e.pairs[0].key)) : [] :
+                let join = full.size ? twice ? ones.filter(x => full.has(x.L.indent) && keys.has(x.e.pairs[0].key)) : [] :
                     ones.length >= 2 && indents.size === 1 ? ones : [];
+                // A join leaves the index/flags reading of every row as it
+                // was (eqGroup): its words before the first key= are as
+                // many as on a row of several, and the index reading of
+                // the rows of several stays ("R vlan-id=373" would turn
+                // "0 X" into flags); rows of one pair each, a table of
+                // their own, have as many words there and all or none an
+                // index ("* vlan-id=up" over "3 vlan-id=static" would read
+                // "3" as flags). Else none joins (kvOff).
+                const fulls = runs.filter(x => !x.e).map(x => x.L.eq);
+                const lens = new Set(fulls.map(e => e.prefix.length));
+                const idx = es => es.every(e => e.prefix.length === 0 || /^\d+[:.]?$/.test(e.prefix[0].text));
+                if (fulls.length && (join.some(x => !lens.has(x.e.prefix.length)) || idx(fulls) !== idx(fulls.concat(join.map(x => x.e))))) join = [];
+                if (!fulls.length && (new Set(join.map(x => x.e.prefix.length)).size > 1 ||
+                    new Set(join.filter(x => x.e.prefix.length).map(x => idx([x.e]))).size > 1)) join = [];
                 out.push(...join);
             }
             i = Math.max(j, i + 1);
@@ -1385,18 +1401,17 @@
      * eqHeaderless: rows a header line would take are key=value rows that
      * take none (#984): their keys name them ("/ip address" over "add
      * address=192.0.2.1/30 disabled=no …" is no header of two columns).
-     * Only where each row's words before its first key= are an index and
-     * at most one word more (flags), as eqGroup reads them: rows with two
-     * words or more there ("eth0  up  mtu=1500 vlan=10") keep the header
-     * over those columns. Nor where each word of the header H starts where
+     * Only where each row has at most one word before its first key=,
+     * whatever its kind: rows with two words or more there ("1  eth0
+     * mtu=1500" as "A  eth0  mtu=1500") keep the header over those
+     * columns. Nor where each word of the header H starts where
      * a word of every row does, one word over each ("Name  Value" over
      * "mtu   x=1"): by positions, a header over its columns.
      */
     function eqHeaderless(rows, H) {
         if (kvOff || !rows.length || !rows.every(r => r.eq)) return false;
         if (H && H.tokens && rows.every(r => r.tokens.length === H.tokens.length && r.tokens.every((t, k) => t.start === H.tokens[k].start))) return false;
-        const index = rows.every(r => r.eq.prefix.length === 0 || /^\d+[:.]?$/.test(r.eq.prefix[0].text));
-        return rows.every(r => r.eq.prefix.length - (index && r.eq.prefix.length ? 1 : 0) <= 1);
+        return rows.every(r => r.eq.prefix.length <= 1);
     }
 
     // ---------------------------------------------------------- structure
@@ -4937,13 +4952,14 @@
     let tabReading = null;
     // The build under way (buildHeuristic) holds a lone key=value line
     // with no digit, a line of one pair no key=value table joined, or a
-    // key=value value holding "=" (#984): its key=value rows are read as
-    // on generate-core/60 (no row of one pair joins, no header is
-    // refused, eqHeaderless, and a line of rows with no digit is not
-    // kept, keyAnchored). The void group took the lone line on 60 too,
-    // and a value holding "=" runs to the next key it can, over a pair of
-    // a longer row on a line of fewer keys; on 60 such inputs were loud
-    // more often than not, and the new readings would leave them silent.
+    // kvOff (#984): a sample holds a row of one pair that joins no table,
+    // a lone key=value line, or a value a pair split leaves holding "="
+    // or an odd number of quotes ('comment="see x=1"'). Its key=value
+    // rows are read as on generate-core/60 (no row of one pair joins, no
+    // header is refused, eqHeaderless, and a line of rows with no digit
+    // is not kept, keyAnchored): on 60 such inputs were often loud only
+    // by a double-match the new readings would remove, leaving them
+    // silent; and a lone line is not a table (lead, 2026-12-17).
     let kvOff = false;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
@@ -4985,17 +5001,22 @@
             });
         });
         undoDigitLabels(all);
-        // (Key=value rows of one pair, #984: joined, unless a lone
-        // key=value line with no digit or a value holding "=", kvOff,
-        // keeps the reading of generate-core/60.)
+        // (Key=value rows of one pair, #984: joined, unless kvOff keeps
+        // the reading of generate-core/60: a row of one pair that joins
+        // no table, a lone key=value line (no key=value line at its indent
+        // just above or below it), or a value a pair split leaves holding
+        // "=" or an odd number of quotes.)
         const joins = all.flatMap(joinOnePairs);
         const joined = new Set(joins.map(x => x.L));
-        const eqIn = p => p.tok.text.slice(p.key.length + 1).includes('=') || p.toks.some(t => t.text.includes('='));
-        kvOff = all.some(ls => ls.some(L => {
-            if (L.kind === 'blank' || !L.tokens || L.tokens.length === 0) return false;
-            const e = L.eq || eqOf(L.tokens, 1);
+        const val = p => [p.tok.text.slice(p.key.length + 1)].concat(p.toks.map(t => t.text)).join(' ');
+        const odd = (v, q) => (v.split(q).length - 1) % 2 === 1;
+        const cut = p => val(p).includes('=') || odd(val(p), '"') || odd(val(p), "'");
+        const kvL = L => L && L.kind !== 'blank' && L.tokens && L.tokens.length > 0 ? L.eq || eqOf(L.tokens, 1) : null;
+        kvOff = all.some(ls => ls.some((L, i) => {
+            const e = kvL(L);
             if (!e) return false;
-            return e.pairs.some(eqIn) || (!L.eq && !joined.has(L) && !/\d/.test(L.raw));
+            const near = M => kvL(M) && M.indent === L.indent;
+            return e.pairs.some(cut) || (!L.eq && !joined.has(L)) || (!near(ls[i - 1]) && !near(ls[i + 1]));
         }));
         if (!kvOff) joins.forEach(({ L, e }) => {
             L.eq = e;
