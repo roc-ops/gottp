@@ -273,7 +273,9 @@ test('r967a MUST-FIX 3 (W1942 G3/plf): rows after a blank line under a plain "+-
 // Twins: under a header's own rule ("+===+", "|---|") the rows after the
 // blank line are read under the header (#965 item 11's gain, W1942 G3/eqf
 // and md), and the plain table alone reads as before (the #918 item 2
-// limit, p/i1).
+// limit, p/i1; #969 item 3: a first row between plain frames is a header
+// or a first record by its text alone, so quiet, owner decision
+// 2026-12-17).
 test('r967a MUST-FIX 3 twin (W1942 G3/eqf): under a "+===+" rule the rows after a blank line are read', withEngine(async (t, bridge) => {
     const T = '+----------+----------+';
     const E = '+==========+==========+';
@@ -322,6 +324,8 @@ for (const [what, texts, pass] of [['b-0765', G0765, true], ['b-0214', G0214, fa
 // to every line reader; leaving it unmatched there would also leave a
 // "| Total: 2 | errors: 0 |" footer after a blank line unmatched, which
 // reads right today.
+// #969 item 5: by positions a lone row and a title or footer are the same
+// line, so this stays quiet (owner decision 2026-12-17).
 for (const [what, texts] of [
     ['p/a10, alone', [['| alice | admin |']]],
     ['p/a1, under a prose line', [['Users', '| alice | admin |']]],

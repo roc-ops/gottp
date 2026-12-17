@@ -309,7 +309,14 @@
     //    one-record group joins with other lines (rows on both sides), are
     //    in doubt (strayDoubts, sparseDoubts) (#966, #923). Doubts only:
     //    the template is that of 58.
-    const GENERATOR_VERSION = 'generate-core/59';
+    // 60: a stack of "|" rows over rows of its indent and cell count
+    //    after a blank line heads them only when a table reads them, a
+    //    table of its width is read elsewhere, or they are a lone row;
+    //    else its rows are left unmatched (#969 item 4). A box of two or
+    //    more rows after a blank line at the frame and positions of a
+    //    table above it is no title box: its rows are in doubt (#969
+    //    item 7). Other inputs keep the template and findings of 59.
+    const GENERATOR_VERSION = 'generate-core/60';
 
     // ------------------------------------------------------------ samples
 
@@ -5050,6 +5057,11 @@
         // Rows of a table with no header and no frame under them (#965
         // item 11), left unmatched: checked against the tables below.
         const bare = [];
+        // Stacked word headers taken only for the rows after their blank
+        // lines (r967a MUST-FIX 2): {rows, next: the first such row}.
+        const stacks = [];
+        // Rows of a box in a table's frame after a blank line (#969 item 7).
+        const boxes = [];
         // Blocks left unmatched ({indent, n, hs: their header lines'
         // text}), and blocks read as a header printed again after a page
         // break ({block, h, indent, n}): both settled after every block,
@@ -5624,9 +5636,29 @@
                             let q = j;
                             while (q < lines.length && lines[q].kind === 'blank') q++;
                             const below = !after && q > j && s.rows[0] === block[0] && !(over && (over.pipeRow || isFrame(over))) && lines[q] && lines[q].pipeRow && !isFrame(lines[q]) && lines[q].indent === block[0].indent && lines[q].pipeRow.cells.length === s.n;
-                            const role1 = s.rows.length > 1 && s.n > 1 && !(after && isFrame(after)) && !below ? 'stray' : 'header';
+                            // (Nor a box drawn at the very frame and "|"
+                            // positions of a table above it in its sample,
+                            // after a blank line: "+---+---+", two rows,
+                            // "+---+---+" again. Its rows may be that
+                            // table's page going on, so they are no title's
+                            // void lines (which dropped them and rows like
+                            // them, gate 1 passing, genb s22/b-0301), but
+                            // its first row may as well be another table's
+                            // header with no rule under it (#955): rows in
+                            // doubt, so a line that reads one fails gate 1
+                            // (loud, #969 item 7).)
+                            const at = lines.indexOf(over);
+                            const boxed = s.n > 1 && !!over && isFrame(over) && !!after && isFrame(after) && after.raw.trim() === over.raw.trim() && block.indexOf(after) === block.length - 1 &&
+                                lines.slice(0, at).some(L => L.indent === over.indent && L.raw.trim() === over.raw.trim()) &&
+                                lines.slice(0, at).some(L => L.pipeRow && L.indent === block[0].indent && L.pipeRow.layout === s.rows[0].pipeRow.layout) &&
+                                s.rows.every(L => L.pipeRow.layout === s.rows[0].pipeRow.layout);
+                            const role1 = boxed || (s.rows.length > 1 && s.n > 1 && !(after && isFrame(after)) && !below) ? 'stray' : 'header';
                             s.rows.forEach(L => role.set(L, role1));
                             if (role1 === 'stray') bare.push(...s.rows);
+                            if (boxed) boxes.push(...s.rows);
+                            // (Such a stack heads only rows a table reads:
+                            // settled after every block, below, #969 item 4.)
+                            else if (below && s.rows.length > 1 && s.n > 1) stacks.push({ rows: s.rows, next: lines[q] });
                             return;
                         }
                         table = { n: s.n, header: null, rows: s.rows.slice() };
@@ -5770,6 +5802,29 @@
                     else if (role.get(L) === 'header' || (!tables.some(t => t.rows.includes(L)) && role.get(L) !== 'stray')) voids.set(L, 'header');
                 });
             }
+        });
+        // A stack of rows taken as a header only because rows of its
+        // indent and cell count follow after blank lines (r967a MUST-FIX
+        // 2) heads nothing when no table reads those rows or heads with
+        // the first of them (a title box over a table, r967b D8): then nothing
+        // but cell text tells it from rows of a header-less table, and its
+        // void lines (TTP reads a digit in a line's text as any number)
+        // would drop those rows and any like row, gate 1 passing ("|
+        // Gi0/1 | up |" twice, a blank line, twice: nothing read). Its
+        // rows are left unmatched as those rows are (loud, #969 item 4).
+        // Not when a table of its indent and cell count is read in any
+        // sample (its line reads those rows too), nor when the row after
+        // it is in no block of rows (a lone row, read on its own). By
+        // positions only.
+        stacks.forEach(S => {
+            if (!taken.has(S.next)) return;
+            const w = S.rows[0].pipeRow.cells.length;
+            if ([...first.values()].some(t => t.rows.includes(S.next) || (t.header || []).includes(S.next) || (!t.label && t.n === w && t.rows[0].indent === S.rows[0].indent))) return;
+            S.rows.forEach(L => {
+                if (voids.get(L) !== 'header') return;
+                voids.delete(L);
+                bare.push(L);
+            });
         });
         // Tables of one indent and cell count under different headers
         // can't be told apart by a template line (it sees no column
@@ -5925,6 +5980,7 @@
             const open = insts.filter(t => !back.has(t.block) && !t.header && plainTop(t));
             bare.filter(L => open.some(t => t.n === L.pipeRow.cells.length && t.rows[0].indent === L.indent)).forEach(L => ctx.doubts.push({ L, g: ANY_GROUP }));
         }
+        if (ctx.doubts) boxes.forEach(L => ctx.doubts.push({ L, g: ANY_GROUP }));
         // (Their rows are left unmatched; frames and headers stay void.)
         back.forEach(block => block.forEach(L => first.delete(L)));
         if (taken.size === 0) {
