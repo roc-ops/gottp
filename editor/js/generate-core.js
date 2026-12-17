@@ -324,9 +324,10 @@
     //    header has a word over each of their words (eqHeaderless); a
     //    value holding "=" stops before a key= word (<vars> KV_WIDE); a
     //    key=value line of rows with no digit is kept, not left to the
-    //    void group (keyAnchored); a line of joined rows of one pair is
-    //    not split into exact lines (guardCatchAll), so gate 1 fails one
-    //    with a catch-all value. Else the template is that of 60.
+    //    void group (keyAnchored); a line of joined rows of one pair that
+    //    exact lines would leave in part to the void group is kept
+    //    (guardCatchAll), so gate 1 fails it by its catch-all value. Else
+    //    the template is that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -11780,9 +11781,10 @@
      * typed capture and no literal word to anchor it, or one with nothing
      * captured, carries no data the heuristic can match safely: its sample
      * lines go to the void group when they hold no digit. Returns the new
-     * lines.
+     * lines. dry: only says, as the result's voided, how many sample lines
+     * would go to the void group (nothing is added to it, no name taken).
      */
-    function exactLines(ctx, g, tl) {
+    function exactLines(ctx, g, tl, dry = false) {
         const names = tl.parts.filter(isVar).map(p => p.name);
         const by = new Map();
         (tl.src || []).forEach(L => {
@@ -11791,6 +11793,11 @@
             by.get(k).push(L);
         });
         const out = [];
+        out.voided = 0;
+        const toVoid = ls => {
+            if (dry) out.voided += ls.length;
+            else ls.forEach(L => addVoid(ctx, L, false));
+        };
         by.forEach(ls => {
             let v = 0;
             const parts = ls[0].tokens.map((t, k) => {
@@ -11798,14 +11805,14 @@
                 // A word is fixed text only when two or more lines agree on it:
                 // a word seen once may be a value.
                 if (ls.length > 1 && vals.every(x => x === vals[0]) && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0])) return { lit: vals[0] };
-                const name = v < names.length ? names[v] : uniqueName(g, names[0] || 'value');
+                const name = v < names.length ? names[v] : dry ? 'value' : uniqueName(g, names[0] || 'value');
                 v++;
                 return { name, type: colType(vals.map(tokType)) };
             });
             const line = { indent: ls[0].indent, parts, src: ls, from: tl.from };
             const typed = parts.some(p => isVar(p) && p.type !== 'word');
             if (!parts.some(isVar)) {
-                ls.forEach(L => addVoid(ctx, L, false));
+                toVoid(ls);
                 return;
             }
             if (!typed && !parts.some(p => !isVar(p) && isAnchor(p.lit))) {
@@ -11824,7 +11831,7 @@
                     return true;
                 });
                 if (!shaped) {
-                    ls.forEach(L => addVoid(ctx, L, false));
+                    toVoid(ls);
                     return;
                 }
             }
@@ -11846,11 +11853,15 @@
                 // would match the same lines twice: it is left out.
                 const seen = new Set();
                 // A line of joined rows of one key=value pair (joinOnePairs,
-                // #984) stays as it is: its rows are rows, none goes to the
-                // void group, and gate 1 fails the line by its catch-all
-                // rule ('descr="lab rack"': no reading of the words is sound).
+                // #984) that exactLines would leave in part to the void group
+                // stays as it is: its rows are rows, none is dropped, and gate
+                // 1 fails the line by its catch-all rule ('descr="lab rack"':
+                // no reading of the words is sound). Where exactLines types
+                // every row ("Reqid=40b30053  -1407954565:1812"), its lines
+                // are used, as for any other line.
                 const joined = tl => tl.src && tl.src.length > 0 && tl.src.every(L => L.eqOne);
-                g.lines = g.lines.flatMap(tl => (catchAll(tl) && !joined(tl) ? exactLines(ctx, g, tl) : [tl])).filter(tl => {
+                const keep = tl => joined(tl) && exactLines(ctx, g, tl, true).voided > 0;
+                g.lines = g.lines.flatMap(tl => (catchAll(tl) && !keep(tl) ? exactLines(ctx, g, tl) : [tl])).filter(tl => {
                     const k = lineShape(tl);
                     if (seen.has(k)) return false;
                     seen.add(k);
