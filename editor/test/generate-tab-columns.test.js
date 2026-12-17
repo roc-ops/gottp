@@ -62,6 +62,27 @@ async function parse(bridge, tpl, text) {
     return records(p.data);
 }
 
+/** lead sets each line's indent to spaces of its width (8-column stops), its other tabs as written. */
+const lead = text => text.split('\n').map(l => {
+    const ind = l.match(/^[ \t]*/)[0];
+    return expand(ind) + l.slice(ind.length);
+}).join('\n');
+
+/**
+ * asTwin asserts that samples (their build {tpl, r} from check) read as
+ * the same samples laid out with spaces (#966): gate 1 passes, and every
+ * sample's records are those of the same samples with each indent
+ * written with spaces.
+ */
+async function asTwin(bridge, samples, { tpl, r }) {
+    const fail = JSON.stringify(r.gate1.failures) + '\n' + tpl;
+    assert.equal(r.gate1.passed, true, fail);
+    const twin = samples.map(s => Object.assign({}, s, { text: lead(s.text) }));
+    const t = await check(bridge, twin);
+    assert.equal(t.r.gate1.passed, true, t.fail);
+    for (const [i, s] of samples.entries()) assert.deepEqual(await parse(bridge, tpl, s.text), await parse(bridge, t.tpl, twin[i].text), `records of ${s.name}\n${fail}\n${t.tpl}`);
+}
+
 // Rows with a tab after the first word, under a header laid out with
 // spaces. Each of these had a false position-doubt or double-match on
 // valid output before #925.
@@ -226,10 +247,13 @@ test('#925.1 tab-indented lines under the header that the table does not read st
 
 test('#925.1 a paragraph indented with a tab and with spaces keeps its inner tabs and stays loud', withEngine(async (t, bridge) => {
     // The rows' paragraph mixes "\t" and eight spaces, so its tabs after a
-    // first word are read as before #925 too, not at their stops.
+    // first word are read as before #925 too, not at their stops; loud, as
+    // the same rows written with spaces are.
     const text = '        Flaps                   Errors  Speed\n\n        xxxxxxxxe38\t\t 47734\tlag\n        xxxxxGi0/39                 46\n        xxxxxxxxxxe40               53\n\txxxxxGi0/41              31577\n\txxxxxTe1/0/42            52633\n';
     const { r, fail } = await check(bridge, named([text]));
     assert.equal(r.gate1.passed, false, fail);
+    const twin = await check(bridge, named([lead(text)]));
+    assert.equal(twin.r.gate1.passed, false, twin.fail);
 }));
 
 // #963 review r963c M1: the header written again, with a one-word line
@@ -261,19 +285,49 @@ test('#925.1 one sample with the header written again over a one-word line stays
     assert.equal(r.gate1.passed, false, fail);
 }));
 
-// Rows can go on past a blank line under the header. Those rows were
-// read as another table with no columns of their own; the header's
-// columns were never checked against them, so they stay loud.
+// Rows can go on past a blank line under the header. Those rows are
+// read as another table with no columns of their own, by order: a row
+// that leaves a middle cell empty ("e25  59  .  233086") reads its Vlan
+// value as the Cost the other rows hold there. Loud before #966 only
+// because the tab indent kept the rows apart; the same rows written with
+// spaces passed gate 1 with that wrong value. strayDoubts (#966): a
+// variable read under two of the header's columns puts its rows in
+// doubt, so gate 1 fails both ways.
 const PARA_H = '        Interface      Port     Cost    Vlan\n';
 
-test('#925.1 tab-indented rows past a blank line under the header stay loud', withEngine(async (t, bridge) => {
-    const texts = [
+async function strayLoud(bridge, texts) {
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, false, fail);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+    const twin = named(texts.map(lead));
+    const t = await check(bridge, twin);
+    assert.equal(t.r.gate1.passed, false, t.fail);
+    assert.ok(t.r.gate1.failures.some(f => f.rule === 'position-doubt'), t.fail);
+    return tpl;
+}
+
+test('#966 tab-indented rows past a blank line under the header, a middle cell empty: loud, as with spaces', withEngine(async (t, bridge) => {
+    await strayLoud(bridge, [
         PARA_H + '\txTe1/0/23      4        half    27\n\tTe1/0/24       808      half    4401\n\n\txxxxxxe25      59               233086\n\txxe-0/0/26     236      auto\n\thernet1/27     714      full\n',
         PARA_H + '\txe-0/0/28      337      auto    353\n\n\txGi0/29        762      full    566\n',
         PARA_H + '\txTe1/0/30      325      full    131\n\n\txGi0/31        2        half\n\tTe1/0/32       5        full    383\n',
+    ]);
+}));
+
+test('#966 rows past a blank line under the header, every cell under its own column: read as on base', withEngine(async (t, bridge) => {
+    const rows = [
+        ['        xTe1/0/23      4        half    27\n        Te1/0/24       808      half    4401\n', '        xxe-0/0/26     236      auto\n        hernet1/27     714      full\n'],
+        ['        xe-0/0/28      337      auto    353\n', '        xGi0/29        762      full    566\n'],
+        ['        xTe1/0/30      325      full    131\n', '        xGi0/31        2        half\n        Te1/0/32       5        full    383\n'],
     ];
-    const { r, fail } = await check(bridge, named(texts));
-    assert.equal(r.gate1.passed, false, fail);
+    for (const gap of ['\n', '\nPage 2\n\n']) {
+        const texts = rows.map(([a, b]) => PARA_H + a + gap + b);
+        const { tpl, r, fail } = await check(bridge, named(texts));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.equal(tpl, gc._internal.heuristicBefore(named(texts)), 'no tab: as on base');
+        const vals = (await parse(bridge, tpl, texts[2])).map(x => Object.values(x).map(String).sort().join(' ')).sort();
+        assert.ok(vals.includes(['2', 'half', 'xGi0/31'].sort().join(' ')), `${JSON.stringify(vals)}\n${tpl}`);
+    }
 }));
 
 test('#925.1 rows past blank lines after a header copy over a one-word line are read as written, a sparse last row too', withEngine(async (t, bridge) => {
@@ -345,16 +399,14 @@ async function asBefore(bridge, samples, { tpl, r }) {
     for (const [i, s] of samples.entries()) assert.deepEqual(recs[i], await parse(bridge, off, s.text), `records of ${s.name}`);
 }
 
-test('#925.1 a second table whose header is as wide as the rows\x27 tab gives the reading before #925', withEngine(async (t, bridge) => {
+test('#925.1 a second table whose header is as wide as the rows\x27 tab stays loud', withEngine(async (t, bridge) => {
     // A second table after a blank line: its header, indented with eight
     // spaces, is as wide as the first table's tab indent. Read one column
-    // off before; now as before #925, loud (position-doubt).
+    // off before #925; loud since.
     const texts = [
         '        Errors  Mode    State  Port\n\t6/20    1417    lag    1\n\te21     68      eth    1\n\n        Name            State   Port     Duplex     Uptime\n\ternet1/13       86237   access   half          159\n\txe-0/0/14       258     access   half            8\n',
     ];
-    const built = await check(bridge, named(texts));
-    const { r, fail } = built;
-    await asBefore(bridge, named(texts), built);
+    const { r, fail } = await check(bridge, named(texts));
     assert.equal(r.gate1.passed, false, fail);
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }));
@@ -422,17 +474,13 @@ test('#925.1 rows with a trailing tab and no tab to set at a stop are read as be
     ].join('\n'));
 }));
 
-test('#925.1 tab-indented rows past a paragraph of another indent ("Page 2") give the reading before #925', withEngine(async (t, bridge) => {
+test('#966 tab-indented rows past a paragraph of another indent ("Page 2"), a middle cell empty: loud, as with spaces', withEngine(async (t, bridge) => {
     const texts = [
         '        Interface      Port     Cost    Vlan\n\txTe1/0/23      4        half    27\n\tTe1/0/24       808      half    4401\n\nPage 2\n\n\txxxxxxe25      59               233086\n\txxe-0/0/26     236      auto\n\thernet1/27     714      full\n',
         '        Interface      Port     Cost    Vlan\n\txe-0/0/28      337      auto    353\n\nPage 2\n\n\txGi0/29        762      full    566\n',
         '        Interface      Port     Cost    Vlan\n\txTe1/0/30      325      full    131\n\nPage 2\n\n\txGi0/31        2        half\n\tTe1/0/32       5        full    383\n',
     ];
-    const built = await check(bridge, named(texts));
-    const { r, fail } = built;
-    await asBefore(bridge, named(texts), built);
-    assert.equal(r.gate1.passed, false, fail);
-    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+    await strayLoud(bridge, texts);
 }));
 
 // Which lines decide it: every line of every sample, wherever it stands.
@@ -449,11 +497,9 @@ test('#925.1 the tab reading holds with a line of no indent or a one-word tab-in
     assert.equal(r.gate1.passed, true, fail);
 }));
 
-test('#925.1 a tab-indented line of words before the header turns the tab reading off', withEngine(async (t, bridge) => {
+test('#925.1 a tab-indented line of words before the header: read as the same input laid out with spaces', withEngine(async (t, bridge) => {
     const texts = ['\tsummary for 2 ports\n\n' + PIN_H + PIN_ROWS[0], PIN_H + PIN_ROWS[1]];
-    const built = await check(bridge, named(texts));
-    const { fail } = built;
-    await asBefore(bridge, named(texts), built);
+    await asTwin(bridge, named(texts), await check(bridge, named(texts)));
 }));
 
 test('#925.1 a tab-indented line of words in another sample turns the tab reading off', withEngine(async (t, bridge) => {
@@ -463,25 +509,32 @@ test('#925.1 a tab-indented line of words in another sample turns the tab readin
     await asBefore(bridge, named(texts), built);
 }));
 
-// #963 review r963f: the tab reading is kept or dropped for the whole
-// input, not per table, so a tabbed line it can't place anywhere (a
-// banner "Uptime<tab>3 days" of no table) makes every table read as
-// before #925, a right reading of another table too. A per-table
-// decision is a follow-up.
+// #966 item 5 (#963 review r963f): a banner "Uptime<tab>3 days" over a
+// table of tab-indented rows under a header indented with spaces. The
+// banner turns the tab reading off for the whole input and the table is
+// read wrong (port=up, status=10), as before #966. Rounds 4 to 10b of #966
+// kept the reading a paragraph at a time; that made other inputs silent
+// (review r968i), so the decision is for the whole input again (a known
+// limit, below).
 const BANNER_H = '        Port    Status  Vlan\n';
 const BANNER_ROWS = '\tGi0/1   up      10\n\tGi0/2   down    20\n\tGi0/3   up      30\n';
 
-test('#925.1 known limit: one tabbed line the reading can\x27t place makes the whole input read as before #925', withEngine(async (t, bridge) => {
+test('#966.5 a tabbed banner at the margin over a tab-indented table: read as before #925', withEngine(async (t, bridge) => {
     const texts = ['Uptime\t3 days\n\n' + BANNER_H + BANNER_ROWS];
-    const built = await check(bridge, named(texts));
-    assert.equal(tabReading(), 'off', built.fail);
-    await asBefore(bridge, named(texts), built);
+    await asBefore(bridge, named(texts), await check(bridge, named(texts)));
 }));
 
-test('#925.1 the same table with the banner laid out with spaces keeps the tab reading', withEngine(async (t, bridge) => {
+test('#966.5 known limit: a tabbed banner at the margin over a tab-indented table is read wrong, as before #925', { todo: 'the tab reading is kept or dropped for the whole input (#963 review r963f, #966 review r968i)' }, withEngine(async (t, bridge) => {
+    const texts = ['Uptime\t3 days\n\n' + BANNER_H + BANNER_ROWS];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    const rows = (await parse(bridge, tpl, texts[0])).filter(x => 'port' in x);
+    assert.deepEqual(rows, [{ port: 'Gi0/1', status: 'up', vlan: 10 }, { port: 'Gi0/2', status: 'down', vlan: 20 }, { port: 'Gi0/3', status: 'up', vlan: 30 }], fail);
+}));
+
+test('#925.1 the same table with the banner laid out with spaces reads the same', withEngine(async (t, bridge) => {
     const texts = ['Uptime  3 days\n\n' + BANNER_H + BANNER_ROWS];
     const { tpl, r, fail } = await check(bridge, named(texts));
-    assert.equal(tabReading(), 'on', fail);
     assert.equal(r.gate1.passed, true, fail);
     const rows = (await parse(bridge, tpl, texts[0])).filter(x => Object.values(x).map(String).includes('Gi0/1'));
     assert.equal(rows.length, 1, tpl);
@@ -492,8 +545,9 @@ test('#925.1 the same table with the banner laid out with spaces keeps the tab r
 
 // #925.1 leftover: tab-indented rows under a header indented with spaces
 // are grouped by their indent as written, so the header and rows don't
-// make one table and no column is pinned. Fixing it means comparing
-// indents by width everywhere Generate keys lines by indent.
+// make one table and no column is pinned. Comparing indents by width
+// (tried in #966) let a template line match a line of another block
+// written with the header's indent, with gate 1 passing (#966 round 5).
 test('#925.1 known limit: an unseen shifted row under a space-indented header with tab-indented rows', { todo: 'indents are compared as written, not by width' }, withEngine(async (t, bridge) => {
     const texts = [
         '        Peer   Duplex Native-Vlan Voice-Vlan\n\tethqk0\n\tgxiy1       0 903433\n\tpoff2  169670 6\n\tzzol3    2140 2\n\tpopw4     188 106544\n',
@@ -553,7 +607,8 @@ test('#923.5 known limit: one-word rows above table rows are value records, the 
 // indent and eight spaces is read with two rows run into one record
 // ("name", "value" pairs) and gate 1 passes. The rows are grouped by
 // their indent as written before any column is read; fixing it means
-// comparing indents by width where lines are grouped.
+// comparing indents by width where lines are grouped, which (tried in
+// #966) read lines of other blocks as rows (#966 round 5).
 test('#925.1 known limit: a short table mixing tab and space indents runs rows together', { todo: 'indents are grouped as written, not by width' }, withEngine(async (t, bridge) => {
     const H = '        Port            Speed           Vlan    State\n';
     const texts = [
@@ -564,4 +619,66 @@ test('#925.1 known limit: a short table mixing tab and space indents runs rows t
     assert.equal(r.gate1.passed, true, `${fail}\n${tpl}`);
     const recs = await parse(bridge, tpl, texts[0]);
     assert.equal(recs.length, 2, `${JSON.stringify(recs)}\n${fail}`);
+}));
+
+// Indents of tabs alone ("\t", "\t\t") are read as written, as before.
+test('#966 indents of tabs alone are read as written', withEngine(async (t, bridge) => {
+    const texts = ['interface Gi0/1\n\tdescription uplink 1\n\tmtu 9000\n\t\tsub 1\ninterface Gi0/2\n\tdescription uplink 2\n\tmtu 1500\n\t\tsub 2\n'];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /^\tmtu \{\{/m, tpl);
+}));
+
+// #966 item 5: a tabbed banner the reading can't place, over a table it
+// places. Rounds 4 to 10b of #966 kept the reading a paragraph at a time,
+// the banner read as written and the table read right; that reading made
+// other inputs silent (review r968i M1, M2), so it was taken out: the
+// banner turns the reading off for the whole input, as before #966.
+const MID_BANNER = ['Uptime\t3 days\n\n' + MID['sparse speed and duplex'][0], MID['sparse speed and duplex'][1]];
+
+test('#966.5 a tabbed banner the reading can\x27t place turns the reading off for the table too, as before', withEngine(async (t, bridge) => {
+    await asBefore(bridge, named(MID_BANNER), await check(bridge, named(MID_BANNER)));
+}));
+
+test('#966.5 known limit: a tabbed banner the reading can\x27t place leaves the reading on for the table', { todo: 'the tab reading is kept or dropped for the whole input (review r968i)' }, withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(MID_BANNER));
+    assert.equal(tabReading(), 'on', fail);
+    assert.equal(r.gate1.passed, true, fail);
+    const bare = await check(bridge, named(MID['sparse speed and duplex']));
+    const recs = (await parse(bridge, tpl, MID_BANNER[0])).filter(x => 'fan' in x);
+    assert.deepEqual(recs, await parse(bridge, bare.tpl, MID['sparse speed and duplex'][0]), fail);
+}));
+
+// #966 item 5 (review r968f M2): one table indented with eight spaces in
+// two samples and with a tab in the third, a tab inside its rows. Read a
+// paragraph at a time (#966 rounds 4 to 10b), it was two groups, one per
+// indent, gate 1 passed, and an unseen row (an empty Duplex cell with
+// Errors) was lost. A line the reading can't place turns it off for the
+// whole input, as on base: loud.
+const MIXED_LEAD = [
+    '        Cost          Duplex    Speed           Errors\n        xxxxxxe17     trunk\tno-shut     \t287\n        Te1/0/18      access\trx-only\n        xxGi0/19      access\trx-only\t\t307\n',
+    '        Cost          Duplex    Speed           Errors\n        xxTe1/0/20        \trx-only\n        xxTe1/0/21    access\trx-only\t\t8\n        xTe1/0/22     trunk\ttx-only\n        xxe-0/0/23\t\tno-shut\n',
+    '\tCost          Duplex    Speed           Errors\n\txxxxGi0/24    access   \tno-shut\t\t3\n\txxxxGi0/25    access   \trx-only\n\txxxxxxe26     trunk\ttx-only        \t24\n',
+];
+
+test('#966.5 one table indented with spaces in two samples and with a tab in a third stays loud', withEngine(async (t, bridge) => {
+    const samples = named(MIXED_LEAD);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(tabReading(), 'off', fail);
+    assert.equal(tpl, gc._internal.heuristicBefore(samples), fail);
+}));
+
+// The same table with no indent at all in the first two samples and a
+// tab in the third: a row with no indent is not tab-led either. It was
+// two groups again, gate 1 passing, an unseen row lost (review r968g
+// M2b); it falls back as above and stays loud, as on base.
+const NONE_LEAD = [MIXED_LEAD[0].replace(/^ {8}/gm, ''), MIXED_LEAD[1].replace(/^ {8}/gm, ''), MIXED_LEAD[2]];
+
+test('#966.5 one table with no indent in two samples and a tab in a third stays loud', withEngine(async (t, bridge) => {
+    const samples = named(NONE_LEAD);
+    const { tpl, r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.equal(tabReading(), 'off', fail);
+    assert.equal(tpl, gc._internal.heuristicBefore(samples), fail);
 }));
