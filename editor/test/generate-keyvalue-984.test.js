@@ -1,0 +1,241 @@
+// Tests for the Generate heuristic's key=value rows (#984): rows that read
+// silently wrong on generate-core/60. A key= token counts as layout, not
+// cell text (the per-token test eqOf uses to find key=value tables):
+//   1. a one-pair row in the same contiguous run, at the same indent, joins
+//      the key=value table (rows of one pair each are a table of their own);
+//   2. key=value rows take no header line: their keys name them;
+//   3. a value holding "=" doesn't run over the next key= of its row;
+//   4. digit-free key=value rows are rows, not void lines;
+//   5. a key with a character EQ_KEY doesn't allow ("k1:x=") is a known
+//      limit (todo).
+// Run from the repo root:
+//   node --test editor/test/*.test.js
+// Rows are made up in the shape of mikrotik_routeros print terse and export
+// verbose (ntc-templates, public, Apache 2.0), with documentation-range
+// addresses.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const gc = require('../js/generate-core.js');
+const { engine } = require('./engine.js');
+
+function withEngine(fn) {
+    return async t => {
+        const { bridge, skip } = await engine();
+        if (!bridge) {
+            t.skip(skip);
+            return;
+        }
+        await fn(t, bridge);
+    };
+}
+const check = (bridge, samples, tpl) => gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+const failures = r => JSON.stringify(r.gate1.failures.slice(0, 6), null, 1);
+// The sample's records: the one list of its output (the test fails when
+// the rows are split over two lists, or read by no list).
+function records(r, i = 0) {
+    const out = r.samples[i].output;
+    const top = Array.isArray(out) ? out[0] : out;
+    const lists = Object.values(top || {}).filter(Array.isArray);
+    assert.equal(lists.length, 1, JSON.stringify(top));
+    assert.equal(Object.keys(top).length, 1, JSON.stringify(top));
+    return lists[0];
+}
+const lines = rows => rows.join('\n') + '\n';
+const pick = (rec, keys) => Object.fromEntries(keys.filter(k => k in rec).map(k => [k, String(rec[k])]));
+
+test('#984.1 a one-pair row among rows of several pairs joins the key=value table', withEngine(async (t, bridge) => {
+    const text = lines([
+        ' 0 name=ether1 vlan-id=10 mtu=1500',
+        ' 1 vlan-id=373',
+        ' 2 name=ether3 vlan-id=20 mtu=1500',
+        ' 3 name=ether4 vlan-id=30 mtu=9000',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.equal(recs.length, 4, `${tpl}\n${JSON.stringify(recs)}`);
+    assert.deepEqual(pick(recs[1], ['index', 'vlan_id', 'value', 'value_2']), { index: '1', vlan_id: '373' }, tpl);
+    assert.deepEqual(pick(recs[3], ['index', 'name', 'vlan_id', 'mtu']), { index: '3', name: 'ether4', vlan_id: '30', mtu: '9000' }, tpl);
+    // An unseen one-pair row is read too.
+    const r2 = await check(bridge, [' 7 vlan-id=88\n'], tpl);
+    const u = records(r2);
+    assert.deepEqual(pick(u[0], ['index', 'vlan_id']), { index: '7', vlan_id: '88' }, tpl);
+}));
+
+test('#984.1 rows of one pair each are a key=value table, the key naming the field', withEngine(async (t, bridge) => {
+    const text = lines([' 0 vlan-id=10', ' 1 vlan-id=373', ' 2 vlan-id=20']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.deepEqual(recs.map(x => pick(x, ['index', 'vlan_id', 'col1', 'col2'])), [
+        { index: '0', vlan_id: '10' }, { index: '1', vlan_id: '373' }, { index: '2', vlan_id: '20' },
+    ], tpl);
+}));
+
+test('#984.1 guard: a one-pair row after a blank line, or at another indent, does not join the table', () => {
+    const rows = [
+        ' 0 name=ether1 vlan-id=10 mtu=1500',
+        ' 1 name=ether2 vlan-id=20 mtu=1500',
+    ];
+    const plain = gc.heuristicTemplate(lines(rows));
+    // After a blank line: the table's template is unchanged by it (the
+    // row is read as before, by a line of its own outside the table).
+    const blank = gc.heuristicTemplate(lines(rows.concat(['', ' 2 vlan-id=373'])));
+    const entries = tpl => tpl.match(/<group name="entries\*">\n[\s\S]*?\n<\/group>/)[0];
+    assert.equal(entries(blank), entries(plain), blank);
+    // At another indent: likewise.
+    const deeper = gc.heuristicTemplate(lines(rows.concat(['     2 vlan-id=373'])));
+    assert.equal(entries(deeper), entries(plain), deeper);
+});
+
+test('#984.2 a line over key=value rows is no header: the keys name the fields', withEngine(async (t, bridge) => {
+    const text = lines([
+        '/ip address',
+        'add address=192.0.2.1/30 disabled=no interface=ether2 network=192.0.2.0',
+        'add address=192.0.2.5/30 disabled=no interface=ether3 network=192.0.2.4',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.equal(recs.length, 2, `${tpl}\n${JSON.stringify(recs)}`);
+    assert.deepEqual(pick(recs[1], ['address', 'disabled', 'interface', 'network', 'ip']),
+        { address: '192.0.2.5/30', disabled: 'no', interface: 'ether3', network: '192.0.2.4' }, tpl);
+}));
+
+test('#984.2 guard: a header over rows with two words before the first key= keeps its columns', withEngine(async (t, bridge) => {
+    // (Read as key=value rows, "eth0 up" would be one flags field.)
+    const text = lines([
+        'Interface  Status  Options',
+        'eth0       up      mtu=1500 vlan=10',
+        'eth1       down    mtu=9000 vlan=20',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.deepEqual(pick(recs[1], ['interface', 'status']), { interface: 'eth1', status: 'down' }, tpl);
+}));
+
+test('#984.2 guard: a header with a word over each word of every row keeps its columns', withEngine(async (t, bridge) => {
+    // By positions a header over its columns: the cells holding "=" are
+    // values of the Value column, not key=value rows.
+    const text = lines([
+        'Name   Value',
+        'mtu    x=1',
+        'vlan   y=2',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.deepEqual(records(r).map(x => pick(x, ['name', 'value'])), [
+        { name: 'mtu', value: 'x=1' }, { name: 'vlan', value: 'y=2' },
+    ], tpl);
+    // A one-word header over rows of one pair: a column, its rows not joined
+    // into a key=value table (gate 1 passes, every row read as before).
+    const col = lines(['Setting', 'mtu=1500', 'vlan-id=10', 'address=192.0.2.1/30']);
+    const tpl2 = gc.heuristicTemplate(col);
+    assert.doesNotMatch(tpl2, /^mtu=\{\{/m, tpl2);
+    const r2 = await check(bridge, [col], tpl2);
+    assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
+}));
+
+test('#984.1 a joined one-pair row whose value is several words is loud, not a void line', withEngine(async (t, bridge) => {
+    // generate-core/60 put 'descr="lab rack"' in a void group: the row was
+    // dropped and gate 1 passed. Joined, it is a row of the table; no reading
+    // of its words is sound by positions, so gate 1 fails it (catch-all).
+    for (const text of [
+        lines(['disabled=ether1 descr=100', 'descr="lab rack"', 'disabled=1500 descr=100']),
+        lines(['descr="a b"', 'descr="c d"']),
+    ]) {
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, [text], tpl);
+        assert.ok(!r.gate1.passed, tpl);
+        assert.ok(r.gate1.failures.some(f => f.rule === 'catch-all'), `${tpl}\n${failures(r)}`);
+        assert.doesNotMatch(tpl, /<group void="">\ndescr=/, tpl);
+    }
+}));
+
+test('#984.3 a value holding "=" does not run over the next key= of its row', withEngine(async (t, bridge) => {
+    const text = lines([
+        '  0 as4-capability=down comment="a = b" type=yes',
+        '  1 comment="a = b" type=yes as4-capability=down',
+        '  2 as4-capability=down comment=lab',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.deepEqual(recs.map(x => pick(x, ['index', 'as4_capability', 'comment', 'type'])), [
+        { index: '0', as4_capability: 'down', comment: '"a = b"', type: 'yes' },
+        { index: '1', as4_capability: 'down', comment: '"a = b"', type: 'yes' },
+        { index: '2', as4_capability: 'down', comment: 'lab' },
+    ], tpl);
+    // Unseen: a row of the long key set, its comment holding "=".
+    const r2 = await check(bridge, ['  5 as4-capability=up comment="x = y z" type=no\n'], tpl);
+    assert.deepEqual(pick(records(r2)[0], ['comment', 'type']), { comment: '"x = y z"', type: 'no' }, tpl);
+}));
+
+test('#984.3 known limit: a value holding a key= word ("see x=1") is one value', {
+    todo: 'by the key= token test "x=1" is a pair, so a value word of that shape ends the value. In the samples the ' +
+        'row reads with a field x (generate-core/60 read it into the value where a line of the same keys without x ' +
+        'matched too: TTP took that line, the one that ran values over real pairs, #984.3); unseen, the row has a key ' +
+        'the template does not know and gate 1 fails it (unmatched line). Positions and key= tokens cannot tell a ' +
+        'pair from such a value word',
+}, withEngine(async (t, bridge) => {
+    const text = lines([
+        ' 0 disabled=yes l2mtu=core descr="see x=1" vlan-id=sfp1',
+        ' 1 disabled=wlan1 descr="c = d = e" vlan-id=9000',
+        ' 2 l2mtu=auto descr=192.0.2.7 vlan-id=198.51.100.9/24',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.deepEqual(pick(records(r)[0], ['descr', 'x']), { descr: '"see x=1"' }, tpl);
+    const unseen = lines([
+        '0 comment=1500 speed=10ms',
+        '1 comment="x=y z" type=static speed=100',
+        '2 comment="c = d = e" type=wlan speed=no',
+    ]);
+    const tpl2 = gc.heuristicTemplate(unseen);
+    const r2 = await check(bridge, ['5 comment="see x=1" type=up speed=half\n'], tpl2);
+    assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
+    assert.deepEqual(pick(records(r2)[0], ['comment', 'type']), { comment: '"see x=1"', type: 'up' }, tpl2);
+}));
+
+test('#984.4 digit-free key=value rows are rows, not void lines', withEngine(async (t, bridge) => {
+    const text = lines([
+        'type=yes disabled=yes',
+        'type=up disabled=yes',
+        'type=down disabled=no',
+        'type=no disabled=no',
+        'type=ether disabled=no',
+        'type=auto disabled=yes',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const recs = records(r);
+    assert.equal(recs.length, 6, `${tpl}\n${JSON.stringify(recs)}`);
+    assert.deepEqual(pick(recs[4], ['type', 'disabled']), { type: 'ether', disabled: 'no' }, tpl);
+    // An unseen row is read, not dropped.
+    const r2 = await check(bridge, ['type=wlan disabled=no\n'], tpl);
+    assert.deepEqual(pick(records(r2)[0], ['type', 'disabled']), { type: 'wlan', disabled: 'no' }, tpl);
+}));
+
+test('#984.5 known limit: a key with a character EQ_KEY does not allow ("k1:x=") is a pair', {
+    todo: 'positions and key= tokens cannot tell "k1:x=up" (a pair) from a value word holding "=" ("see http://x?a=1"): ' +
+        'read as on generate-core/60, the word joins the value before it',
+}, withEngine(async (t, bridge) => {
+    const text = lines([
+        ' 0 name=ether1 k1:x=up mtu=1500',
+        ' 1 name=ether2 k1:x=down mtu=1500',
+        ' 2 name=ether3 k1:x=up mtu=9000',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    const recs = records(r);
+    assert.equal(String(recs[0].name), 'ether1', tpl);
+}));
