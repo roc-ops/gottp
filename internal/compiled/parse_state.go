@@ -202,10 +202,20 @@ func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
 		// ParseMemory a Meter that watches the heap and cancels the
 		// parse's context when it goes over. The budget holds it, so a
 		// parse without either costs nothing more.
+		//
+		// With the Sandbox there is always a Meter, with no budget when
+		// ParseAlloc is off: its JavaScript checks (the Sandbox's limit of
+		// arrays joined inside each other) run with it, and without them
+		// goja's own join of an array that holds itself overflows the Go
+		// stack and ends the process (#952 review r952n S1).
 		var meter *memlimit.Meter
-		if l.ParseAlloc > 0 || l.ParseMemory > 0 {
+		if l.ParseAlloc > 0 || l.ParseMemory > 0 || l.Sandbox {
+			alloc := l.ParseAlloc
+			if alloc <= 0 && l.Sandbox {
+				alloc = 1 << 60 // none in practice; the Meter adds an eighth
+			}
 			cancel := s.cancel
-			meter = memlimit.Start(l.ParseAlloc, l.ParseMemory, func(err error) { cancel(err) })
+			meter = memlimit.Start(alloc, l.ParseMemory, func(err error) { cancel(err) })
 		}
 		s.budget = macro.NewParseBudget(ctx, l.ParseSteps, meter)
 	})

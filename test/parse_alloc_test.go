@@ -234,6 +234,53 @@ func TestParseAllocFlatPieces(t *testing.T) {
 	}
 }
 
+// A join inside a join (an item's toString joining the array again, an
+// array inside an array, or one inside itself) counts each level's text
+// so far as it grows: each level held its text uncounted until it ended,
+// so 40 levels kept 4.2 times a 64 MiB budget and peaked at 7.4 times
+// (#952 review r952n M1). What the script keeps stays within the budget
+// and an eighth, and failing, the peak within twice the budget, as for
+// flat's pieces (TestParseAllocFlatPieces); a nesting that fits gives its
+// text.
+func TestParseAllocJoinNested(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: 64 << 20, Timeout: 30 * time.Second, ParseTimeout: time.Minute}}
+	reentry := func(item string, levels int) string {
+		return fmt.Sprintf("var c = 0, a = new Array(65536).fill(%s); a.push({ toString: function () { return c++ < %d ? a.join() : 'y'; } }); data.n = a.join().length;", item, levels)
+	}
+	for _, tc := range []struct {
+		name string
+		tmpl string
+		want int
+	}{
+		{"re-entry, 40 levels", jsMacro(reentry("'x'.repeat(100)", 40)), 0},
+		{"re-entry past ASCII, 40 levels", jsMacro(reentry("'\u20ac'.repeat(100)", 40)), 0},
+		{"inside itself", jsMacro("var a = new Array(65536).fill('x'.repeat(100)); a.push(a); data.n = a.join().length;"), 0},
+		{"inside each other, 40 arrays", jsMacro("var s = 'x'.repeat(100), b = new Array(65536).fill(s), cur = 'end'; for (var k = 0; k < 40; k++) { var n = b.slice(); n.push(cur); cur = n; } data.n = cur.join().length;"), 0},
+		{"re-entry that fits", jsMacro(reentry("'x'", 3)), 4*65536*2 + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grew, kept, err := parseHeaps(t, tc.tmpl, limit)
+			t.Logf("the heap grew by %d MiB, kept %d MiB (%v)", grew>>20, kept>>20, err)
+			if tc.want == 0 && !errors.Is(err, gottp.ErrMemoryLimit) {
+				t.Fatalf("error %v, want ErrMemoryLimit", err)
+			}
+			if tc.want != 0 && err != nil {
+				t.Fatal(err)
+			}
+			budget := int64(64 << 20)
+			if max := budget + budget/8; kept > max {
+				t.Errorf("the heap kept %d MiB, past %d MiB", kept>>20, max>>20)
+			}
+			if max := 2 * budget; grew > max {
+				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
+			}
+		})
+	}
+}
+
 // A value made and dropped between two of the ParseMemory watcher's
 // ticks is checked by its built-in all the same (#952 review M4).
 func TestParseAllocOneOff(t *testing.T) {

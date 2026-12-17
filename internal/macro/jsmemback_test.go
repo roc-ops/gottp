@@ -334,13 +334,15 @@ func TestJSMemSameResultsProtoIndex(t *testing.T) {
 	}
 }
 
-// A join inside itself that never ends fails as it does without the
-// Sandbox, on goja's call-depth limit (a StackOverflowError, which no
-// try/catch catches), quickly; it is never a silently short text, nor a
-// Go stack overflow that takes the host down (#952 review r952m M1: an
-// array already being joined was "", a wrong value). Where goja without
-// the Sandbox recurses in JS (a getter, a toString) the error is the same
-// one; an array that holds itself overflowed Go's stack without it.
+// A join inside itself that never ends fails, quickly, with an error no
+// try/catch keeps from ending the script; it is never a silently short
+// text, nor a Go stack overflow that takes the host down (#952 review
+// r952m M1: an array already being joined was "", a wrong value). Where
+// goja without the Sandbox recurses in JS (a getter, a toString) the
+// error is the same one, goja's call-depth limit (a StackOverflowError),
+// reached at the same depth (#952 review r952n M2); an array that holds
+// itself overflowed Go's stack without it, and with it fails on the
+// Sandbox's limit of joins inside each other (JSJoinNest, r952n S1).
 func TestJSMemJoinReentry(t *testing.T) {
 	both := []string{
 		`(function () { var a = [1, 2]; Object.defineProperty(a, 1, {get: function () { return a.join("-"); }}); return a.join(); })()`,
@@ -355,8 +357,15 @@ func TestJSMemJoinReentry(t *testing.T) {
 		`(function () { var a = [1]; var p = new Proxy(a, {}); a.push(p); return p.join(); })()`,
 		`(function () { var a = [1]; a.push(a); return a.toLocaleString(); })()`,
 		`(function () { var a = [1]; a.push(a); try { a.join({toString: function () { throw new Error("sep"); }}); } catch (e) {} return a.join(); })()`,
-		`(function () { var l = []; for (var i = 0; i < 1000; i++) l.push(i); l.push(l); return l.join().length; })()`,
+		`(function () { var l = []; for (var i = 0; i < 100; i++) l.push(i); l.push(l); return l.join().length; })()`,
 		`(function () { var t = new Float64Array([1.5]); var a = [t]; a.push(a); return a.join(); })()`,
+		`(function () { var a = [1]; a.push(a); try { a.join(); } catch (e) {} return "caught"; })()`,
+		`(function () { var a = [1]; a.push(a); var r; try { a.join(); } catch (e) { r = String(e); } return r; })()`,
+	}
+	// 100 items a level took 0.7 s, past the 10 s limit below under
+	// -race (load about 30).
+	if raceEnabled {
+		sandboxOnly[5] = strings.Replace(sandboxOnly[5], "i < 100", "i < 10", 1)
 	}
 	run := func(sandbox bool, expr string) error {
 		vm := goja.New()
@@ -374,12 +383,16 @@ func TestJSMemJoinReentry(t *testing.T) {
 		}
 		return err
 	}
-	for _, expr := range append(both, sandboxOnly...) {
+	for i, expr := range append(both, sandboxOnly...) {
 		t.Run(expr, func(t *testing.T) {
 			start := time.Now()
 			err := run(true, expr)
-			if _, ok := err.(*goja.StackOverflowError); !ok {
-				t.Fatalf("with the Sandbox: %v, want a StackOverflowError", err)
+			if i < len(both) {
+				if _, ok := err.(*goja.StackOverflowError); !ok {
+					t.Fatalf("with the Sandbox: %v, want a StackOverflowError", err)
+				}
+			} else if ie, ok := err.(*goja.InterruptedError); !ok || !strings.Contains(ie.Error(), "the Sandbox's limit: arrays joined 10000 deep") {
+				t.Fatalf("with the Sandbox: %v (%T), want the Sandbox's limit of joins, uncaught", err, err)
 			}
 			if d := time.Since(start); d > 5*time.Second {
 				t.Errorf("with the Sandbox it took %v", d)

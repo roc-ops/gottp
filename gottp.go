@@ -210,7 +210,9 @@ type MacroLimits struct {
 	Timeout time.Duration
 	// MaxDepth is the deepest one call may nest function calls. Starlark
 	// checks it every few hundred steps, so a recursion can go a little
-	// deeper before it fails.
+	// deeper before it fails. With the Sandbox option, MaxDepth turned
+	// off or set above 10,000 is 10,000, the Sandbox's own limit, so that
+	// a recursion fails before Go's stack would end the process.
 	MaxDepth int
 	// ParseSteps is the most Starlark execution steps all the macro calls
 	// of one parse may take together, so that a parse of many records
@@ -270,7 +272,8 @@ type MacroLimits struct {
 	// built-ins make may take together (#929): a budget of the parse's
 	// own, which other parses in the process don't spend. The default is
 	// none, and 1 GiB (1 << 30) with the Sandbox option; a negative value
-	// turns it off. A built-in that would make a value of 64 KiB or more
+	// turns it off (with the Sandbox, its JavaScript checks still run,
+	// with no budget, so its limits on recursion still hold). A built-in that would make a value of 64 KiB or more
 	// works out its size first and fails, before it makes the value, when
 	// that is more than is left of the budget; the value then counts.
 	// Nothing is taken off when a value is freed, but once the values
@@ -414,7 +417,7 @@ func (l *MacroLimits) internalLimits() macro.Limits {
 	if l == nil {
 		return macro.Limits{}
 	}
-	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, ParseSteps: l.ParseSteps, ParseTimeout: l.ParseTimeout, ParseMemory: l.ParseMemory, ParseAlloc: l.ParseAlloc}
+	return macro.Limits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: macro.DepthLimit(l.MaxDepth), ParseSteps: l.ParseSteps, ParseTimeout: l.ParseTimeout, ParseMemory: l.ParseMemory, ParseAlloc: l.ParseAlloc}
 }
 
 // ErrSandbox is the error (errors.Is) a template fails to compile, load or

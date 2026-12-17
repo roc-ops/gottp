@@ -117,6 +117,7 @@ type Meter struct {
 	floor atomic.Int64 // used as the last rebase left it; 0 for none
 	live  atomic.Int64 // the live heap the last rebase found; 0 for none
 	churn atomic.Bool  // the last rebase found the live heap no bigger
+	bases atomic.Int64 // rebases so far (Rebases)
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -415,6 +416,7 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 		}
 		if m.used.CompareAndSwap(old, live+extra) {
 			m.floor.Store(live + extra)
+			m.bases.Add(1)
 			return true
 		}
 	}
@@ -452,6 +454,18 @@ func (m *Meter) Counted() int64 {
 		return 0
 	}
 	return m.used.Load()
+}
+
+// Rebases is how many times a rebase has set the count to the live heap
+// (0 for nil): what was counted before one is not in the count after it,
+// so a caller that counted a value and then asks Fits of more of it
+// (a join's held text, then its result) may leave out its own count
+// only while this is unchanged.
+func (m *Meter) Rebases() int64 {
+	if m == nil {
+		return 0
+	}
+	return m.bases.Load()
 }
 
 // Fits is Check without the charge: it returns the error of a value of n

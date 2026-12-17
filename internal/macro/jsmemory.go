@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/roc-ops/gottp/internal/memlimit"
@@ -27,7 +28,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, rebases) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -689,33 +690,71 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	}
 	// A join inside itself (an item's toString or getter joining the
 	// array again, or an array that holds itself) is joined again, as
-	// without the Sandbox: one that ends by itself gives its text, one
-	// that never does fails on goja's call-depth limit, each level a few
-	// JS calls (join, the item's toString), so before Go's stack does.
-	// An array already being joined gave "", as some engines do: a wrong
-	// value, where without the Sandbox there is a text or an error (#952
-	// review r952m M1).
+	// without the Sandbox: one that ends by itself gives its text. Three
+	// things keep the joins running inside each other in bounds:
+	//
+	// held is the texts they hold so far, each a level's partial text
+	// (3 bytes a char, as the result's own check) and lvl for the level
+	// itself, counted as it grows (hold), a small at a time, and let go
+	// (unhold) when its level ends or throws: each level counted its text
+	// only at its end, so 40 levels inside each other held 4.2 times a
+	// 64 MiB budget, and peaked at 7.4 times (#952 review r952n M1).
+	// hchk is how much of held is counted.
+	//
+	// enter and leave (Go: jsMemChecks) count the joins running inside
+	// each other, which fail past JSJoinNest, before Go's stack would
+	// end the process, as one inside itself that never ends did with
+	// MaxDepth off (#952 review r952n S1). And enter gives back the
+	// call-depth frames the Sandbox's own calls take (jsFrames: the
+	// wrapper, joinItems, forEach and its callback, the item's
+	// conversion), and leave takes them again, so that an array inside an array costs no
+	// MacroLimits.MaxDepth frames, as goja's own join (Go) costs none: a
+	// nested array 199 levels deep failed with RecursionError (#952
+	// review r952n M2). A macro's own toString still costs its frames,
+	// as without the Sandbox.
+	//
+	// The functions joinItems declares are outside its try: goja
+	// compiled one declared inside it wrongly (a Go panic, index out of
+	// range, on the first join).
+	var held = 0, hchk = 0, lvl = 2048;
+	function hold(d, what) {
+		held += d;
+		if (held - hchk >= small) { var c = held - hchk; hchk = held; steps(c, what); }
+	}
+	function unhold(d) { held -= d; if (hchk > held) hchk = held; }
 	function joinItems(o, l, sep, conv, what) {
-		// A text with a char past ASCII is UTF-16, two bytes a char: the
-		// result is when its separator or any item is (w, #952 review
-		// r952k S1).
-		var s0 = spent, chunks = fresh(), parts = fresh(), n = 0, seen = 0, w = chars(sep), w0 = w;
-		// Its separators alone must fit, before the walk: a long array's
-		// (a.length = 9e8; a.join("abc")) failed only once its walk had
-		// read the budget's worth, past the macro's Timeout on CI (#952 r12).
-		var least = est(mmax(l - 1, 0) * sep.length * w);
-		if (least >= small) fits(least, what);
+		var cr = -1, ch = 0, b0 = 0, s0, chunks, parts, n, seen, w, w0;
+		// grow counts the text read so far (held): every small's worth
+		// of it, not every 65536 parts (20000 items whose texts were 30000
+		// chars each grew 9.8 times a 64 MiB budget before the first
+		// check: #952 review r952j S2), and before an item that may join
+		// again (an object) is converted.
+		function grow() {
+			var f = est(lvl + 3 * n * w);
+			if (f > ch) { var d = f - ch; ch = f; hold(d, what); }
+		}
+		// make: the text read so far, which the join is about to make
+		// (a chunk, the result, as goja's join grows it: three times),
+		// must fit beside the live heap (fits). held is counted in
+		// small steps, each of which fits when the texts are one string
+		// many times (100 items each the same 1 MiB string, joined, grew
+		// 109 MiB on a 64 MiB budget; 800 of them were made on a 1 GiB
+		// one). This level's own held text is left out while the
+		// Meter's count still has it (no rebase since the level began):
+		// a Float64Array's join of 1e6 items was counted twice and
+		// failed a 64 MiB budget it fits in.
+		function make() {
+			var f = est(3 * n * w);
+			if (rebases() === b0) f -= ch - est(lvl);
+			if (f >= small) fits(f, what);
+		}
 		// Each loop below adds an item's text t by the same lines, not a
 		// call: a call an item added a fifth to a join's time (#952 r13b).
 		function more() {
-			// The text read so far must fit every small's worth of it, not
-			// every 65536 parts: 20000 items whose texts were 30000 chars
-			// each grew 9.8 times a 64 MiB budget before the first check
-			// (#952 review r952j S2).
 			if (n * w - seen >= small) {
 				seen = n * w;
-				var f = est(3 * n * w);
-				if (f >= small) fits(f, what);
+				grow();
+				make();
 			}
 			if (parts.length >= 65536) {
 				chunks[chunks.length] = apply(arrJoin, parts, [sep]);
@@ -730,45 +769,66 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			n += r * sep.length;
 			more();
 		}
-		var i, x, t, sl = sep.length;
-		for (x = getProto(o); x !== null && kind(x) !== 2; x = getProto(x));
-		// forEach reads the length again: it must be the one read (a
-		// separator's toString may have pushed to the array, #952 review
-		// r952l M3).
-		if (kind(o) === 1 && x === null && o.length === l) {
-			// An array a Proxy isn't (nor any of its prototypes): its
-			// items are those forEach visits (it has them, or a
-			// prototype does), each read once, and the rest missing,
-			// skipped in Go: a join of 10 million holes took ten times
-			// as long as without the Sandbox (#952 review r952k S2).
-			var last = -1;
-			apply(arrForEach, o, [function (v, k) {
-				if (k !== last + 1) holes(k - last - 1);
-				last = k;
-				t = v == null ? "" : conv(v);
-				parts[parts.length] = t;
-				n += t.length + sl;
-				if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
-				if (n * w - seen >= small || parts.length >= 65536) more();
-			}]);
-			holes(l - last - 1);
-		} else {
-			for (i = 0; i < l; i++) {
-				var v = o[i];
-				t = v == null ? "" : conv(v);
-				parts[parts.length] = t;
-				n += t.length + sl;
-				if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
-				if (n * w - seen >= small || parts.length >= 65536) more();
+		try {
+			b0 = rebases();
+			ch = est(lvl);
+			hold(ch, what);
+			// A text with a char past ASCII is UTF-16, two bytes a char: the
+			// result is when its separator or any item is (w, #952 review
+			// r952k S1).
+			s0 = spent, chunks = fresh(), parts = fresh(), n = 0, seen = 0, w = chars(sep), w0 = w;
+			// Its separators alone must fit, before the walk: a long array's
+			// (a.length = 9e8; a.join("abc")) failed only once its walk had
+			// read the budget's worth, past the macro's Timeout on CI (#952 r12).
+			var least = est(mmax(l - 1, 0) * sep.length * w);
+			if (least >= small) fits(least, what);
+			var i, x, t, sl = sep.length;
+			for (x = getProto(o); x !== null && kind(x) !== 2; x = getProto(x));
+			// forEach reads the length again: it must be the one read (a
+			// separator's toString may have pushed to the array, #952 review
+			// r952l M3).
+			if (kind(o) === 1 && x === null && o.length === l) {
+				cr = enter(3);
+				// An array a Proxy isn't (nor any of its prototypes): its
+				// items are those forEach visits (it has them, or a
+				// prototype does), each read once, and the rest missing,
+				// skipped in Go: a join of 10 million holes took ten times
+				// as long as without the Sandbox (#952 review r952k S2).
+				var last = -1;
+				apply(arrForEach, o, [function (v, k) {
+					if (k !== last + 1) holes(k - last - 1);
+					last = k;
+					if (typeof v === "object" ? v !== null : typeof v === "function") grow();
+					t = v == null ? "" : conv(v);
+					parts[parts.length] = t;
+					n += t.length + sl;
+					if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
+					if (n * w - seen >= small || parts.length >= 65536) more();
+				}]);
+				holes(l - last - 1);
+			} else {
+				cr = enter(1);
+				for (i = 0; i < l; i++) {
+					var v = o[i];
+					if (typeof v === "object" ? v !== null : typeof v === "function") grow();
+					t = v == null ? "" : conv(v);
+					parts[parts.length] = t;
+					n += t.length + sl;
+					if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
+					if (n * w - seen >= small || parts.length >= 65536) more();
+				}
 			}
+			grow();
+			make();
+			if (parts.length > 0 || chunks.length === 0) chunks[chunks.length] = apply(arrJoin, parts, [sep]);
+			var r = chunks.length === 1 ? chunks[0] : apply(arrJoin, chunks, [sep]);
+			back(r, spent - s0, what, built);
+			return r;
+		} finally {
+			unhold(ch);
+			if (cr >= 0) leave(cr);
 		}
-		if (est(3 * n * w) >= small) check(est(3 * n * w), what);
-		if (parts.length > 0 || chunks.length === 0) chunks[chunks.length] = apply(arrJoin, parts, [sep]);
-		var r = chunks.length === 1 ? chunks[0] : apply(arrJoin, chunks, [sep]);
-		back(r, spent - s0, what, built);
-		return r;
 	}
-	function locale(v) { return Str(v.toLocaleString()); }
 	define(A, "join", named("join", function (sep) {
 		if (this == null) return apply(origJoin, this, arguments);
 		var o = Obj(this), l = len(o);
@@ -1587,22 +1647,87 @@ var (
 
 // jsMemoryChecks wraps vm's built-ins for m (see jsMemPrelude): a
 // built-in over the limit throws, and interrupts vm so that a try can't
-// catch it.
+// catch it. Its limits are the Sandbox's (jsMemChecks).
 func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error {
+	_, err := jsMemChecks(vm, m, macroName, true)
+	return err
+}
+
+// JSJoinNest is the most joins (Array.prototype.join, toString and
+// toLocaleString, a typed array's) a JavaScript macro may run inside
+// each other while its built-ins' memory is checked (MacroLimits.ParseAlloc,
+// on by default with the Sandbox): past it, the innermost fails with
+// RecursionError, before Go's stack would end the process (#952 review
+// r952n S1). Each level takes 1.6 to 3.2 KB of Go stack, so 10,000
+// levels about 32 MB, against Go's 1 GB limit (goja's own join, without
+// the checks, takes 0.8 to 1.6 KB a level and ends the process somewhere
+// past 650,000); a join inside a join costs no MaxDepth frames (see
+// jsMemPrelude), so without this an array that holds itself had no
+// bound with MaxDepth off. 10,000 levels fail in about 0.25 s; a nested
+// array that deep is joined in 0.3 s, so it is reached well before the
+// Sandbox's 2 s Timeout. A variable for tests.
+var JSJoinNest = 10_000
+
+// jsMemChecks is jsMemoryChecks; sandbox is whether the limits are the
+// Sandbox's (its errors match sandbox.ErrDisallowed). See jsStops for
+// what it gives the call.
+func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox bool) (stops *jsStops, err error) {
 	jsMemOnce.Do(func() { jsMemProg, jsMemErr = goja.Compile("gottp-memory", jsMemPrelude, true) })
 	if jsMemErr != nil {
-		return jsMemErr
+		return nil, jsMemErr
 	}
 	v, err := vm.RunProgram(jsMemProg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fn, ok := goja.AssertFunction(v)
 	if !ok {
-		return fmt.Errorf("memory prelude is not a function")
+		return nil, fmt.Errorf("memory prelude is not a function")
 	}
 	arrProto := vm.Get("Array").ToObject(vm).Get("prototype").ToObject(vm)
 	objProto := vm.Get("Object").ToObject(vm).Get("prototype").ToObject(vm)
+	// A limit hit inside a join (depth, the joins running) throws an
+	// error a script may catch, which the call fails with all the same
+	// (pending) once the outermost join has ended (leave interrupts vm)
+	// or the call ends: goja's uncatchable error took minutes to get
+	// back out of 10,000 joins inside each other, each a Go call (58 s;
+	// 0.3 s as an error the joins' finally blocks pass on). Outside any
+	// join, it interrupts vm at once, as before. A time limit or the
+	// parse's context that stops the call inside a join is the same
+	// (stopping, jsStops.stop).
+	var depth int
+	var pending error
+	var stopping atomic.Pointer[error]
+	var inJoin atomic.Bool
+	var backup atomic.Pointer[time.Timer]
+	// stopped: a join has seen the stop; the interrupt waits while the
+	// joins go on getting back out of their levels.
+	stopped := func() {
+		if t := backup.Load(); t != nil {
+			t.Reset(jsStopGrace)
+		}
+	}
+	// raise throws pending, one error object for every level it passes
+	// through: a new one a level took a stack trace a level deep each,
+	// quadratic in the depth (a fifth of the time 10,000 levels took).
+	var thrown *goja.Object
+	raise := func() {
+		if thrown == nil {
+			thrown = vm.NewGoError(pending)
+		}
+		panic(thrown)
+	}
+	fail := func(err error) {
+		if depth > 0 {
+			if pending == nil {
+				pending = err
+				raise()
+			}
+			panic(vm.NewGoError(err))
+		}
+		vm.Interrupt(err)
+		panic(vm.NewGoError(err))
+	}
 	checker := func(do func(int64, func() string) error) func(float64, string) {
 		return func(n float64, name string) {
 			size := int64(n)
@@ -1612,13 +1737,12 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 			if err := do(size, func() string {
 				return fmt.Sprintf("macro %s's %s would make %s", macroName, name, memlimit.Size(size))
 			}); err != nil {
-				err = memError(err)
-				vm.Interrupt(err)
-				panic(vm.NewGoError(err))
+				fail(memError(err))
 			}
 		}
 	}
 	// JSON.parse's scan stops past what any value may take.
+	frames := newJSFrames(vm)
 	budget := m.Budget()
 	if budget <= 0 {
 		budget = math.MaxInt64
@@ -1656,8 +1780,239 @@ func jsMemoryChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string) error
 				panic(err)
 			}
 			return goja.Undefined()
-		}))
-	return err
+		}),
+		// enter(n): a join starts (see jsFrames for n and what it returns).
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			if s := stopping.Load(); s != nil {
+				stopped()
+				fail(*s)
+			}
+			if depth >= JSJoinNest {
+				fail(nestError(JSJoinNest, sandbox))
+			}
+			given := frames.enter(call.Argument(0).ToInteger())
+			depth++
+			inJoin.Store(true)
+			return vm.ToValue(given)
+		}),
+		// leave(given): it ends.
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			depth--
+			frames.leave(call.Argument(0).ToInteger())
+			if s := stopping.Load(); s != nil {
+				stopped()
+				if pending == nil {
+					pending = *s
+				}
+			}
+			if depth == 0 {
+				inJoin.Store(false)
+				if pending != nil {
+					vm.Interrupt(pending)
+				}
+			} else if pending != nil {
+				raise()
+			}
+			return goja.Undefined()
+		}),
+		// locale is an item's toLocaleString as goja's
+		// Array.prototype.toLocaleString calls it, from Go: the call costs
+		// the frames it does without the Sandbox.
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			v := call.Argument(0)
+			if f, ok := goja.AssertFunction(v.ToObject(vm).Get("toLocaleString")); ok {
+				r, err := f(v)
+				if err != nil {
+					panic(err)
+				}
+				return vm.ToValue(r.String())
+			}
+			panic(vm.NewTypeError("Property 'toLocaleString' of object %s is not a function", v))
+		}),
+		// rebases is the Meter's count of rebases (joinItems' make).
+		vm.ToValue(func(goja.FunctionCall) goja.Value { return vm.ToValue(m.Rebases()) }))
+	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
+		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
+			// The joins stop it as they start or end a level; a macro's
+			// own code running long inside one (a toString's loop) is
+			// interrupted all the same, once no join has started or
+			// ended for jsStopGrace.
+			backup.Store(time.AfterFunc(jsStopGrace, func() { vm.Interrupt(err) }))
+			return
+		}
+		vm.Interrupt(err)
+	}}, err
+}
+
+// jsStops is what a call needs of its memory checks (jsMemChecks): hit
+// is the limit a join hit, which fails the call even if the script
+// caught it, and stop stops the call (a time limit, the parse's
+// context) as vm.Interrupt does, but by an error the joins running
+// pass on, when there are any (#952 review r952n S1): goja's
+// uncatchable one took 25 s to get back out of 9,000 joins inside each
+// other.
+//
+// A nil jsStops (a call with no memory checks) has no hit and stops the
+// call by vm.Interrupt, with nothing allocated for it.
+type jsStops struct {
+	hit  func() error
+	stop func(error)
+}
+
+// err is the limit a join hit (hit); nil for a nil s.
+func (s *jsStops) err() error {
+	if s == nil {
+		return nil
+	}
+	return s.hit()
+}
+
+// interrupt stops the call by err (stop); by vm.Interrupt for a nil s.
+func (s *jsStops) interrupt(vm *goja.Runtime, err error) {
+	if s == nil {
+		vm.Interrupt(err)
+		return
+	}
+	s.stop(err)
+}
+
+// jsStopGrace is how long jsStops.stop leaves the joins running to stop
+// the call before it interrupts it.
+const jsStopGrace = 250 * time.Millisecond
+
+// jsStackLayout is where goja keeps a Runtime's call stack and its
+// limit (vm.callStack, vm.maxCallStackSize), a frame's pc and the
+// program it was in (context.pc, context.prg) and a program's source
+// (Program.src), found once by reflection: goja has no API to read
+// them. found is false when this goja's layout isn't the one known, and
+// then a join's frames aren't given back (jsFrames).
+var jsStackLayout = sync.OnceValue(func() (l struct {
+	vm, max, stack, pc, prg, src int
+	prelude                      uintptr
+	found                        bool
+}) {
+	defer func() {
+		if recover() != nil {
+			l.found = false
+		}
+	}()
+	rt, ok := reflect.TypeOf(goja.Runtime{}).FieldByName("vm")
+	if !ok || rt.Type.Kind() != reflect.Pointer || rt.Type.Elem().Kind() != reflect.Struct {
+		return
+	}
+	v := rt.Type.Elem()
+	mx, ok1 := v.FieldByName("maxCallStackSize")
+	cs, ok2 := v.FieldByName("callStack")
+	if !ok1 || !ok2 || mx.Type.Kind() != reflect.Int || cs.Type.Kind() != reflect.Slice || cs.Type.Elem().Kind() != reflect.Struct {
+		return
+	}
+	pc, ok1 := cs.Type.Elem().FieldByName("pc")
+	prg, ok2 := cs.Type.Elem().FieldByName("prg")
+	if !ok1 || !ok2 || pc.Type.Kind() != reflect.Int || prg.Type != reflect.TypeOf((*goja.Program)(nil)) {
+		return
+	}
+	src, ok := reflect.TypeOf(goja.Program{}).FieldByName("src")
+	if !ok || src.Type.Kind() != reflect.Pointer || len(rt.Index) != 1 || len(mx.Index) != 1 || len(cs.Index) != 1 ||
+		len(pc.Index) != 1 || len(prg.Index) != 1 || len(src.Index) != 1 {
+		return
+	}
+	l.vm, l.max, l.stack, l.pc, l.prg, l.src = rt.Index[0], mx.Index[0], cs.Index[0], pc.Index[0], prg.Index[0], src.Index[0]
+	if jsMemProg == nil {
+		return
+	}
+	l.prelude = reflect.ValueOf(jsMemProg).Elem().Field(l.src).Pointer()
+	l.found = l.prelude != 0
+	return
+})
+
+// jsFrames gives back, to a join (the prelude's enter and leave), the
+// call-depth frames the Sandbox's own code takes, so that an array
+// inside an array costs no MaxDepth frames, as goja's join (Go, calling
+// Go) costs none (#952 review r952n M2: a nested array 199 levels deep
+// failed with RecursionError), while a macro's own toString, getter or
+// toLocaleString that a join calls costs the frames it does without the
+// Sandbox: 2 a call, as goja's Go calls it.
+//
+// A frame is the Sandbox's when the code that pushed it was the
+// prelude's (its program's source is the prelude's), or when it is the
+// mark goja pushes (pc -2) as Go calls a function of the prelude's (a
+// wrapper, joinItems' forEach callback). enter counts them, on the call
+// stack since the join around it started (the first, those just below
+// it), and gives back that count, less what the join around it gave for
+// the frames to come (its n), plus n: the frames this one's walk will
+// take before an item's conversion calls a macro's function (forEach,
+// its callback and the conversion, 3, or the conversion alone, 1). With
+// no call-depth limit (MaxDepth off, past math.MaxInt32/2) it gives
+// nothing.
+type jsFrames struct {
+	vm     *goja.Runtime
+	levels []jsFrameLevel
+}
+
+type jsFrameLevel struct {
+	pos      int   // the call stack's length at enter
+	n, given int64 // enter's n, and what it gave
+}
+
+func newJSFrames(vm *goja.Runtime) *jsFrames { return &jsFrames{vm: vm} }
+
+func (f *jsFrames) enter(n int64) int64 {
+	l := jsStackLayout()
+	if !l.found {
+		return 0
+	}
+	v := reflect.ValueOf(f.vm).Elem().Field(l.vm).Elem()
+	cs := v.Field(l.stack)
+	top := cs.Len()
+	limit := v.Field(l.max).Int()
+	lv := jsFrameLevel{pos: top, n: n}
+	if limit >= math.MaxInt32/2 {
+		f.levels = append(f.levels, lv)
+		return 0
+	}
+	ours := func(i int) bool {
+		c := cs.Index(i)
+		if p := c.Field(l.prg); !p.IsNil() {
+			return reflect.NewAt(p.Type().Elem(), p.UnsafePointer()).Elem().Field(l.src).Pointer() == l.prelude
+		}
+		if c.Field(l.pc).Int() != -2 {
+			return false
+		}
+		if i+1 == top {
+			return true
+		}
+		p := cs.Index(i + 1).Field(l.prg)
+		return !p.IsNil() && reflect.NewAt(p.Type().Elem(), p.UnsafePointer()).Elem().Field(l.src).Pointer() == l.prelude
+	}
+	var count, before int64
+	if k := len(f.levels); k > 0 {
+		before = f.levels[k-1].n
+		for i := f.levels[k-1].pos; i < top; i++ {
+			if ours(i) {
+				count++
+			}
+		}
+	} else {
+		for i := top - 1; i >= 0 && ours(i); i-- {
+			count++
+		}
+	}
+	lv.given = count - before + n
+	f.levels = append(f.levels, lv)
+	f.vm.SetMaxCallStackSize(int(limit + lv.given))
+	return lv.given
+}
+
+func (f *jsFrames) leave(given int64) {
+	if k := len(f.levels); k > 0 {
+		f.levels = f.levels[:k-1]
+	}
+	l := jsStackLayout()
+	if !l.found || given == 0 {
+		return
+	}
+	v := reflect.ValueOf(f.vm).Elem().Field(l.vm).Elem()
+	f.vm.SetMaxCallStackSize(int(v.Field(l.max).Int() - given))
 }
 
 // jsArrayLayout is where goja keeps an array's count of items that are

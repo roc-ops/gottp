@@ -472,7 +472,7 @@ Limit               Default                   With ``Sandbox``
 ==================  ========================  ==========================
 ``MaxSteps``        none                      100,000,000 (about 0.7 s)
 ``Timeout``         none                      2 s
-``MaxDepth``        1,000 (Python's)          1,000
+``MaxDepth``        1,000 (Python's)          1,000 (at most 10,000)
 ``ParseSteps``      none                      none
 ``ParseTimeout``    none                      30 s
 ==================  ========================  ==========================
@@ -508,7 +508,12 @@ Python TTP's. For template text from an untrusted source, compile with
 
 ``MaxSteps``, ``Timeout`` and ``MaxDepth`` are per call, so a parse with many
 records can take many times ``Timeout``; ``ParseSteps``, ``ParseTimeout`` and
-the context bound the whole parse. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
+the context bound the whole parse. With ``Sandbox``, ``MaxDepth`` turned off or
+set above 10,000 is 10,000, the Sandbox's own limit: a recursion past it fails
+with ``RecursionError`` (naming the Sandbox's limit, and matching
+``gottp.ErrSandbox``) before Go's stack would end the process. With
+``ParseAlloc`` off too, the Sandbox's JavaScript checks still run, with no
+budget, so its limit of 10,000 arrays joined inside each other still holds. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
 steps, so a recursion can go a little past ``MaxDepth``, and a call inside
 one long built-in (sorting a huge list) stops only when the built-in returns;
 a JavaScript call inside one long native function (a regular expression on a

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"time"
 
 	"github.com/roc-ops/gottp/internal/memlimit"
+	"github.com/roc-ops/gottp/internal/sandbox"
 	"go.starlark.net/starlark"
 )
 
@@ -29,8 +31,17 @@ type Limits struct {
 	// MaxDepth is the deepest one call may nest Starlark or JavaScript
 	// function calls: a deeper recursion fails with Python's
 	// RecursionError. Starlark checks it every few hundred steps, so a
-	// recursion may go a little deeper before it fails.
-	MaxDepth int
+	// recursion may go a little deeper before it fails. An int32, so it
+	// and the two flags after it fit where an int did: a Limits grown by a
+	// word grew the parse's options and each Starlark module by 16 bytes
+	// (DepthLimit converts an int).
+	MaxDepth int32
+	// Sandbox is whether these are a Sandbox's limits (ResolveLimits).
+	Sandbox bool
+	// SandboxDepth is whether MaxDepth is the Sandbox's own cap,
+	// SandboxMaxDepth, because MaxDepth was set off or above it
+	// (ResolveLimits): a recursion past it fails with the Sandbox's error.
+	SandboxDepth bool
 	// ParseSteps is the most Starlark execution steps all the macro calls
 	// of one parse may take together (#363). JavaScript macros have no
 	// step count.
@@ -64,6 +75,15 @@ const (
 	// 0.7 s of Starlark computation, and 2 s.
 	SandboxMaxSteps = 100_000_000
 	SandboxTimeout  = 2 * time.Second
+	// SandboxMaxDepth is the MaxDepth of a macro call with the Sandbox
+	// option when MaxDepth is set off or above it (#952 review r952n S1):
+	// the Sandbox never lets a recursion end the process on Go's stack
+	// limit (1 GB), as one with no depth limit did, in 20 to 70 s.
+	// 10 times DefaultMaxDepth: 10,000 JavaScript calls (a toString
+	// calling String on itself) take about 5 MB of Go stack, and failing
+	// there takes goja about 2 s to get back out of them (its cost grows
+	// with the square of the depth: 20 s at 30,000).
+	SandboxMaxDepth = 10_000
 	// SandboxParseTimeout is the ParseTimeout of a parse with the Sandbox
 	// option.
 	SandboxParseTimeout = 30 * time.Second
@@ -115,6 +135,12 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	if l.MaxDepth < 0 {
 		l.MaxDepth = 0
 	}
+	if sandbox {
+		l.Sandbox = true
+		if l.MaxDepth == 0 || l.MaxDepth > SandboxMaxDepth {
+			l.MaxDepth, l.SandboxDepth = SandboxMaxDepth, true
+		}
+	}
 	if l.ParseSteps < 0 {
 		l.ParseSteps = 0
 	}
@@ -134,14 +160,27 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 // which a ParseBudget enforces. A guard keeps these alone, so a guard
 // (in every module) doesn't grow with Limits' per-parse fields.
 type callLimits struct {
-	MaxSteps int64
-	Timeout  time.Duration
-	MaxDepth int
+	MaxSteps     int64
+	Timeout      time.Duration
+	MaxDepth     int32
+	SandboxDepth bool
+}
+
+// DepthLimit is a MaxDepth given as an int: one past an int32's range
+// is as good as no limit, and is the largest.
+func DepthLimit(n int) int32 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(n)
 }
 
 // callLimits are l's per-call limits.
 func (l Limits) callLimits() callLimits {
-	return callLimits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth}
+	return callLimits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, SandboxDepth: l.SandboxDepth}
 }
 
 // ParseBudget is what one parse's macro calls share (#363): the parse's
@@ -303,6 +342,34 @@ func depthError(n int) error {
 	return &limitError{fmt.Sprintf("%v (gottp's limit: %d nested calls, MacroLimits.MaxDepth)", ErrRecursion, n), ErrRecursion}
 }
 
+// depthError is l's error of a recursion past MaxDepth: the Sandbox's
+// own when MaxDepth is its cap (SandboxDepth).
+func (l callLimits) depthError() error {
+	if l.SandboxDepth {
+		return &capError{fmt.Sprintf("%v (the Sandbox's limit: %d nested calls, with MacroLimits.MaxDepth off or above it)", ErrRecursion, l.MaxDepth)}
+	}
+	return depthError(int(l.MaxDepth))
+}
+
+// nestError is the error of joins inside each other past JSJoinNest:
+// the Sandbox's own with sandbox.
+func nestError(n int, sandbox bool) error {
+	if sandbox {
+		return &capError{fmt.Sprintf("%v (the Sandbox's limit: arrays joined %d deep)", ErrRecursion, n)}
+	}
+	return &limitError{fmt.Sprintf("%v (gottp's limit: arrays joined %d deep, with MacroLimits.ParseAlloc)", ErrRecursion, n), ErrRecursion}
+}
+
+// capError is a recursion past one of the Sandbox's own caps
+// (SandboxMaxDepth, JSJoinNest): Python's RecursionError (ErrRecursion),
+// gottp's limit (ErrLimit) and the Sandbox's (sandbox.ErrDisallowed).
+type capError struct{ msg string }
+
+func (e *capError) Error() string { return e.msg }
+func (e *capError) Is(target error) bool {
+	return target == ErrRecursion || target == ErrLimit || target == sandbox.ErrDisallowed
+}
+
 // guardEvery is how many Starlark steps pass between a guard's checks of
 // MaxDepth and Timeout.
 const guardEvery = 256
@@ -395,8 +462,8 @@ func (g *guard) check(thread *starlark.Thread) {
 		g.hit = stepsError(g.l.MaxSteps)
 	case g.b != nil && g.b.limited && int64(thread.Steps-g.base) >= g.left:
 		g.hit = parseStepsError(g.b.max)
-	case g.l.MaxDepth > 0 && thread.CallStackDepth()-g.baseDepth > g.l.MaxDepth:
-		g.hit = depthError(g.l.MaxDepth)
+	case g.l.MaxDepth > 0 && thread.CallStackDepth()-g.baseDepth > int(g.l.MaxDepth):
+		g.hit = g.l.depthError()
 	case g.b != nil && g.b.Err() != nil:
 		g.hit = g.b.Err()
 	case g.l.Timeout > 0:

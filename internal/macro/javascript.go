@@ -148,10 +148,22 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	// A new VM for each call: nothing is shared between calls or parses.
 	vm := goja.New()
 	if limits.MaxDepth > 0 {
-		vm.SetMaxCallStackSize(limits.MaxDepth)
+		vm.SetMaxCallStackSize(int(limits.MaxDepth))
+	}
+	// stops is the memory checks' (jsMemChecks): hit is a limit their
+	// joins hit, which fails the call even if the script caught it, and
+	// interrupt stops the call through the joins running.
+	// With no memory checks, stops is nil (jsStops).
+	var stops *jsStops
+	if m := b.Meter(); m != nil {
+		s, err := jsMemChecks(vm, m, name, limits.Sandbox)
+		if err != nil {
+			return nil, nil, err
+		}
+		stops = s
 	}
 	if limits.Timeout > 0 {
-		timer := time.AfterFunc(limits.Timeout, func() { vm.Interrupt(timeoutError(limits.Timeout)) })
+		timer := time.AfterFunc(limits.Timeout, func() { stops.interrupt(vm, timeoutError(limits.Timeout)) })
 		defer timer.Stop()
 	}
 	// The parse's context stops the call too (#363).
@@ -159,13 +171,13 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
 	if b.live() {
-		stop := context.AfterFunc(b.ctx, func() { vm.Interrupt(b.Err()) })
+		stop := context.AfterFunc(b.ctx, func() { stops.interrupt(vm, b.Err()) })
 		defer stop()
 	}
 	limitErr := func(err error) error {
 		var so *goja.StackOverflowError
 		if errors.As(err, &so) {
-			return depthError(limits.MaxDepth)
+			return limits.callLimits().depthError()
 		}
 		var ie *goja.InterruptedError
 		if errors.As(err, &ie) {
@@ -179,21 +191,23 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 			if errors.As(ex.Unwrap(), &me) {
 				return me
 			}
+			var ce *capError
+			if errors.As(ex.Unwrap(), &ce) {
+				return ce
+			}
 		}
 		return err
 	}
 
-	if m := b.Meter(); m != nil {
-		if err := jsMemoryChecks(vm, m, name); err != nil {
-			return nil, nil, err
-		}
-	}
 	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
 		return nil, nil, err
 	}
 	for _, source := range sources {
 		if _, err := vm.RunString(source); err != nil {
 			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", limitErr(err))
+		}
+		if err := stops.err(); err != nil {
+			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
 		}
 	}
 
@@ -225,6 +239,9 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 
 	// Call the function
 	res, err := fn(goja.Undefined(), dataVal)
+	if err == nil {
+		err = stops.err()
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, limitErr(err))
 	}
