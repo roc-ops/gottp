@@ -309,7 +309,13 @@
     //    one-record group joins with other lines (rows on both sides), are
     //    in doubt (strayDoubts, sparseDoubts) (#966, #923). Doubts only:
     //    the template is that of 58.
-    const GENERATOR_VERSION = 'generate-core/59';
+    // 60: a key=value table's key with a digit ("l2mtu=") is literal text
+    //    on an _exact_ line where every line holding it reads two or more
+    //    rows and gate 1 accepts its digits as literal (each word with a
+    //    digit has a letter and is not a MAC or 0x number), not a
+    //    <name>_key capture (eqGroup) (#519). Only those
+    //    lines change; else the template is that of 59.
+    const GENERATOR_VERSION = 'generate-core/60';
 
     // ------------------------------------------------------------ samples
 
@@ -3351,6 +3357,8 @@
             if (p.lookup) s += ` | lookup("${p.lookup.table}", add_field="${p.lookup.field}")`;
             if (p.join) s += ' | joinmatches | to_list';
             if (p.start) s += ' | _start_';
+            // (A line whose literal digits TTP reads as written, #519.)
+            if (tl.exact && p === tl.parts.find(x => x.lit === undefined)) s += ' | _exact_';
             // Text glued after the value: a closing quote, a separator (#517).
             return s + ' }}' + (p.suffix ? xmlText(p.suffix) : '');
         });
@@ -10821,9 +10829,10 @@
      * words before the first key are flags; rows with no flags leave them
      * empty. A value with spaces is captured up to the next key=, and an
      * empty one ("private-key= ") makes its capture optional. A key with a
-     * digit ("l2mtu=") is captured as <name>_key, so gate 1 finds its
-     * digits inside a variable (gate 1 would also take it as literal text
-     * repeated on two or more lines, #540; that is left for later).
+     * digit ("l2mtu=") is literal text on an _exact_ line where every line
+     * holding it reads two or more rows (gate 1 takes it as literal text
+     * repeated, #540); elsewhere it is captured as <name>_key, so gate 1
+     * finds its digits inside a variable.
      */
     function eqGroup(ctx, t) {
         const rows = t.instances.flatMap(it => it.rows);
@@ -10888,16 +10897,41 @@
             return { type: colType(full.map(v => tokType(v[0].text))), opt: empty };
         };
         const types = new Map([...vals.keys()].map(n => [n, typeOf(n)]));
+        // A key with a digit is literal text where every line holding it
+        // reads two or more rows (#519): gate 1 then finds it the same on
+        // each (#540), and its field is the same in every record. Such a
+        // line is _exact_, so TTP reads the key's digits as written, not as
+        // any digits ("l3mtu=" is not l2mtu=), as the capture's re() did.
+        // Only a key gate 1 accepts as literal text goes literal
+        // (literalKeyText): "port_1=" or "ge-0/0/1=" stays captured.
+        const fewest = new Map();
+        shapes.forEach(sh => sh.parts.forEach(p => p.keyName && fewest.set(p.name, Math.min(fewest.has(p.name) ? fewest.get(p.name) : Infinity, sh.src.length))));
         [...shapes.values()].sort((a, b) => b.parts.length - a.parts.length).forEach(sh => {
             const parts = sh.parts.map(p => Object.assign({}, p, types.get(p.name), { name: uniqueNameOnce(g, p.name) }));
+            let exact = false;
             parts.forEach(p => {
                 if (!p.opt) delete p.opt;
                 if (!p.prefix) delete p.prefix;
+                if (p.keyName && fewest.get(p.name) >= 2 && literalKeyText(p.prefix.slice(0, -1))) {
+                    delete p.keyName;
+                    exact = true;
+                }
             });
-            g.lines.push({ indent: sh.indent, parts, src: sh.src });
+            g.lines.push(Object.assign({ indent: sh.indent, parts, src: sh.src }, exact ? { exact: true } : {}));
         });
         if (g.lines.length > 1) g.lines.forEach(markStart);
         return g;
+    }
+
+    // literalKeyText: gate 1 accepts the key's digits as literal text
+    // (parser/gate1.go literalWordFree, mirrored here and pinned by
+    // generate-keyvalue-519.test.js): every word of the key (a run of
+    // letters, digits, "." and "-") that holds a digit has a letter and is
+    // not a MAC ("fa16.3e00.0001") or 0x number. "l2mtu" and "max-l2mtu"
+    // are; "port_1" ("1"), "slot/1" and "ge-0/0/1" ("0", "1") are not.
+    function literalKeyText(key) {
+        return key.split(/[^A-Za-z0-9.\-]+/).every(w => !/\d/.test(w) ||
+            (/[A-Za-z]/.test(w) && !/^[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}$|^0[xX][0-9A-Fa-f]+$/.test(w)));
     }
 
     // Words that connect the values of a header-less row (#519): kept as
@@ -14996,6 +15030,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
     }
 
     const api = {
+        literalKeyText,
         stripDoc,
         stripHeuristicDoc,
         GENERATOR_VERSION,
