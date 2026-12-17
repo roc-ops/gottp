@@ -2,6 +2,7 @@ package macro
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -314,6 +315,22 @@ func TestJSONParseDeepFailsCleanly(t *testing.T) {
 	vm.Set("t", strings.Repeat("[", jsonDeepest+1)+strings.Repeat("]", jsonDeepest+1))
 	if got := jsonCost(vm.Get("t")); got != jsonTooDeep {
 		t.Errorf("%d levels: cost %d, want jsonTooDeep", jsonDeepest+1, got)
+	}
+	// And the scan stops there, with no budget to stop it (ParseAlloc
+	// off): it built its stack of all 3,145,728 levels, 97 MiB made
+	// (39 MiB now), and took 1 to 2.5 s under -race (#952 round 17, CI).
+	const deep = 3 * jsonDeepest
+	vm.Set("t", strings.Repeat("[", deep)+strings.Repeat("]", deep))
+	text := vm.Get("t")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := jsonCostUpTo(text, math.MaxInt64)
+	runtime.ReadMemStats(&after)
+	if got != jsonTooDeep {
+		t.Errorf("%d levels: cost %d, want jsonTooDeep", deep, got)
+	}
+	if made := after.TotalAlloc - before.TotalAlloc; made > 56<<20 {
+		t.Errorf("%d levels: the scan made %d MiB, want it to stop past %d levels", deep, made>>20, jsonDeepest)
 	}
 }
 

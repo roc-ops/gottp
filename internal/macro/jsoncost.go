@@ -167,8 +167,15 @@ func (c *jsonCounter) char(ch uint16) {
 		if len(c.stack) > c.depth {
 			c.depth = len(c.stack)
 			// Each container it is in costs at least an empty array,
-			// its level of the parse's stack, and the scan's.
-			if c.total+int64(c.depth)*(jsonArray+jsonLevel+jsonScanLevel) > c.limit {
+			// its level of the parse's stack, and the scan's. Past
+			// jsonDeepest the text costs jsonTooDeep whatever follows:
+			// the scan stops there, not at the end of a text nested
+			// millions deep, whose stack it would build to no use with
+			// no budget to stop it (ParseAlloc off: #952 round 17, CI
+			// -race).
+			if c.depth > jsonDeepest {
+				c.total, c.stop = jsonTooDeep, true
+			} else if c.total+int64(c.depth)*(jsonArray+jsonLevel+jsonScanLevel) > c.limit {
 				c.stop = true
 			}
 		}
