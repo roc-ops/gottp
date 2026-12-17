@@ -304,7 +304,12 @@
     //    a table with a header, and one with a tab in its indent of a
     //    tabIndented table; else the template, its doubts and gate 1 are
     //    those of 56 (heuristicTemplate).
-    const GENERATOR_VERSION = 'generate-core/58';
+    // 59: rows set in the table's columns that a group with no header
+    //    reads under two columns of the header above in one paragraph, and rows with empty cells a
+    //    one-record group joins with other lines (rows on both sides), are
+    //    in doubt (strayDoubts, sparseDoubts) (#966, #923). Doubts only:
+    //    the template is that of 58.
+    const GENERATOR_VERSION = 'generate-core/59';
 
     // ------------------------------------------------------------ samples
 
@@ -8880,7 +8885,7 @@
             if (i < 0) return null;
             const before = expandTabs(raw.slice(0, i));
             const start = Array.from(before).length;
-            out.push({ start, end: Array.from(expandTabs(raw.slice(0, i + c.length))).length });
+            out.push({ start, end: Array.from(expandTabs(raw.slice(0, i + c.length))).length, rs: i, re: i + c.length });
             cur = i + c.length;
         }
         return out;
@@ -9017,6 +9022,269 @@
             }
             ts.forEach(tl => ctx.doubts.push({ L, g: groupOf.get(tl) }));
         }));
+    }
+
+    /**
+     * strayDoubts puts in doubt the rows a group with no header of its
+     * own reads with one variable under two columns of the header line
+     * nearest above them (#966): rows past a blank line or a "Page 2"
+     * line under a table's header, read as a table of their own. Such a
+     * table's lines read by order, not position, so a row that leaves a
+     * middle cell empty ("e25  59         233086" under "Interface  Port
+     * Cost  Vlan") reads its Vlan value as the Cost its other rows hold
+     * there, with gate 1 passing. Each value is placed under the header
+     * by position alone (columnPass, ADR 0007): a value under no single
+     * column of it leaves the row out of the check, so a table of another
+     * layout under the header is never put in doubt by it; nor is a row
+     * under a header of words one space apart, nor a row not set in the
+     * table's columns (its values one space apart, "Gi0/1 abcdefg upxx"
+     * under "Port  Vlan  Status  Errors", #966 round 13; or a value that
+     * neither starts nor ends where a word of two of the table's rows
+     * above it does, or of its one row: a table with no header sized to
+     * its own content, #966 round 14). A value that sits under the
+     * column after the one next to the column of the value before it,
+     * where that value ends less than two columns short of the next
+     * column's header start, or that sits past the next column with one
+     * raw tab between the two (one field break, never an empty cell), may
+     * have been pushed one column right by a cell too
+     * wide for its column; by positions alone it is laid out like a row
+     * with an empty cell, so it and the values after it are not counted
+     * (#966 rounds 15 and 16). The columns are
+     * counted block by block (one paragraph of one sample, a line not set
+     * in columns, "Page 2", ending a block as a blank line does, #966
+     * round 16): one variable under one column
+     * in every row of a block is a reading by position, and is left as it
+     * was, even where it sits under another column in another sample or
+     * paragraph.
+     */
+    function strayDoubts(ctx, groups, all) {
+        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
+        const heads = [];
+        const walk = gs => gs.forEach(g => {
+            if (g.pin && g.pin.heads) {
+                const hs = [...new Set([...g.pin.heads.values()].filter(h => h && validHeader(h)))];
+                // (A header set in columns, two words two or more spaces
+                // apart: "Stateful Obj xmit xerr rcv rerr", words one space
+                // apart over "VPN IKE upd 15 0 0 0", lines up nothing by
+                // position, and its rows are read as before.)
+                const spaced = H => { const ts = tokensOf(expandTabs(H.raw)); return ts.some((t, k) => k > 0 && t.start - ts[k - 1].end >= 2); };
+                if (hs.length >= 2) (g.pin.headers || []).forEach(H => H && H.raw !== undefined && spaced(H) && heads.push({ H, hs }));
+            }
+            walk(g.children || []);
+        });
+        walk(groups);
+        if (!heads.length) return;
+        const nearest = L => {
+            let best = null;
+            heads.forEach(x => {
+                if (x.H.sample === L.sample && x.H.index < L.index && (!best || x.H.index > best.H.index)) best = x;
+            });
+            return best;
+        };
+        // (The rows of the tables, per sample: a stray row is set in
+        // columns only where each of its values starts or ends where a
+        // word of the rows of the table above it does, #966 rounds 13
+        // and 14.)
+        const pinned = new Map();
+        dataEntries(groups).forEach(({ tl, g }) => {
+            if (tl.pipe || !g.pin) return;
+            (tl.src || []).forEach(L => {
+                if (!L || L.raw === undefined) return;
+                if (!pinned.has(L.sample)) pinned.set(L.sample, new Set());
+                pinned.get(L.sample).add(L);
+            });
+        });
+        const tableEdges = (L, H) => {
+            const n = new Map();
+            let rows = 0;
+            (pinned.get(L.sample) || new Set()).forEach(R => {
+                if (!(R.index > H.index && R.index < L.index)) return;
+                rows++;
+                new Set(tokensOf(expandTabs(R.raw)).flatMap(t => ['s' + t.start, 'e' + t.end])).forEach(e => n.set(e, (n.get(e) || 0) + 1));
+            });
+            // (An edge two of the table's rows share, or the one row's: a
+            // column's edge, not one word pushed out of line by a wide
+            // cell, which values two to five spaces apart hit by chance.)
+            const need = Math.min(2, rows);
+            return new Set([...n].filter(([, c]) => c >= need).map(([e]) => e));
+        };
+        // (A block: the lines of one paragraph of one sample. A table
+        // with no header sized to its own content sits at other places
+        // in each sample and each paragraph, so one variable is counted
+        // under the header's columns block by block, #966 round 14.)
+        // (A line not set in columns, no two of its words two or more
+        // spaces apart, ends a block as a blank line does: "Page 2"
+        // between two such tables, each sized to its own content, lays
+        // them out as one table with empty cells, #966 round 16.)
+        const inColumns = x => {
+            if (x.raw === undefined) return true;
+            const ts = tokensOf(expandTabs(x.raw));
+            return ts.some((t, k) => k > 0 && t.start - ts[k - 1].end >= 2);
+        };
+        const paraOf = new Map();
+        all.forEach(lines => {
+            let p = 0;
+            lines.forEach(x => {
+                if (x.kind === 'blank') { p++; return; }
+                const sep = !inColumns(x);
+                if (sep) p++;
+                paraOf.set(x, p);
+                if (sep) p++;
+            });
+        });
+        const seen = new Map();
+        dataEntries(groups).forEach(({ tl, g }) => {
+            if (g.pin || tl.pipe || tl.startIndicator) return;
+            const vars = tl.parts.filter(isVar);
+            if (vars.length < 2) return;
+            (tl.src || []).forEach(L => {
+                if (!L || L.raw === undefined || !bySample.has(L.sample)) return;
+                const at = nearest(L);
+                if (!at) return;
+                const cells = headerCellsOf(at.H.raw, at.hs);
+                if (!cells || cells === 'ambiguous') return;
+                const order = [...cells.named.values()].sort((a, b) => a.start - b.start);
+                const caps = simMatch(tl, L.raw);
+                if (!caps) return;
+                const spans = captureSpans(tl, L.raw, caps);
+                if (!spans) return;
+                const under = spans.map(v => {
+                    if (!v) return null;
+                    const js = order.map((c, j) => (overlap(v, c) > 0 ? j : -1)).filter(j => j >= 0);
+                    return js.length === 1 && cells.others.every(c => overlap(v, c) === 0) ? js[0] : -1;
+                });
+                if (under.some(j => j === -1)) return;
+                // (A row set in the table's columns: its values two or
+                // more spaces apart, each starting or ending at an edge
+                // of the table above it (where a word of two of its rows
+                // starts or ends, or of its one row). Words one space
+                // apart, "Gi0/1 abcdefg upxx" under "Port  Vlan  Status
+                // Errors", and a block that lines up only with itself or
+                // with nothing, are read in order, and are left as they
+                // were, #966 rounds 13 and 14.)
+                const at2 = spans.filter(Boolean);
+                if (at2.some((v, k) => k > 0 && v.start - at2[k - 1].end < 2)) return;
+                const block = L.sample + '\u0000' + paraOf.get(L);
+                const edges = tableEdges(L, at.H);
+                if (!at2.every(v => edges.has('s' + v.start) || edges.has('e' + v.end))) return;
+                // (A value that sits under the column after the one next
+                // to the column of the value before it, where that value
+                // ends less than two columns short of the next column's
+                // header start (no room for the two-space gap that sets
+                // cells apart), or that sits past the next column with one
+                // raw tab between the two (one field break, never an empty
+                // cell): a cell too wide for its column may have pushed it
+                // and every value after it one column right ("Te1/0/48<TAB>LACP<TAB>up"
+                // or "Te1/0/48        LACP    up" under "Mode  Speed  MTU
+                // Errors" puts LACP under MTU). By positions alone that row
+                // is laid out exactly like a row with an empty cell, so
+                // those values are left out of the count, #966 rounds 15
+                // and 16.)
+                let pushed = -1;
+                for (let k = 1, j = 0; k < spans.length && pushed < 0; k++) {
+                    if (!spans[k]) continue;
+                    const prev = spans[j];
+                    if (prev && under[j] !== null && under[k] > under[j] + 1 && ((under[k] === under[j] + 2 && prev.end > order[under[j] + 1].start - 2) || L.raw.slice(prev.re, spans[k].rs) === '\t')) pushed = k;
+                    j = k;
+                }
+                vars.forEach((p, k) => {
+                    if (under[k] === null || (pushed >= 0 && k >= pushed)) return;
+                    if (!seen.has(g)) seen.set(g, new Map());
+                    if (!seen.get(g).has(block)) seen.get(g).set(block, new Map());
+                    const per = seen.get(g).get(block);
+                    if (!per.has(p.name)) per.set(p.name, new Map());
+                    const cols = per.get(p.name);
+                    if (!cols.has(under[k])) cols.set(under[k], []);
+                    cols.get(under[k]).push(L);
+                });
+            });
+        });
+        seen.forEach((blocks, g) => blocks.forEach(per => per.forEach(cols => {
+            if (cols.size < 2) return;
+            cols.forEach(Ls => Ls.forEach(L => ctx.doubts.push({ L, g })));
+        })));
+    }
+
+    /**
+     * sparseDoubts puts in doubt a row of a table read into a group of one
+     * record (#966): a line no list group's line reads, read by a line of
+     * a group of one record with two lines or more, whose nearest line
+     * above or below, past blank lines only, is a row of a list group with
+     * rows of that line both above and below it in the sample (no line
+     * with as many words as its rows between), set in columns (each row
+     * has two words two or more spaces apart), and whose
+     * words sit at that table's columns, in order, each starting or ending
+     * where a word of that column does in its rows (the first at the first
+     * column's start), with fewer words than its rows have. (A title, a
+     * prompt or a footer, "sw1#", "3" or "Total5", stands before a table's
+     * first row or after its last, with rows on one side only, #923 item
+     * 5, and is left as it was, even right under the last row: a last row
+     * with empty cells is laid out the same, and is read as before,
+     * #966 round 13.)
+     * It is a row with empty cells ("xxPo9/900" under "Flaps  Status  Type" over rows of three
+     * cells, "o6/13          4" between "/0/12  tun  13" and "/0/14  lag
+     * 85"), and a group of one record joins it with lines that are no part
+     * of it ("Page 2", another such row) with gate 1 passing. By positions
+     * and adjacency alone, with tabs at 8-column stops.
+     */
+    function sparseDoubts(ctx, groups, all) {
+        const rowsTls = dataEntries(groups).filter(({ tl, g }) => g.list && !tl.pipe && tl.parts.filter(isVar).length >= 2);
+        if (!rowsTls.length) return;
+        const isBlank = x => !x || x.kind === 'blank' || !x.raw || !x.raw.trim();
+        // (Only a line a group of one record reads together with lines of
+        // its own: a one-word row read as a value record on its own, or by
+        // a list of such, is a record of its own, #923 item 5, and is left
+        // as it was.)
+        const joined = dataEntries(groups).filter(({ g }) => !g.list && g.lines.length >= 2);
+        if (!joined.length) return;
+        all.forEach(lines => {
+            const readBy = lines.map(L => (isBlank(L) ? null : rowsTls.find(({ tl }) => simMatch(tl, L.raw)) || null));
+            lines.forEach((L, i) => {
+                if (readBy[i] || isBlank(L) || !L.tokens || !L.tokens.length) return;
+                if (!joined.some(({ tl }) => simMatch(tl, L.raw))) return;
+                const near = new Set([-1, 1].map(d => {
+                    let j = i + d;
+                    while (j >= 0 && j < lines.length && isBlank(lines[j])) j += d;
+                    return j >= 0 && j < lines.length ? readBy[j] : null;
+                }).filter(Boolean));
+                const toks = tokensOf(expandTabs(L.raw));
+                const hit = [...near].some(({ tl }) => {
+                    const n = tl.parts.filter(isVar).length;
+                    if (toks.length >= n) return false;
+                    const rowAt = lines.map((x, k) => !!readBy[k] && readBy[k].tl === tl);
+                    // (Rows of that line on both sides of it, with no line
+                    // as wide as a row between, a header copy over the next
+                    // table's rows, "Accounting Servers" over "Idx  Type
+                    // ...": a title between two tables is no row of either.)
+                    const side = d => {
+                        for (let k = i + d; k >= 0 && k < lines.length; k += d) {
+                            if (rowAt[k]) return true;
+                            if (!isBlank(lines[k]) && tokensOf(expandTabs(lines[k].raw)).length >= n) return false;
+                        }
+                        return false;
+                    };
+                    // (Rows on both sides only: a line right after a
+                    // table's last row, "sw1#" or "3" before the sample's
+                    // end or a blank line, is laid out as a last row with
+                    // empty cells is, and is left as it was, #966 round
+                    // 13.)
+                    if (!side(-1) || !side(1)) return false;
+                    const rowToks = lines.filter((x, k) => rowAt[k]).map(x => tokensOf(expandTabs(x.raw)));
+                    if (!rowToks.every(ts => ts.length === n) || toks[0].start !== rowToks[0][0].start) return false;
+                    // (A table set in columns: each row has two words two
+                    // or more spaces apart. Lines of words one space apart,
+                    // "132 GigabitEthernet/IEEE 802.3 interface(s)" over
+                    // "72 TenGigE", are prose, read as before.)
+                    if (!rowToks.every(ts => ts.some((t, k) => k > 0 && t.start - ts[k - 1].end >= 2))) return false;
+                    let j = 0;
+                    return toks.every(t => {
+                        while (j < n && !rowToks.some(ts => ts[j].start === t.start || ts[j].end === t.end)) j++;
+                        return j++ < n;
+                    });
+                });
+                if (hit) ctx.doubts.push({ L, g: [...near][0].g });
+            });
+        });
     }
 
     function pinColumns(ctx, groups, all) {
@@ -13766,6 +14034,19 @@
                 built.tables = addLookups(built.ctx, built.groups, built.all);
                 pinColumns(built.ctx, built.groups, built.all);
                 headerDoubts(built.ctx, built.groups, built.all);
+                // (The doubt passes after the build read with their own
+                // steps: running out in them leaves the template as built,
+                // with the doubts found so far, #966.)
+                const spent = budget.steps;
+                budget.steps = 0;
+                try {
+                    strayDoubts(built.ctx, built.groups, built.all);
+                    sparseDoubts(built.ctx, built.groups, built.all);
+                } catch (err) {
+                    if (!(err instanceof BudgetExceeded)) throw err;
+                } finally {
+                    budget.steps = spent;
+                }
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
                 // Out of simulation steps: the same structure, built with
