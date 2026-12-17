@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/keyorder"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dop251/goja"
@@ -147,9 +148,6 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 
 	// A new VM for each call: nothing is shared between calls or parses.
 	vm := goja.New()
-	if limits.MaxDepth > 0 {
-		vm.SetMaxCallStackSize(int(limits.MaxDepth))
-	}
 	// stops is the memory checks' (jsMemChecks): hit is a limit their
 	// joins hit, which fails the call even if the script caught it, and
 	// interrupt stops the call through the joins running.
@@ -162,8 +160,30 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		}
 		stops = s
 	}
+	// The call depth is set once the checks are in: their own setup
+	// takes a few calls, and with a MaxDepth under about 10 it overflowed
+	// the stack, a call that failed with no message at all (#952 review
+	// r952o S2).
+	if limits.MaxDepth > 0 {
+		vm.SetMaxCallStackSize(int(limits.MaxDepth))
+	}
+	// The timers and the context reach the VM through ref, which the
+	// call clears as it ends: a stopped timer stays in the runtime's
+	// timer heap until that is next tidied, and its function held the
+	// VM, so all the call made stayed live through the next collection,
+	// where a later call's ParseAlloc check took it for its own (#952
+	// round 17).
+	ref := &atomic.Pointer[jsCallRef]{}
+	ref.Store(&jsCallRef{vm, stops})
+	defer ref.Store(nil)
+	defer stops.done()
+	interrupt := func(err error) {
+		if r := ref.Load(); r != nil {
+			r.stops.interrupt(r.vm, err)
+		}
+	}
 	if limits.Timeout > 0 {
-		timer := time.AfterFunc(limits.Timeout, func() { stops.interrupt(vm, timeoutError(limits.Timeout)) })
+		timer := time.AfterFunc(limits.Timeout, func() { interrupt(timeoutError(limits.Timeout)) })
 		defer timer.Stop()
 	}
 	// The parse's context stops the call too (#363).
@@ -171,7 +191,7 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
 	if b.live() {
-		stop := context.AfterFunc(b.ctx, func() { stops.interrupt(vm, b.Err()) })
+		stop := context.AfterFunc(b.ctx, func() { interrupt(b.Err()) })
 		defer stop()
 	}
 	limitErr := func(err error) error {

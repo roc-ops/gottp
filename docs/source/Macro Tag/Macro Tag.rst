@@ -516,7 +516,8 @@ out of a recursion through a built-in (a ``toString`` that calls ``String`` on
 itself, a ``sort`` comparator) takes time that grows with the square of the
 depth, about 0.25 s at 3,000 and 2.5 s at 10,000, so the limit is no higher. With
 ``ParseAlloc`` off too, the Sandbox's JavaScript checks still run, with no
-budget, so its limit of 1,000 arrays joined inside each other still holds:
+budget (and cost what they do with one, about 0.3 ms a JavaScript macro call),
+so its limit of 1,000 arrays joined inside each other still holds:
 an array nested deeper, which goja's own joins, fails loudly with
 ``Sandbox``, so an array that holds itself fails well within the default
 ``Timeout``. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred

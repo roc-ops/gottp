@@ -59,6 +59,14 @@ const Confirm = 2 * Tick
 // limit. Such an error also matches sandbox.ErrDisallowed.
 var ErrLimit = errors.New("memory limit")
 
+// NoBudget is the ParseAlloc budget of a Sandbox's parse with
+// ParseAlloc off: none in practice (the Meter adds an eighth to it), but
+// the Sandbox's checks run with it, and a value past it (a JSON.parse
+// whose estimate is a million TiB) fails on it, an error that names the
+// Sandbox's limit, not a ParseAlloc budget the parse hasn't (#952 review
+// r952o N1).
+const NoBudget = 1 << 60
+
 // Error is the error of a parse that went, or would go, over its memory
 // limit.
 type Error struct {
@@ -73,6 +81,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Alloc && e.Limit == NoBudget {
+		return fmt.Sprintf("%s, more than any value may take, the Sandbox's limit (%s, with MacroLimits.ParseAlloc off)", e.What, Size(e.Limit))
+	}
 	if e.Alloc {
 		return fmt.Sprintf("%s, more than is left of the parse's %s budget for the values its macros' built-ins make, gottp's limit (MacroLimits.ParseAlloc)", e.What, Size(e.Limit))
 	}
@@ -117,7 +128,6 @@ type Meter struct {
 	floor atomic.Int64 // used as the last rebase left it; 0 for none
 	live  atomic.Int64 // the live heap the last rebase found; 0 for none
 	churn atomic.Bool  // the last rebase found the live heap no bigger
-	bases atomic.Int64 // rebases so far (Rebases)
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -416,7 +426,6 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 		}
 		if m.used.CompareAndSwap(old, live+extra) {
 			m.floor.Store(live + extra)
-			m.bases.Add(1)
 			return true
 		}
 	}
@@ -454,18 +463,6 @@ func (m *Meter) Counted() int64 {
 		return 0
 	}
 	return m.used.Load()
-}
-
-// Rebases is how many times a rebase has set the count to the live heap
-// (0 for nil): what was counted before one is not in the count after it,
-// so a caller that counted a value and then asks Fits of more of it
-// (a join's held text, then its result) may leave out its own count
-// only while this is unchanged.
-func (m *Meter) Rebases() int64 {
-	if m == nil {
-		return 0
-	}
-	return m.bases.Load()
 }
 
 // Fits is Check without the charge: it returns the error of a value of n

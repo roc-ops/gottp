@@ -212,7 +212,7 @@ func (s *ParseShared) init(ctx context.Context, l macro.Limits) {
 		if l.ParseAlloc > 0 || l.ParseMemory > 0 || l.Sandbox {
 			alloc := l.ParseAlloc
 			if alloc <= 0 && l.Sandbox {
-				alloc = 1 << 60 // none in practice; the Meter adds an eighth
+				alloc = memlimit.NoBudget
 			}
 			cancel := s.cancel
 			meter = memlimit.Start(alloc, l.ParseMemory, func(err error) { cancel(err) })

@@ -298,6 +298,53 @@ interface {{ intf }}
 	}
 }
 
+// TestMacroLimitsSandboxJoinCatchLoop: a loop inside a join that
+// catches the stop and joins again is stopped by the time limits all
+// the same: each join it started pushed the stop's backup interrupt
+// back, so the macro's Timeout was ignored (the parse ran to
+// ParseTimeout) and with ParseTimeout off it never ended (#952 review
+// r952o M1). Each row runs under a hard bound so a regression fails
+// instead of hanging.
+func TestMacroLimitsSandboxJoinCatchLoop(t *testing.T) {
+	ct := compileT(t, jsMacro("data.j = [1, {toString: function () { for (;;) { try { [1].join() } catch (e) {} } }}].join();")+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: true})
+	for _, tc := range []struct {
+		name  string
+		l     *gottp.MacroLimits
+		want  string
+		bound time.Duration
+	}{
+		{"defaults", nil, "macro ran for 2s", 6 * time.Second},
+		{"parse timeout off", &gottp.MacroLimits{ParseTimeout: -1}, "macro ran for 2s", 6 * time.Second},
+		// Timeout off: the parse's time limit stops it (3 s here, not the
+		// default 30 s, to keep the test short; it is the same stop).
+		{"timeout off", &gottp.MacroLimits{Timeout: -1, ParseTimeout: 3 * time.Second}, "parse ran for 3s", 7 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bound := tc.bound
+			if raceEnabled {
+				bound *= 2
+			}
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() {
+				_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, &gottp.ParseOptions{MacroLimits: tc.l})
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, gottp.ErrMacroLimit) || !strings.Contains(fmt.Sprint(err), tc.want) {
+					t.Errorf("error %v, want %q", err, tc.want)
+				}
+				if d := time.Since(start); d > bound {
+					t.Errorf("took %s, want at most %s", d, bound)
+				}
+			case <-time.After(bound):
+				t.Fatalf("still running after %s", bound) // the parse goroutine is left running
+			}
+		})
+	}
+}
+
 // TestMacroLimitsSandboxDepthOff: with Sandbox, a recursion through a
 // built-in fails on the Sandbox's own call-depth limit (or its join limit) when MaxDepth is
 // off or above it, quickly, where it ended the process (a Go stack
@@ -349,6 +396,55 @@ func TestMacroLimitsSandboxDepthOff(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestMacroLimitsSandboxLimitNames: with Sandbox, an error names the
+// limit that fired (#952 review r952o): a MaxDepth under about 10 (the
+// Sandbox's own setup took the calls, and the call failed with no
+// message at all, S2), a MaxDepth the Sandbox lowered to its own (N2),
+// and a value past the Sandbox's limit with ParseAlloc off (it named a
+// ParseAlloc budget of 1048576 TiB, N1).
+func TestMacroLimitsSandboxLimitNames(t *testing.T) {
+	const recurse = "function f(n) { return f(n + 1) + 1; } data.j = f(0);"
+	for _, tc := range []struct {
+		name, body string
+		l          *gottp.MacroLimits
+		want       string // "" for no error
+	}{
+		// The Sandbox's join is a JavaScript call, goja's a Go one: at
+		// MaxDepth 1 the macro's own call leaves it no room.
+		{"join at MaxDepth 1", "data.j = [1, [2]].join();", &gottp.MacroLimits{MaxDepth: 1},
+			"RecursionError: maximum recursion depth exceeded (gottp's limit: 1 nested calls, MacroLimits.MaxDepth)"},
+		{"join at MaxDepth 5", "data.j = [1, [2]].join();", &gottp.MacroLimits{MaxDepth: 5}, ""},
+		{"recursion at MaxDepth 5", recurse, &gottp.MacroLimits{MaxDepth: 5},
+			"RecursionError: maximum recursion depth exceeded (gottp's limit: 5 nested calls, MacroLimits.MaxDepth)"},
+		{"MaxDepth lowered", recurse, &gottp.MacroLimits{MaxDepth: 5000},
+			"(the Sandbox's limit: 3000 nested calls; MacroLimits.MaxDepth is set above it, and the Sandbox lowers it to 3000)"},
+		{"MaxDepth off", recurse, &gottp.MacroLimits{MaxDepth: -1},
+			"(the Sandbox's limit: 3000 nested calls, with MacroLimits.MaxDepth off or above it)"},
+		{"ParseAlloc off", "data.j = JSON.parse('['.repeat(3000000) + ']'.repeat(3000000)).length;", &gottp.MacroLimits{ParseAlloc: -1},
+			"more than any value may take, the Sandbox's limit (1048576 TiB, with MacroLimits.ParseAlloc off)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct := compileT(t, jsMacro(tc.body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: true})
+			res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, &gottp.ParseOptions{MacroLimits: tc.l})
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("error %v, want none (as without the Sandbox)", err)
+				}
+				if got := fmt.Sprint(res); !strings.Contains(got, "1,2") {
+					t.Errorf("result %s, want the join 1,2", got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+			if strings.Contains(tc.want, "the Sandbox's limit") && !errors.Is(err, gottp.ErrMacroLimit) {
+				t.Errorf("error %v isn't ErrMacroLimit", err)
+			}
+		})
 	}
 }
 

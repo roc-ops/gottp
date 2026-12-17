@@ -32,7 +32,7 @@ type Limits struct {
 	// function calls: a deeper recursion fails with Python's
 	// RecursionError. Starlark checks it every few hundred steps, so a
 	// recursion may go a little deeper before it fails. An int32, so it
-	// and the two flags after it fit where an int did: a Limits grown by a
+	// and the three flags after it fit where an int did: a Limits grown by a
 	// word grew the parse's options and each Starlark module by 16 bytes
 	// (DepthLimit converts an int).
 	MaxDepth int32
@@ -42,6 +42,10 @@ type Limits struct {
 	// SandboxMaxDepth, because MaxDepth was set off or above it
 	// (ResolveLimits): a recursion past it fails with the Sandbox's error.
 	SandboxDepth bool
+	// DepthLowered is whether SandboxDepth's cap took the place of a
+	// MaxDepth set above it (not off), which its error says (#952 review
+	// r952o N2).
+	DepthLowered bool
 	// ParseSteps is the most Starlark execution steps all the macro calls
 	// of one parse may take together (#363). JavaScript macros have no
 	// step count.
@@ -140,6 +144,7 @@ func ResolveLimits(sandbox bool, layers ...Limits) Limits {
 	if sandbox {
 		l.Sandbox = true
 		if l.MaxDepth == 0 || l.MaxDepth > SandboxMaxDepth {
+			l.DepthLowered = l.MaxDepth > SandboxMaxDepth
 			l.MaxDepth, l.SandboxDepth = SandboxMaxDepth, true
 		}
 	}
@@ -166,6 +171,7 @@ type callLimits struct {
 	Timeout      time.Duration
 	MaxDepth     int32
 	SandboxDepth bool
+	DepthLowered bool
 }
 
 // DepthLimit is a MaxDepth given as an int: one past an int32's range
@@ -182,7 +188,7 @@ func DepthLimit(n int) int32 {
 
 // callLimits are l's per-call limits.
 func (l Limits) callLimits() callLimits {
-	return callLimits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, SandboxDepth: l.SandboxDepth}
+	return callLimits{MaxSteps: l.MaxSteps, Timeout: l.Timeout, MaxDepth: l.MaxDepth, SandboxDepth: l.SandboxDepth, DepthLowered: l.DepthLowered}
 }
 
 // ParseBudget is what one parse's macro calls share (#363): the parse's
@@ -347,6 +353,9 @@ func depthError(n int) error {
 // depthError is l's error of a recursion past MaxDepth: the Sandbox's
 // own when MaxDepth is its cap (SandboxDepth).
 func (l callLimits) depthError() error {
+	if l.DepthLowered {
+		return &capError{fmt.Sprintf("%v (the Sandbox's limit: %d nested calls; MacroLimits.MaxDepth is set above it, and the Sandbox lowers it to %d)", ErrRecursion, l.MaxDepth, l.MaxDepth)}
+	}
 	if l.SandboxDepth {
 		return &capError{fmt.Sprintf("%v (the Sandbox's limit: %d nested calls, with MacroLimits.MaxDepth off or above it)", ErrRecursion, l.MaxDepth)}
 	}

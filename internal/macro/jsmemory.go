@@ -29,7 +29,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, rebases) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -717,22 +717,39 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// The functions joinItems declares are outside its try: goja
 	// compiled one declared inside it wrongly (a Go panic, index out of
 	// range, on the first join).
-	var held = 0, hchk = 0, lvl = 2048;
+	//
+	// Each item read costs a part's slot (elem, held while its level
+	// is) and the garbage its read and conversion make (jgarb, counted
+	// as it is made, so the Meter collects it near the budget), and
+	// each level lvl held and jlgarb garbage: measured on goja, about
+	// 180 to 330 bytes an item past goja's own join and 13 KB a level
+	// (7.5 KB of it live); a level only charged its text, so a deep
+	// join of empty items (an array of 4096 nulls inside itself) held
+	// 12 times a 64 MiB budget uncounted (#952 review r952o M2).
+	var held = 0, hchk = 0, lvl = 8192, jgarb = 256, jlgarb = 6144;
 	function hold(d, what) {
 		held += d;
-		if (held - hchk >= small) { var c = held - hchk; hchk = held; steps(c, what); }
+		for (; held - hchk >= small; hchk += small) check(small, what);
 	}
 	function unhold(d) { held -= d; if (hchk > held) hchk = held; }
+	// garb counts garbage the joins make, a small at a time (a check
+	// of less than small counts nothing).
+	var gacc = 0;
+	function garb(d, what) {
+		gacc += d;
+		for (; gacc >= small; gacc -= small) check(small, what);
+	}
 	function joinItems(o, l, sep, conv, what) {
-		var cr = -1, ch = 0, b0 = 0, s0, chunks, parts, n, seen, w, w0;
+		var cr = -1, ch = 0, s0, chunks, parts, n, nc = 0, seen, w, w0, c = 0, cg = 0;
 		// grow counts the text read so far (held): every small's worth
 		// of it, not every 65536 parts (20000 items whose texts were 30000
 		// chars each grew 9.8 times a 64 MiB budget before the first
 		// check: #952 review r952j S2), and before an item that may join
 		// again (an object) is converted.
 		function grow() {
-			var f = est(lvl + 3 * n * w);
+			var f = est(lvl + n * w + elem * parts.length);
 			if (f > ch) { var d = f - ch; ch = f; hold(d, what); }
+			if (c > cg) { garb(est((c - cg) * jgarb), what); cg = c; }
 		}
 		// make: the text read so far, which the join is about to make
 		// (a chunk, the result, as goja's join grows it: three times),
@@ -745,20 +762,29 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		// a Float64Array's join of 1e6 items was counted twice and
 		// failed a 64 MiB budget it fits in.
 		function make() {
-			var f = est(3 * n * w);
-			if (rebases() === b0) f -= ch - est(lvl);
+			var f = est(n * w);
 			if (f >= small) fits(f, what);
+		}
+		// glue joins list, whose text is k chars, as goja's join would,
+		// in a string sized once (Go: jsGlue). Its size is counted by one
+		// check just before it is made, so that a rebase the check makes
+		// counts it on top of the live heap.
+		function glue(list, k) {
+			var f = est(k * w);
+			if (f >= small) check(f, what);
+			return apply(w === 2 ? glue2 : glue1, sep, list);
 		}
 		// Each loop below adds an item's text t by the same lines, not a
 		// call: a call an item added a fifth to a join's time (#952 r13b).
 		function more() {
-			if (n * w - seen >= small) {
-				seen = n * w;
+			if (n * w + jgarb * c - seen >= small) {
+				seen = n * w + jgarb * c;
 				grow();
 				make();
 			}
 			if (parts.length >= 65536) {
-				chunks[chunks.length] = apply(arrJoin, parts, [sep]);
+				chunks[chunks.length] = glue(parts, n - nc);
+				nc = n;
 				parts = fresh();
 			}
 		}
@@ -768,12 +794,13 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			if (r <= 0) return;
 			parts[parts.length] = r > 1 ? (w0 === 1 ? apply(strRepeat, sep, [r - 1]) : rep(sep, r - 1)) : "";
 			n += r * sep.length;
+			c++;
 			more();
 		}
 		try {
-			b0 = rebases();
 			ch = est(lvl);
 			hold(ch, what);
+			garb(est(jlgarb), what);
 			// A text with a char past ASCII is UTF-16, two bytes a char: the
 			// result is when its separator or any item is (w, #952 review
 			// r952k S1).
@@ -803,8 +830,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 					t = v == null ? "" : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
+					c++;
 					if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
-					if (n * w - seen >= small || parts.length >= 65536) more();
+					if (n * w + jgarb * c - seen >= small || parts.length >= 65536) more();
 				}]);
 				holes(l - last - 1);
 			} else {
@@ -815,14 +843,15 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 					t = v == null ? "" : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
+					c++;
 					if (w === 1 && typeof v !== "number" && t.length > 0 && width(t) === 2) { w = 2; seen = 0; }
-					if (n * w - seen >= small || parts.length >= 65536) more();
+					if (n * w + jgarb * c - seen >= small || parts.length >= 65536) more();
 				}
 			}
 			grow();
 			make();
-			if (parts.length > 0 || chunks.length === 0) chunks[chunks.length] = apply(arrJoin, parts, [sep]);
-			var r = chunks.length === 1 ? chunks[0] : apply(arrJoin, chunks, [sep]);
+			if (parts.length > 0 || chunks.length === 0) chunks[chunks.length] = glue(parts, n - nc);
+			var r = chunks.length === 1 ? chunks[0] : glue(chunks, n);
 			back(r, spent - s0, what, built);
 			return r;
 		} finally {
@@ -1706,11 +1735,26 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	var stopping atomic.Pointer[error]
 	var inJoin atomic.Bool
 	var backup atomic.Pointer[time.Timer]
-	// stopped: a join has seen the stop; the interrupt waits while the
-	// joins go on getting back out of their levels.
+	// The backup reaches the VM through vmRef, which done clears: a
+	// stopped timer's function stays reachable for a while, and the VM
+	// with it (jsCallRef).
+	var vmRef atomic.Pointer[goja.Runtime]
+	vmRef.Store(vm)
+	var stoppedAt atomic.Int64
+	// stopped: a join has ended a level since the stop; the interrupt
+	// waits while the joins go on getting back out of their levels, up to
+	// jsStopGraceMax from the stop. A join started since the stop is new
+	// work, not the way back out, and doesn't put it off: a loop that
+	// caught the stop and joined again pushed it back for ever, so the
+	// call ran past its time limits, or never ended with ParseTimeout
+	// off (#952 review r952o M1).
 	stopped := func() {
-		if t := backup.Load(); t != nil {
-			t.Reset(jsStopGrace)
+		t := backup.Load()
+		if t == nil {
+			return
+		}
+		if left := time.Duration(stoppedAt.Load() + int64(jsStopGraceMax) - time.Now().UnixNano()); left > 0 {
+			t.Reset(min(jsStopGrace, left))
 		}
 	}
 	// raise throws pending, one error object for every level it passes
@@ -1790,7 +1834,6 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		// enter(n): a join starts (see jsFrames for n and what it returns).
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			if s := stopping.Load(); s != nil {
-				stopped()
 				fail(*s)
 			}
 			if depth >= JSJoinNest {
@@ -1835,18 +1878,27 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}
 			panic(vm.NewTypeError("Property 'toLocaleString' of object %s is not a function", v))
 		}),
-		// rebases is the Meter's count of rebases (joinItems' make).
-		vm.ToValue(func(goja.FunctionCall) goja.Value { return vm.ToValue(m.Rebases()) }))
+		vm.ToValue(jsGlue(false)), vm.ToValue(jsGlue(true)))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
 			// The joins stop it as they start or end a level; a macro's
 			// own code running long inside one (a toString's loop) is
 			// interrupted all the same, once no join has started or
 			// ended for jsStopGrace.
-			backup.Store(time.AfterFunc(jsStopGrace, func() { vm.Interrupt(err) }))
+			stoppedAt.Store(time.Now().UnixNano())
+			backup.Store(time.AfterFunc(jsStopGrace, func() {
+				if v := vmRef.Load(); v != nil {
+					v.Interrupt(err)
+				}
+			}))
 			return
 		}
 		vm.Interrupt(err)
+	}, free: func() {
+		if t := backup.Load(); t != nil {
+			t.Stop()
+		}
+		vmRef.Store(nil)
 	}}, err
 }
 
@@ -1863,6 +1915,22 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 type jsStops struct {
 	hit  func() error
 	stop func(error)
+	free func()
+}
+
+// done stops the backup interrupt stop may have set, and lets go of the
+// VM, as the call ends; nothing for a nil s.
+func (s *jsStops) done() {
+	if s != nil {
+		s.free()
+	}
+}
+
+// jsCallRef is how a call's timers and context reach its VM: through
+// one the call clears as it ends.
+type jsCallRef struct {
+	vm    *goja.Runtime
+	stops *jsStops
 }
 
 // err is the limit a join hit (hit); nil for a nil s.
@@ -1885,6 +1953,10 @@ func (s *jsStops) interrupt(vm *goja.Runtime, err error) {
 // jsStopGrace is how long jsStops.stop leaves the joins running to stop
 // the call before it interrupts it.
 const jsStopGrace = 250 * time.Millisecond
+
+// jsStopGraceMax is the longest the joins are left to stop the call,
+// from the stop, however many levels they go on ending.
+const jsStopGraceMax = 4 * jsStopGrace
 
 // jsStackLayout is where goja keeps a Runtime's call stack and its
 // limit (vm.callStack, vm.maxCallStackSize), its value stack
@@ -2049,6 +2121,49 @@ func (f *jsFrames) leave(given int64) {
 	}
 	v := reflect.ValueOf(f.vm).Elem().Field(l.vm).Elem()
 	f.vm.SetMaxCallStackSize(int(v.Field(l.max).Int() - given))
+}
+
+// jsGlue is the Sandbox join's last step (glue1, glue2): the call's
+// arguments, each a string, joined by its this, the separator, as
+// goja's join joins them, but in a string sized once, which the prelude
+// counted just before. goja's join grows its buffer as it goes, and
+// made about five times the result's bytes, garbage the count missed:
+// a join inside a join went past its budget by a quarter (#952 review
+// r952o M2). unicode is the prelude's word that a text is past ASCII,
+// so the string is made as UTF-16 from the start.
+func jsGlue(unicode bool) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		sep := jsString(call.This)
+		var b goja.StringBuilder
+		if len(call.Arguments) == 0 {
+			return b.String()
+		}
+		n := sep.Length() * (len(call.Arguments) - 1)
+		for _, p := range call.Arguments {
+			n += jsString(p).Length()
+		}
+		if unicode {
+			b.LikelyUnicode(n)
+		} else {
+			b.Grow(n)
+		}
+		for i, p := range call.Arguments {
+			if i > 0 {
+				b.WriteString(sep)
+			}
+			b.WriteString(jsString(p))
+		}
+		return b.String()
+	}
+}
+
+// jsString is v as a goja String (each of a join's parts is one).
+func jsString(v goja.Value) goja.String {
+	if s, ok := v.(goja.String); ok {
+		return s
+	}
+	s, _ := v.ToString().(goja.String)
+	return s
 }
 
 // jsArrayLayout is where goja keeps an array's count of items that are

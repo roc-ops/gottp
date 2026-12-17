@@ -102,7 +102,10 @@ var builtinCases = []struct{ name, tmpl, mention string }{
 	{"py format width", pyMacro("    data['n'] = len('{:>800000000}'.format(1))"), "str.format"},
 	{"py percent width", pyMacro("    data['n'] = len('%800000000d' % 1)"), "%"},
 	{"py split", pyMacro("    s = ' ' * 40000000\n    data['n'] = len(s.split(' '))"), "split"},
-	{"js join", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(800).fill(s); data.n = a.join('').length;"), "join"},
+	// 1,200 MB of text: past the 1 GiB default by itself, now that the
+	// Sandbox makes a join's text once at its size (#952 review r952o M2;
+	// 800 MB failed only on goja's own join's copies).
+	{"js join", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(1200).fill(s); data.n = a.join('').length;"), "join"},
 	{"js string concat apply", jsMacro("var s = 'x'.repeat(1000000); var a = new Array(1500).fill(s); data.n = ''.concat.apply('', a).length;"), "concat"},
 	{"js replaceAll", jsMacro("var s = 'a'.repeat(6000); data.n = s.replaceAll('a', 'b'.repeat(200000)).length;"), "replaceAll"},
 	{"js replace regexp", jsMacro("var s = 'a'.repeat(6000); data.n = s.replace(/a/g, 'b'.repeat(200000)).length;"), "replace"},
@@ -238,10 +241,13 @@ func TestParseAllocFlatPieces(t *testing.T) {
 // array inside an array, or one inside itself) counts each level's text
 // so far as it grows: each level held its text uncounted until it ended,
 // so 40 levels kept 4.2 times a 64 MiB budget and peaked at 7.4 times
-// (#952 review r952n M1). What the script keeps stays within the budget
-// and an eighth, and failing, the peak within twice the budget, as for
-// flat's pieces (TestParseAllocFlatPieces); a nesting that fits gives its
-// text.
+// (#952 review r952n M1), and an array of 4,096 nulls inside itself
+// reached 780 MB on a 64 MiB budget (#952 review r952o M2: each level's
+// slots and overhead went uncounted). What the script keeps stays within the budget
+// and an eighth, and failing, the peak within a quarter over it (most
+// rows peak within an eighth; the arrays inside each other are made by
+// slice and push, which the join doesn't see); a nesting that fits gives
+// its text.
 func TestParseAllocJoinNested(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -258,6 +264,7 @@ func TestParseAllocJoinNested(t *testing.T) {
 		{"re-entry, 40 levels", jsMacro(reentry("'x'.repeat(100)", 40)), 0},
 		{"re-entry past ASCII, 40 levels", jsMacro(reentry("'\u20ac'.repeat(100)", 40)), 0},
 		{"inside itself", jsMacro("var a = new Array(65536).fill('x'.repeat(100)); a.push(a); data.n = a.join().length;"), 0},
+		{"inside itself, empty items", jsMacro("var a = new Array(4096).fill(null); a.push(a); data.n = a.join('').length;"), 0},
 		{"inside each other, 40 arrays", jsMacro("var s = 'x'.repeat(100), b = new Array(65536).fill(s), cur = 'end'; for (var k = 0; k < 40; k++) { var n = b.slice(); n.push(cur); cur = n; } data.n = cur.join().length;"), 0},
 		{"re-entry that fits", jsMacro(reentry("'x'", 3)), 4*65536*2 + 1},
 	} {
@@ -274,10 +281,35 @@ func TestParseAllocJoinNested(t *testing.T) {
 			if max := budget + budget/8; kept > max {
 				t.Errorf("the heap kept %d MiB, past %d MiB", kept>>20, max>>20)
 			}
-			if max := 2 * budget; grew > max {
+			if max := budget + budget/4; grew > max {
 				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
 			}
 		})
+	}
+}
+
+// A macro call that ends lets go of all it made: a time limit's timer,
+// stopped, stays in the runtime's timer heap until that is next tidied,
+// and its function held the call's VM, so up to 61 MiB of a failed
+// parse's values were still live after the next collection, where a
+// later parse's ParseAlloc check counted them as its own and failed a
+// valid row (#952 round 17).
+func TestParseAllocCallLetsGo(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: 64 << 20, Timeout: 30 * time.Second, ParseTimeout: time.Minute}}
+	tmpl := jsMacro("var s = 'x'.repeat(100), b = new Array(65536).fill(s), cur = 'end'; for (var k = 0; k < 40; k++) { var n = b.slice(); n.push(cur); cur = n; } data.n = cur.join().length;")
+	runtime.GC()
+	base := heapLive()
+	for i := 0; i < 6; i++ {
+		if _, err := parsePeak(t, tmpl, limit); !errors.Is(err, gottp.ErrMemoryLimit) {
+			t.Fatalf("error %v, want ErrMemoryLimit", err)
+		}
+		runtime.GC()
+		if live := int64(heapLive()) - int64(base); live > 8<<20 {
+			t.Fatalf("parse %d: %d MiB still live after a collection", i, live>>20)
+		}
 	}
 }
 
