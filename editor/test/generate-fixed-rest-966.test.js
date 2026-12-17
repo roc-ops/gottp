@@ -977,3 +977,50 @@ for (const [name, texts] of Object.entries(R15_BLOCKS)) {
         }
     }));
 }
+
+// --- #966 round 16 (owner: ambiguous stays quiet) ---
+// A value that ends less than two columns short of the next column's header
+// start leaves no room for the two-space gap that sets cells apart, so a value
+// after it that skips a column is laid out exactly like a row with an empty
+// cell. By positions alone the two can't be told apart: those values are left
+// out of the stray doubt's count, and these rows read as on base (the twin
+// with a real empty cell is given up, owner 2026-12-17).
+const R16_T1 = 'Mode    Speed    MTU    Errors\nGi0/1   auto     1500   0\nGi0/2   1000     9216   3\n';
+const R16_PUSH_HDR = 'Description    Flaps    Port\n';
+const R16_BLOCKS = {
+    'a space block whose name ends at the next column (r968m exp)': {
+        texts: [R15_TS + '\nPo1     LACP    up\nTe1/0/48        LACP    up\nPo2     PAgP    down\n'],
+        rows: [['Po1', 'LACP', 'up'], ['Te1/0/48', 'LACP', 'up'], ['Po2', 'PAgP', 'down']],
+    },
+    'a block snapped to the table\'s columns across a Page 2 line (r968m pg)': {
+        texts: [R16_T1 + '\nPo1     LACP     up\nPo2     PAgP     down\nPage 2\nPo11/1/1         LACP   up\nPo12/1/1         PAgP   down\n'],
+        rows: [['Po1', 'LACP', 'up'], ['Po2', 'PAgP', 'down'], ['Po11/1/1', 'LACP', 'up'], ['Po12/1/1', 'PAgP', 'down']],
+    },
+    'a snapped block with one row pushed a column (r968m ovf)': {
+        texts: [R16_T1 + '\nPo1     LACP     up\nPo11/1/1         LACP   up\nPo2     PAgP     down\n'],
+        rows: [['Po1', 'LACP', 'up'], ['Po11/1/1', 'LACP', 'up'], ['Po2', 'PAgP', 'down']],
+    },
+    'a pushed cell in a two-cell block (awm push 33 id 60)': {
+        texts: [
+            R16_PUSH_HDR + 'Gi0/18         fwd      431\nGi0/31         1871     3137\nGi0/8          3970     2621\n\nTe8/8/27xxxx   6562\nGi7/2     x490566\nCable6/8  x659798\nCable7/5  1907\n',
+            R16_PUSH_HDR + 'Gi0/8          access   1966\nGi0/45         2763     14\n\nGi1/3/38       64659\nCable4/2/70    disabled\nGi7/5xxxxxxxxxx         down\nCable1/8       connected\n',
+            R16_PUSH_HDR + 'Gi0/16         2138     3046\nGi0/35         2390     3206\n\nEth8/8         35704\nCable6/4       auto\nEth7/0xxxxxx   notconnect\nCable5/2/41    x989203\n',
+        ],
+        rows: null,
+    },
+};
+
+for (const [name, { texts, rows }] of Object.entries(R16_BLOCKS)) {
+    test(`#966 round 16: ${name}: read as base, no doubt, gate 1 passes`, withEngine(async (t, bridge) => {
+        const samples = named(texts);
+        const { tpl, r, fail } = await check(bridge, samples);
+        assert.equal(gc.positionDoubts(samples).length, 0, fail);
+        assert.ok(r.gate1.passed, fail);
+        const key = ws => JSON.stringify([...ws].sort());
+        for (const text of texts) {
+            const recs = await parse(bridge, tpl, text);
+            const want = rows || text.split('\n\n').slice(1).join('\n').split('\n').filter(l => l.trim()).map(l => l.trim().split(/\s+/));
+            for (const words of want) assert.ok(recs.some(x => key(Object.values(x).map(String).filter(Boolean)) === key(words)), `${words}\n${JSON.stringify(recs)}\n${fail}`);
+        }
+    }));
+}
