@@ -148,7 +148,11 @@ test('#916.2: the template is the one base gave; only gate 1 changes', () => {
 // under "has no authentication" with gate 1 passing. A rule on spacing
 // alone (single-spaced header and rows put the rows in doubt) caught these
 // but failed gate 1 on 134 of 2267 ntc samples that base passed, so it was
-// not kept; a follow-up issue tracks them.
+// not kept. #969 item 1: no other structural cue tells these from a
+// one-row table under a single-spaced header ("Name Status" over "alpha
+// up uplink to core"): the extra words sit under the header's last cell,
+// as words of a last value do. Position-ambiguous, so quiet (owner
+// decision 2026-12-17).
 const TOP = [
     ' Number of areas attached to this router: 1',
     '    Area 0.0.0.0 (BACKBONE)',
