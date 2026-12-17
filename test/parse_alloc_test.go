@@ -316,12 +316,23 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"valueOf objects", 64 << 20, self(16384, "{valueOf: function () { return 1; }, toString: undefined}"), false},
 		{"re-entry through objects", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(16384).fill(e), c = 0; a.push({toString: function () { return c++ < 2000 ? a.join('') : ''; }}); data.n = a.join('').length;", false},
 		{"numbers", 64 << 20, self(16384, "1.5"), false},
+		// toStrings that make a new string each call (#952 review r952q M2):
+		// their garbage is counted as the heap measures it.
+		{"toString giving repeat(10)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false},
+		{"toString giving repeat(10), 128 MiB", 128 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false},
+		{"toString giving repeat(100), 256 MiB", 256 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false},
+		{"toString giving repeat(100)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false},
+		{"toString giving a slice", 64 << 20, "var big = 'y'.repeat(1000); " + self(16384, "{toString: function () { return big.slice(0, 100); }}"), false},
+		{"toString giving padStart", 64 << 20, self(16384, "{toString: function () { return ''.padStart(100, 'x'); }}"), false},
+		{"toString giving a join", 64 << 20, "var b = ['p', 'q']; " + self(16384, "{toString: function () { return b.slice(0, 1).join(''); }}"), false},
 		{"short strings, 128 MiB", 128 << 20, self(30000, "'x'"), false},
 		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: tc.budget, Timeout: 30 * time.Second, ParseTimeout: time.Minute}}
+			// No call Timeout: a row takes 8 to 20 s under load, and one
+			// stopped by time is no test of the budget (#952 review r952q M1).
+			limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: tc.budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
 			grew, kept, err := parseHeaps(t, jsMacro(tc.body), limit)
 			t.Logf("the heap grew by %d MiB, kept %d MiB (%v)", grew>>20, kept>>20, err)
 			if !tc.fits && !errors.Is(err, gottp.ErrMemoryLimit) {

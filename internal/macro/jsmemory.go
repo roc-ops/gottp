@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime/metrics"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -29,7 +30,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -749,6 +750,23 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		gacc += d;
 		for (; gacc >= small; gacc -= small) check(small, what);
 	}
+	// An object item's conversion runs the macro's own code (a toString
+	// or valueOf), whose garbage no estimate bounds: one whose toString
+	// gave 'x'.repeat(10) made about 3 KB an item and peaked 1.56 times
+	// a 64 MiB budget (#952 review r952q M2). So once a join converts an
+	// object, the heap's allocations (allocs: Go's, the process's) are
+	// read every jmeas objects, and what was allocated past what the
+	// prelude counted (spent + gacc) since the first is counted as
+	// garbage. Garbage counted only makes the Meter collect sooner: what
+	// fails is the live heap. jd is how deep joins are; mA is -1 until
+	// the outermost converts an object.
+	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 16;
+	function meas(what) {
+		var a = allocs(), u;
+		if (mA < 0) { mA = a; mS = spent + gacc; return; }
+		u = a - mA - (spent + gacc - mS);
+		if (u > 0) { var e = est(u); mS -= u - e; garb(e, what); }
+	}
 	function joinItems(o, l, sep, conv, what) {
 		var cr = -1, ch = 0, s0, chunks, parts, n, nc = 0, seen, w, w0, c = 0, cg = 0, sym = conv === Str;
 		// grow counts the text read so far (held): every small's worth
@@ -807,6 +825,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			c++;
 			more();
 		}
+		jd++;
 		try {
 			ch = est(lvl);
 			hold(ch, what);
@@ -836,7 +855,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				apply(arrForEach, o, [function (v, k) {
 					if (k !== last + 1) holes(k - last - 1);
 					last = k;
-					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); }
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (mA < 0 || ++mK >= jmeas) { mK = 0; meas(what); } }
 					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
@@ -849,7 +868,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				cr = enter(1);
 				for (i = 0; i < l; i++) {
 					var v = o[i];
-					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); }
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (mA < 0 || ++mK >= jmeas) { mK = 0; meas(what); } }
 					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
@@ -865,6 +884,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			back(r, spent - s0, what, built);
 			return r;
 		} finally {
+			if (--jd === 0) mA = -1;
 			unhold(ch);
 			if (cr >= 0) leave(cr);
 		}
@@ -1803,6 +1823,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	}
 	// JSON.parse's scan stops past what any value may take.
 	frames := newJSFrames(vm)
+	heapAllocs := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
 	budget := m.Budget()
 	if budget <= 0 {
 		budget = math.MaxInt64
@@ -1888,7 +1909,12 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}
 			panic(vm.NewTypeError("Property 'toLocaleString' of object %s is not a function", v))
 		}),
-		vm.ToValue(jsGlue(false)), vm.ToValue(jsGlue(true)))
+		vm.ToValue(jsGlue(false)), vm.ToValue(jsGlue(true)),
+		// allocs: the bytes the process's heap has allocated (see meas).
+		vm.ToValue(func(goja.FunctionCall) goja.Value {
+			metrics.Read(heapAllocs)
+			return vm.ToValue(float64(heapAllocs[0].Value.Uint64()))
+		}))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
 			// The joins stop it as they start or end a level; a macro's
