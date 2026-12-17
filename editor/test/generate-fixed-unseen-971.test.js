@@ -320,3 +320,20 @@ test('#971: a pinned table kept one group (#875) keeps its records in input orde
     assert.deepEqual(unmatched, [], c2.fail);
     assert.deepEqual(recs.filter(x => x.port).map(x => [x.port, x.speed, x.vlan]), [['Gi0/8', 100, undefined], ['Gi0/9', 10, 90], ['Gi0/7', undefined, 70]], c2.fail);
 }));
+
+// A sample with a tab gets no lines of unseen row shapes, also where
+// Generate reads its tabs at 8-column stops (#925): an unseen row's tab
+// moves the values after it by the width of the text before it, so a value
+// can sit under the next header (fuzz, #971).
+test('#971: a tabbed table gets no lines of unseen shapes; a row its tab shifts is never read under the wrong column', withEngine(async (t, bridge) => {
+    const hdr = ['Port\tCost    Type\tSpeed', '  ------------------------------'];
+    const samples = named([
+        lines(...hdr, '  Gi0/1\t153     32\tauto', '  Gi0/2\t857     797\ttrunk', '  Gi0/3\t577     784\tauto'),
+        lines(...hdr, '  Gi0/5\t302     337\tauto', '  Gi0/6\t669     536\ttrunk'),
+    ]);
+    const { tpl, fail } = await check(bridge, samples);
+    assert.doesNotMatch(tpl, /column\(/, fail);
+    const { recs } = await parse(bridge, tpl, lines(...hdr, '  Gi0/10\t697     987\tauto', '  Gi0/11\t214     493\t', '  Gi0/12\t106     648\tauto'));
+    const r11 = recs.filter(x => x.port === 'Gi0/11');
+    assert.ok(r11.every(x => x.cost === 214 && x.type === 493), fail + '\n' + JSON.stringify(r11));
+}));

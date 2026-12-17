@@ -14452,7 +14452,10 @@
                 // none.)
                 budget.steps = 0;
                 try {
-                    unseenShapes(built.ctx, built.groups, built.all);
+                    // (Not on a sample with a tab, read at its stops or
+                    // not, #925: an unseen row's tab moves its values by
+                    // the width of the text before it.)
+                    if (!orig.some(s => s.text.includes('\t'))) unseenShapes(built.ctx, built.groups, built.all);
                 } catch (err) {
                     built.groups.forEach(g => delete g.shapes);
                     if (!(err instanceof BudgetExceeded)) throw err;
