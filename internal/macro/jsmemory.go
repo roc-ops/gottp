@@ -57,6 +57,11 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		mapSize = ownDesc(Map.prototype, "size").get, setSize = ownDesc(Set.prototype, "size").get,
 		bufBytes = ownDesc(ArrayBuffer.prototype, "byteLength").get,
 		TA = getProto(Int8Array.prototype), taLength = ownDesc(TA, "length").get, taBytes = ownDesc(TA, "byteLength").get;
+	// noSym throws as ToString does on a Symbol, which the String
+	// function names instead: a join's items and separator test for one
+	// before Str, inline, so a conversion costs no call depth of the
+	// prelude's (#952 review r952p M1).
+	function noSym() { throw new TypeErr("Cannot convert a Symbol value to a string"); }
 	function define(obj, name, f) {
 		defineProperty(obj, name, { value: f, writable: true, configurable: true, enumerable: false });
 	}
@@ -722,11 +727,16 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// is) and the garbage its read and conversion make (jgarb, counted
 	// as it is made, so the Meter collects it near the budget), and
 	// each level lvl held and jlgarb garbage: measured on goja, about
-	// 180 to 330 bytes an item past goja's own join and 13 KB a level
+	// 240 to 300 bytes an item past goja's own join and 13 KB a level
 	// (7.5 KB of it live); a level only charged its text, so a deep
 	// join of empty items (an array of 4096 nulls inside itself) held
-	// 12 times a 64 MiB budget uncounted (#952 review r952o M2).
-	var held = 0, hchk = 0, lvl = 8192, jgarb = 256, jlgarb = 6144;
+	// 12 times a 64 MiB budget uncounted (#952 review r952o M2). An
+	// object item is charged twice: with its conversion, a call of its
+	// toString or valueOf, it makes 330 to 450 bytes (measured on
+	// goja), and an array of 16,384 objects whose toString gave ""
+	// inside itself peaked 1.22 times a 64 MiB budget (#952 review
+	// r952p M2).
+	var held = 0, hchk = 0, lvl = 8192, jgarb = 320, jlgarb = 6144;
 	function hold(d, what) {
 		held += d;
 		for (; held - hchk >= small; hchk += small) check(small, what);
@@ -740,7 +750,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		for (; gacc >= small; gacc -= small) check(small, what);
 	}
 	function joinItems(o, l, sep, conv, what) {
-		var cr = -1, ch = 0, s0, chunks, parts, n, nc = 0, seen, w, w0, c = 0, cg = 0;
+		var cr = -1, ch = 0, s0, chunks, parts, n, nc = 0, seen, w, w0, c = 0, cg = 0, sym = conv === Str;
 		// grow counts the text read so far (held): every small's worth
 		// of it, not every 65536 parts (20000 items whose texts were 30000
 		// chars each grew 9.8 times a 64 MiB budget before the first
@@ -826,8 +836,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				apply(arrForEach, o, [function (v, k) {
 					if (k !== last + 1) holes(k - last - 1);
 					last = k;
-					if (typeof v === "object" ? v !== null : typeof v === "function") grow();
-					t = v == null ? "" : conv(v);
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); }
+					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
 					c++;
@@ -839,8 +849,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				cr = enter(1);
 				for (i = 0; i < l; i++) {
 					var v = o[i];
-					if (typeof v === "object" ? v !== null : typeof v === "function") grow();
-					t = v == null ? "" : conv(v);
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); }
+					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
 					c++;
@@ -862,7 +872,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	define(A, "join", named("join", function (sep) {
 		if (this == null) return apply(origJoin, this, arguments);
 		var o = Obj(this), l = len(o);
-		return joinItems(o, l, sep === undefined ? "," : Str(sep), Str, "Array.prototype.join");
+		return joinItems(o, l, sep === undefined ? "," : typeof sep === "symbol" ? noSym() : Str(sep), Str, "Array.prototype.join");
 	}));
 	(function () {
 		var orig = A.toLocaleString;
@@ -885,7 +895,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			var l = taLen(this);
 			if (l < 0) return apply(join, this, arguments);
 			var s0 = spent, what = "%TypedArray%.prototype.join", u = l > 0 ? apply(taBytes, this, []) / l : 1;
-			sep = sep === undefined ? "," : Str(sep);
+			sep = sep === undefined ? "," : typeof sep === "symbol" ? noSym() : Str(sep);
 			if (u > 2) return joinItems(this, l, sep, Str, what);
 			var n = est(3 * l * ((u === 1 ? 4 : 6) + sep.length));
 			if (n >= small) check(n, what);
@@ -1931,6 +1941,13 @@ func (s *jsStops) done() {
 type jsCallRef struct {
 	vm    *goja.Runtime
 	stops *jsStops
+}
+
+// jsInterrupt stops the call ref is of, if it hasn't ended.
+func jsInterrupt(ref *atomic.Pointer[jsCallRef], err error) {
+	if r := ref.Load(); r != nil {
+		r.stops.interrupt(r.vm, err)
+	}
 }
 
 // err is the limit a join hit (hit); nil for a nil s.

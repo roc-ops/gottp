@@ -279,6 +279,21 @@ func TestJSMemSameResults(t *testing.T) {
 		`(function () { var b = []; for (var i = 0; i < 40; i++) b.push(i % 3 ? [i] : [, i]); Object.defineProperty(b, 7, {get: function () { Object.defineProperty(Array.prototype, 0, {configurable: true, get: function () { return "P"; }}); return [7]; }}); try { var r = b.flat(); return JSON.stringify(r) + r.length; } finally { delete Array.prototype[0]; } })()`,
 		`(function () { var o = {length: 30}; for (var i = 0; i < 30; i++) o[i] = i % 2 ? [i, , i] : i; Object.defineProperty(o, 9, {get: function () { Object.prototype[1] = "Q"; return [9, , 9]; }}); try { return JSON.stringify(Array.prototype.flat.call(o)); } finally { delete Object.prototype[1]; } })()`,
 		`(function () { var b = []; for (var i = 0; i < 40; i++) b.push([[i], [, i]]); Object.defineProperty(b, 3, {get: function () { Object.defineProperty(Array.prototype, 0, {configurable: true, get: function () { return "P"; }}); return [[3]]; }}); try { return JSON.stringify(b.flat(2)); } finally { delete Array.prototype[0]; } })()`,
+		// A Symbol item or separator throws, as ToString does, after the
+		// conversions before it, each called once and in the built-in's
+		// order (#952 review r952p M1).
+		`(function () { try { return [Symbol('a')].join(); } catch (e) { return e.name + ": " + e.message; } })()`,
+		`(function () { try { return [1, 2].join(Symbol()); } catch (e) { return e.name + ": " + e.message; } })()`,
+		`(function () { try { return [[Symbol()]].join(); } catch (e) { return e.name + ": " + e.message; } })()`,
+		`(function () { try { return String([1, Symbol('q')]); } catch (e) { return e.name + ": " + e.message; } })()`,
+		"(function () { try { return `${[Symbol()]}`; } catch (e) { return e.name + ': ' + e.message; } })()",
+		`(function () { try { return new Array(3).fill(Symbol.iterator).join('-'); } catch (e) { return e.name + ": " + e.message; } })()`,
+		`(function () { var a = []; for (var i = 0; i < 5; i++) a.push(i); a.push(Symbol()); try { return a.join(); } catch (e) { return e.name + ": " + e.message; } })()`,
+		`(function () { var log = [], a = []; for (var i = 0; i < 4; i++) (function (i) { a.push({toString: function () { log.push("t" + i); return i === 2 ? Symbol() : "s" + i; }, valueOf: function () { log.push("v" + i); return i; }}); })(i); try { return a.join(); } catch (e) { return log.join() + " " + e.name + ": " + e.message; } })()`,
+		`(function () { var log = [], a = []; for (var i = 0; i < 4; i++) (function (i) { a.push({toString: undefined, valueOf: function () { log.push("v" + i); return i === 3 ? Symbol() : i; }}); })(i); try { return a.join("+"); } catch (e) { return log.join() + " " + e.name + ": " + e.message; } })()`,
+		`(function () { var log = [], a = []; for (var i = 0; i < 3; i++) (function (i) { a.push({toString: function () { log.push("t" + i); return {}; }, valueOf: function () { log.push("v" + i); return "w" + i; }}); })(i); var s = {toString: function () { log.push("sep"); return ";"; }}; return a.join(s) + " " + log.join(); })()`,
+		`(function () { var log = [], a = [1, {toString: function () { log.push("t"); return "x"; }}, Symbol(), {toString: function () { log.push("u"); return "y"; }}]; try { return String(a); } catch (e) { return log.join() + " " + e.name + ": " + e.message; } })()`,
+		`(function () { var log = [], s = {toString: function () { log.push("sep"); return Symbol(); }}; try { return [{toString: function () { log.push("t"); return "x"; }}].join(s); } catch (e) { return log.join() + " " + e.name + ": " + e.message; } })()`,
 	} {
 		t.Run(expr, func(t *testing.T) { jsSame(t, expr) })
 	}

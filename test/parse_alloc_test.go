@@ -288,6 +288,55 @@ func TestParseAllocJoinNested(t *testing.T) {
 	}
 }
 
+// A join inside itself whose items a macro's toString or valueOf
+// converts fails within its budget with the heap's peak within an
+// eighth over it, as the docs say: each such conversion is a call,
+// which makes more garbage than a plain item's, and the join charged
+// it as one (a peak of 1.15 to 1.28 times a 64 MiB budget, #952
+// review r952p M2), nor did it charge a plain item all its garbage
+// (an array of 30,000 'x' inside itself, 1.15 times a 128 MiB one).
+// A join of such items that fits isn't failed.
+func TestParseAllocJoinWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	self := func(n int, item string) string {
+		return fmt.Sprintf("var e = %s; var a = new Array(%d).fill(e); a.push(a); data.n = a.join('').length;", item, n)
+	}
+	for _, tc := range []struct {
+		name   string
+		budget int64
+		body   string
+		fits   bool
+	}{
+		{"toString objects", 64 << 20, self(4096, "{toString: function () { return ''; }}"), false},
+		{"toString objects, 128 MiB", 128 << 20, self(16384, "{toString: function () { return ''; }}"), false},
+		{"toString objects, 16384", 64 << 20, self(16384, "{toString: function () { return ''; }}"), false},
+		{"toString objects giving ab", 64 << 20, self(16384, "{toString: function () { return 'ab'; }}"), false},
+		{"valueOf objects", 64 << 20, self(16384, "{valueOf: function () { return 1; }, toString: undefined}"), false},
+		{"re-entry through objects", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(16384).fill(e), c = 0; a.push({toString: function () { return c++ < 2000 ? a.join('') : ''; }}); data.n = a.join('').length;", false},
+		{"numbers", 64 << 20, self(16384, "1.5"), false},
+		{"short strings, 128 MiB", 128 << 20, self(30000, "'x'"), false},
+		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
+		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: tc.budget, Timeout: 30 * time.Second, ParseTimeout: time.Minute}}
+			grew, kept, err := parseHeaps(t, jsMacro(tc.body), limit)
+			t.Logf("the heap grew by %d MiB, kept %d MiB (%v)", grew>>20, kept>>20, err)
+			if !tc.fits && !errors.Is(err, gottp.ErrMemoryLimit) {
+				t.Fatalf("error %v, want ErrMemoryLimit", err)
+			}
+			if tc.fits && err != nil {
+				t.Fatal(err)
+			}
+			if max := tc.budget + tc.budget/8; grew > max {
+				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
+			}
+		})
+	}
+}
+
 // A macro call that ends lets go of all it made: a time limit's timer,
 // stopped, stays in the runtime's timer heap until that is next tidied,
 // and its function held the call's VM, so up to 61 MiB of a failed

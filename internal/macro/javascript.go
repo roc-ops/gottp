@@ -167,32 +167,40 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	if limits.MaxDepth > 0 {
 		vm.SetMaxCallStackSize(int(limits.MaxDepth))
 	}
-	// The timers and the context reach the VM through ref, which the
-	// call clears as it ends: a stopped timer stays in the runtime's
-	// timer heap until that is next tidied, and its function held the
-	// VM, so all the call made stayed live through the next collection,
-	// where a later call's ParseAlloc check took it for its own (#952
-	// round 17).
-	ref := &atomic.Pointer[jsCallRef]{}
-	ref.Store(&jsCallRef{vm, stops})
-	defer ref.Store(nil)
+	// With the memory checks, the timers and the context reach the VM
+	// through ref, which the call clears as it ends: a stopped timer
+	// stays in the runtime's timer heap until that is next tidied, and
+	// its function held the VM, so all the call made stayed live through
+	// the next collection, where a later call's ParseAlloc check took it
+	// for its own (#952 round 17). Without them nothing counts what a
+	// finished call leaves, and the timers hold the VM as they did
+	// before, at no cost of their own (#952 review r952p M3).
 	defer stops.done()
-	interrupt := func(err error) {
-		if r := ref.Load(); r != nil {
-			r.stops.interrupt(r.vm, err)
-		}
-	}
-	if limits.Timeout > 0 {
-		timer := time.AfterFunc(limits.Timeout, func() { interrupt(timeoutError(limits.Timeout)) })
-		defer timer.Stop()
-	}
 	// The parse's context stops the call too (#363).
 	if err := b.Err(); err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
-	if b.live() {
-		stop := context.AfterFunc(b.ctx, func() { interrupt(b.Err()) })
-		defer stop()
+	if stops == nil {
+		if limits.Timeout > 0 {
+			timer := time.AfterFunc(limits.Timeout, func() { vm.Interrupt(timeoutError(limits.Timeout)) })
+			defer timer.Stop()
+		}
+		if b.live() {
+			stop := context.AfterFunc(b.ctx, func() { vm.Interrupt(b.Err()) })
+			defer stop()
+		}
+	} else {
+		ref := &atomic.Pointer[jsCallRef]{}
+		ref.Store(&jsCallRef{vm, stops})
+		defer ref.Store(nil)
+		if limits.Timeout > 0 {
+			timer := time.AfterFunc(limits.Timeout, func() { jsInterrupt(ref, timeoutError(limits.Timeout)) })
+			defer timer.Stop()
+		}
+		if b.live() {
+			stop := context.AfterFunc(b.ctx, func() { jsInterrupt(ref, b.Err()) })
+			defer stop()
+		}
 	}
 	limitErr := func(err error) error {
 		var so *goja.StackOverflowError
