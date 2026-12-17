@@ -295,3 +295,28 @@ test('#972: a flagged table whose template as before is loud stays loud, read as
     assert.ok(!r.gate1.passed, fail);
     assert.doesNotMatch(tpl, /\{\{ flag/, fail);
 }));
+
+// A pinned table whose lines read rows of disjoint word counts is one
+// group, its records in input order (#875). The lines of unseen row shapes
+// are groups of their own after it, so the samples' records keep their
+// order; only rows of a shape the samples don't show come after the rest.
+test('#971: a pinned table kept one group (#875) keeps its records in input order', withEngine(async (t, bridge) => {
+    const text = lines('NAME  RX-PKTS  TX-PKTS', 'gxaa       50', 'gxab       51       7', 'gxae       53');
+    const { tpl, r, fail } = await check(bridge, named([text]));
+    assert.ok(r.gate1.passed, fail);
+    let { recs, unmatched } = await parse(bridge, tpl, text);
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(recs.filter(x => x.name).map(x => x.name), ['gxaa', 'gxab', 'gxae'], fail);
+    const ports = lines('Port      Status    Speed     Vlan', 'Gi0/1     up        1000      10', 'Gi0/5     up        100', 'Gi0/3     up        10        30');
+    const c2 = await check(bridge, named([ports]));
+    assert.ok(c2.r.gate1.passed, c2.fail);
+    ({ recs, unmatched } = await parse(bridge, c2.tpl, ports));
+    assert.deepEqual(unmatched, [], c2.fail);
+    assert.deepEqual(recs.filter(x => x.port).map(x => x.port), ['Gi0/1', 'Gi0/5', 'Gi0/3'], c2.fail);
+    // An unseen row of a shape the samples don't show (Vlan without
+    // Speed) is read, after the rows of the shapes they show.
+    const unseen = lines('Port      Status    Speed     Vlan', 'Gi0/7     up                  70', 'Gi0/8     up        100', 'Gi0/9     up        10        90');
+    ({ recs, unmatched } = await parse(bridge, c2.tpl, unseen));
+    assert.deepEqual(unmatched, [], c2.fail);
+    assert.deepEqual(recs.filter(x => x.port).map(x => [x.port, x.speed, x.vlan]), [['Gi0/8', 100, undefined], ['Gi0/9', 10, 90], ['Gi0/7', undefined, 70]], c2.fail);
+}));

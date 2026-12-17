@@ -9592,8 +9592,16 @@
                 if (!sets.has(r)) sets.set(r, []);
                 sets.get(r).push(tl);
             });
-            if (sets.size < 2 || apartCounts([...sets.values()])) continue;
-            const parts = [...sets.values()].map(lines => Object.assign(newGroup(g.name, g.list), { lines, names: g.names, pinned: true }));
+            if (sets.size < 2) continue;
+            // (The table's own lines are split, or kept one group, as
+            // they would be without the lines of unseen row shapes,
+            // #971: the samples' records keep their order. Each shape
+            // line is a group of its own after them.)
+            const own = [...sets].filter(([r]) => !r.shape).map(([, lines]) => lines);
+            const shaped = [...sets].filter(([r]) => r.shape).map(([, lines]) => lines);
+            const apart = own.length < 2 || apartCounts(own);
+            if (apart && !shaped.length) continue;
+            const parts = (apart ? [[].concat(...own)] : own).concat(shaped).map(lines => Object.assign(newGroup(g.name, g.list), { lines, names: g.names, pinned: true }));
             groups.splice(i, 1, ...parts);
             i += parts.length - 1;
         }
