@@ -1,4 +1,5 @@
-// #969: what PR #967 and PR #968 left of "|" tables.
+// #969: what PR #967 and PR #968 left of "|" tables, pinned as
+// known limits (no template change).
 // Run from the repo root:
 //   node --test editor/test/*.test.js
 // Every sample is invented.
@@ -43,58 +44,55 @@ async function generate(bridge, texts) {
     return { tpl, r, recs, msg: JSON.stringify(r.gate1.failures) + '\n' + JSON.stringify(recs) + '\n' + tpl };
 }
 
-// ------------------------------------------------ item 4
 
-// Two rows of a header-less table, a blank line, and two more rows of
-// its indent and cell count were read as a stacked header over its rows
-// after blank lines (r967a MUST-FIX 2): the stack became void lines, and
-// as TTP reads a digit in a line's text as any number those void lines
-// dropped the rows after the blank too, nothing read and gate 1 passing.
-// Such a stack heads nothing when no table reads the rows after it, so
-// its rows are left unmatched as those rows are (loud).
-for (const [what, lines] of [
-    ['N3, two identical blocks', ['| Gi0/1 | up |', '| Gi0/2 | up |', '', '| Gi0/1 | up |', '| Gi0/2 | up |']],
-    ['D7, two blocks of other rows', ['| Gi0/1  | up     |', '| Gi0/2  | down   |', '', '| Gi0/3  | up     |', '| Gi0/4  | down   |']],
-]) {
-    test(`#969 item 4 (${what}): rows split by a blank line are not read as a stacked header over nothing (loud)`, withEngine(async (t, bridge) => {
+// ------------------------------------------------ item 4 (known limit)
+
+// Rows of a "|" table with no header, a blank line, and more rows of
+// their indent and cell count are read as a stacked header over the rows
+// after the blank line (r967a MUST-FIX 2). Its void lines drop those
+// rows too (TTP reads a digit in a line's text as any number), so nothing
+// is read and gate 1 passes. Its twins read right as base reads them:
+// a stacked header printed twice with no rows (nothing to read), and a
+// banner printed twice ("| Report | run a1 |" / "| Status | ok |"). They
+// stand at the same positions, blank lines and line repeats as the
+// rows: only cell text tells them apart, so all stay quiet (owner
+// decision 2026-12-17; making the rows loud failed the twins, r976a M2).
+const SILENT4 = {
+    'N3, two identical blocks of rows': ['| Gi0/1 | up |', '| Gi0/2 | up |', '', '| Gi0/1 | up |', '| Gi0/2 | up |'],
+    'D7, two blocks of other rows': ['| Gi0/1  | up     |', '| Gi0/2  | down   |', '', '| Gi0/3  | up     |', '| Gi0/4  | down   |'],
+};
+for (const [what, lines] of Object.entries(SILENT4)) {
+    test(`known limit (#969 item 4, ${what}): rows split by a blank line are read as a stacked header, nothing read`, withEngine(async (t, bridge) => {
+        const { r, recs, msg } = await generate(bridge, [lines]);
+        assert.equal(r.gate1.passed, true, msg);
+        assert.equal(recs.length, 0, msg);
+    }));
+}
+const RIGHT4 = {
+    'a stacked header printed twice, no rows (r976a M1)': ['| Port | Status |', '| Name | Speed  |', '', '| Port | Status |', '| Name | Speed  |'],
+    'a banner printed twice (r976a N4)': ['| Report | run a1 |', '| Status | ok     |', '', '| Report | run a2 |', '| Status | ok     |'],
+};
+for (const [what, lines] of Object.entries(RIGHT4)) {
+    test(`#969 item 4 twin (${what}): quiet, as on base`, withEngine(async (t, bridge) => {
         const { r, msg } = await generate(bridge, [lines]);
-        assert.equal(r.gate1.passed, false, msg);
-        assert.ok(r.gate1.failures.some(f => f.rule === 'unmatched-line'), msg);
+        assert.equal(r.gate1.passed, true, msg);
     }));
 }
 
-// A stack whose rows after the blank lines a table reads still heads
-// them (b6, r967a MUST-FIX 2), and so does a stack over a table's own
-// header and rule (D8): both read every row, as before.
+// A stack whose rows after the blank lines a table reads heads them (b6,
+// r967a MUST-FIX 2), and so does a stack over a table's own header and
+// rule (D8): both read every row.
 for (const [what, lines, want] of [
     ['b6', ['| Local  | Remote |', '| Port   | Port   |', '', '| 10 | 20 |', '| 11 | 21 |'], [['10', '20'], ['11', '21']]],
     ['D8, a stack over a header and rule', ['| Port   | Status |', '| Speed  | Duplex |', '', '| Vlan   | Name   |', '|--------|--------|', '| 10     | users  |', '| 20     | voice  |'], [['10', 'users'], ['20', 'voice']]],
 ]) {
-    test(`#969 item 4 (${what}): a stack over rows a table reads still reads every row`, withEngine(async (t, bridge) => {
+    test(`#969 item 4 (${what}): a stack over rows a table reads reads every row`, withEngine(async (t, bridge) => {
         const { r, recs, msg } = await generate(bridge, [lines]);
         assert.equal(r.gate1.passed, true, msg);
         const got = recs.map(x => Object.values(x).sort()).filter(v => v.length === 2);
         assert.deepEqual(got, want.map(v => v.slice().sort()), msg);
     }));
 }
-
-// A word stack over a lone row is read as before (the row is read on its
-// own), and so is one over rows that a table of its indent and cell
-// count reads in another sample (fuzz969 kind B).
-test('#969 item 4: a stack over a lone row still heads it', withEngine(async (t, bridge) => {
-    const { r, recs, msg } = await generate(bridge, [['| Area  | Local | State |', '| Local | Area  | Peer  |', '', '| 1000 | 16 | 16 |']]);
-    assert.equal(r.gate1.passed, true, msg);
-    assert.ok(recs.some(x => Object.values(x).join('|') === '1000|16|16'), msg);
-}));
-
-test('#969 item 4: a stack over rows read by a table of another sample still heads them', withEngine(async (t, bridge) => {
-    const { r, recs, msg } = await generate(bridge, [
-        ['| State  | Peer  |', '| Status | Local |', '| Speed  | Role  |', '', '| half  | Gi0/1 |', '| half  | rtr-a |', '| Gi0/3 | Gi0/3 |'],
-        ['| Area | Vlan  |', '| Peer | Speed |', '| Type | Mode  |', '', '| rtr-a | 1000 |', '| 1000  | ok   |'],
-    ]);
-    assert.equal(r.gate1.passed, true, msg);
-    assert.deepEqual(recs.map(x => Object.values(x).join('|')), ['half|Gi0/1', 'half|rtr-a', 'Gi0/3|Gi0/3', 'rtr-a|1000', '1000|ok'], msg);
-}));
 
 // ------------------------------------------------ item 2 (known limit)
 
@@ -151,41 +149,45 @@ test('known limit (#969 item 6, A7): a two-word cell is read as a value and a wo
     assert.ok(recs.some(x => x.value === 'eth0' && x.value_2 === '7'), msg);
 }));
 
-// ------------------------------------------------ item 7
+
+// ------------------------------------------------ item 7 (known limit)
 
 // A box of two or more "|" rows after a blank line, drawn at the very
-// frame and "|" positions of a table above it in its sample, was read as
-// a title box: void lines, and the table line got exclude()s against
-// them, so the box's rows (and, a digit in a void line's text reading as
-// any number, rows like them) were dropped with gate 1 passing (genb
-// s11/b-0035, s22/b-0301). Its rows may be that table's page going on,
-// but its first row may as well be another table's header with no rule
-// under it (#955): its rows are in doubt, so gate 1 fails (loud).
-for (const [what, lines] of [
-    ['genb s22/b-0301', ['+-------+-------+-------+-------+', '| 0.5   | 1.5   | 2.5   | 3.5   |', '|=======|=======|=======|=======|', '| rtr-c | ok    | n/a   | down  |', '+-------+-------+-------+-------+', '', '+-------+-------+-------+-------+', '| n/a   | Te0/4 | Te0/9 | up    |', '| ok    | up    | up    | rtr-c |', '+-------+-------+-------+-------+']],
-    ['genb s11/b-0035', ['+-------+-------+', '| +0.5  | -1.5  |', '|-------+------|-|', '| up    | rtr-c |', '| n/a   | n/a   |', '| up    | eth1  |', '+-------+-------+', '', '+-------+-------+', '| Te0/0 | ok    |', '| n/a   | ok    |', '+-------+-------+']],
-    ['a page under a header box', ['+------+-------+', '| Port | State |', '+------+-------+', '| Gi1  | up    |', '| Gi2  | down  |', '+------+-------+', '', '+------+-------+', '| Gi3  | up    |', '| Gi4  | down  |', '+------+-------+']],
-]) {
-    test(`#969 item 7 (${what}): a box in a table's frame after a blank line is in doubt (loud)`, withEngine(async (t, bridge) => {
-        const { r, msg } = await generate(bridge, [lines]);
-        assert.equal(r.gate1.passed, false, msg);
-        assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), msg);
-    }));
-}
+// frame and "|" positions of a table above it, is read as a title box:
+// void lines, the table line excluding them. When the box holds a page of
+// that table its rows are dropped, gate 1 passing (genb s22/b-0301); when
+// it holds a legend or notes, that is the right read (r976a M1). The two
+// stand at the same positions, so both stay as base reads them (owner
+// decision 2026-12-17).
+test('known limit (#969 item 7, genb s22/b-0301): a page boxed in its table\'s frame after a blank line is dropped', withEngine(async (t, bridge) => {
+    const { r, recs, msg } = await generate(bridge, [['+-------+-------+-------+-------+', '| 0.5   | 1.5   | 2.5   | 3.5   |', '|=======|=======|=======|=======|', '| rtr-c | ok    | n/a   | down  |', '+-------+-------+-------+-------+', '', '+-------+-------+-------+-------+', '| n/a   | Te0/4 | Te0/9 | up    |', '| ok    | up    | up    | rtr-c |', '+-------+-------+-------+-------+']]);
+    assert.equal(r.gate1.passed, true, msg);
+    const got = recs.map(x => Object.values(x).join('|'));
+    assert.ok(got.includes('rtr-c|ok|n/a|down') && !got.includes('n/a|Te0/4|Te0/9|up'), msg);
+}));
 
-// A title box with no table of its frame above it stays a title box.
-test('#969 item 7: a two-row title box over a table is still a title', withEngine(async (t, bridge) => {
-    const { r, recs, msg } = await generate(bridge, [['+-----------+---------+', '| Device    | Inventory |', '| Generated | Nightly |', '+-----------+---------+', '', '| Port | State |', '|------|-------|', '| Gi1  | up    |', '| Gi2  | down  |']]);
+test('#969 item 7 twin (r976a L1): a legend boxed in the table\'s frame is a title box, every row read', withEngine(async (t, bridge) => {
+    const { r, recs, msg } = await generate(bridge, [['+--------+--------+', '| Port   | State  |', '+--------+--------+', '| Gi1    | up     |', '| Gi2    | down   |', '+--------+--------+', '', '+--------+--------+', '| Legend | Values |', '| up     | active |', '+--------+--------+']]);
     assert.equal(r.gate1.passed, true, msg);
     assert.deepEqual(recs.filter(x => 'port' in x).map(x => x.port + '|' + x.state), ['Gi1|up', 'Gi2|down'], msg);
 }));
 
-// Known limit: a box of a wider frame after a blank line below a table
-// is read as a title (or footer) box, its rows dropped with gate 1
-// passing. A footer box such as "| Generated | Nightly |" stands at the
-// same positions: which frame a page is drawn in is all that tells a page
-// from a box, so a box of another frame stays a box (quiet, owner
-// decision 2026-12-17).
+// Known limits of the same kind: boxes with no table above them read as
+// title boxes (r976a O3: header-less pages; O7: a header with no rule
+// under it, printed again), and a box in a wider frame than the table
+// above (a footer box stands there too): their rows are dropped, gate 1
+// passing.
+for (const [what, lines] of [
+    ['O3, header-less boxed pages', ['+--------+--------+', '| Gi1    | up     |', '| Gi2    | down   |', '+--------+--------+', '', '+--------+--------+', '| Gi3    | up     |', '| Gi4    | down   |', '+--------+--------+']],
+    ['O7, a header with no rule, boxed twice', ['+--------+--------+', '| Port   | State  |', '| Gi1    | up     |', '| Gi2    | down   |', '+--------+--------+', '', '+--------+--------+', '| Port   | State  |', '| Gi3    | up     |', '+--------+--------+']],
+]) {
+    test(`known limit (#969 item 7, ${what}): read as title boxes, nothing read`, withEngine(async (t, bridge) => {
+        const { r, recs, msg } = await generate(bridge, [lines]);
+        assert.equal(r.gate1.passed, true, msg);
+        assert.equal(recs.length, 0, msg);
+    }));
+}
+
 test('known limit (#969 item 7): a box of another frame after a table reads as a title box', withEngine(async (t, bridge) => {
     const { r, recs, msg } = await generate(bridge, [['+------+-------+', '| Port | State |', '+------+-------+', '| Gi1  | up    |', '| Gi2  | down  |', '+------+-------+', '', '+---------+---------+', '| Te0/1   | up      |', '| Te0/2   | down    |', '+---------+---------+']]);
     assert.equal(r.gate1.passed, true, msg);
