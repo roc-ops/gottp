@@ -315,16 +315,7 @@
     //    digit has a letter and is not a MAC or 0x number), not a
     //    <name>_key capture (eqGroup) (#519). Only those
     //    lines change; else the template is that of 59.
-    // 61: a row flagged with a one-character word before its table's
-    //    first cell ("*", ">", "S", "1", any character) is a record of
-    //    the table with the mark as an optional field (flagMarks,
-    //    flagRows, addFlags) (#972). Decided by places alone: the mark
-    //    sits at one column before every cell of the header line and
-    //    every row, and some row of the table has none. Every value of
-    //    a flag line is pinned with column() to its header, so an unseen
-    //    line is read by it only with each value under its own column.
-    //    Elsewhere the template is that of 60.
-    const GENERATOR_VERSION = 'generate-core/61';
+    const GENERATOR_VERSION = 'generate-core/60';
 
     // ------------------------------------------------------------ samples
 
@@ -9641,237 +9632,6 @@
         return spans.every((a, i) => spans.every((b, j) => i === j || a[1] < b[0] || b[1] < a[0]));
     }
 
-    /**
-     * TABLE_COLUMNS is the most columns of a table shapeTable takes
-     * (#972): its flag reading was checked on tables of 2 to 6 columns.
-     */
-    const TABLE_COLUMNS = 6;
-
-    /**
-     * shapeTable is table g as flagRows (#972) reads it, or null when they can't: a list group of its own pin with
-     * no children, not in doubt or audited, pinned or one line that needs
-     * no pins; 2 to TABLE_COLUMNS distinct valid header texts, each a
-     * whole word once on header lines the void group ignores, none in a
-     * row; every line at one indent, every variable one plain word under
-     * a column of its own, in header order (a pinned table's checked
-     * with its own header), every column read. Returns {order, heads,
-     * src}: the columns, their header texts, and a variable of each.
-     */
-    function shapeTable(g, groups, doubtful, auditedG, voided) {
-        const spaced = re => / |\\s|(?:^|[^\\])\./.test(re.replace(/\\\\/g, '').replace(/\[\^[^\]]*\]/g, ''));
-        const oneWord = p => !p.prefix && !p.suffix && !p.glue && !p.keyName && !p.join && !p.rest && !p.compound && !p.pipe && !p.lookup && (multiWord(p.type) ? !p.opt && !!p.words && p.words[1] === 1 : p.type !== 're' || !spaced(p.re));
-        const pin = g.pin;
-        if (!pin || !g.list || g.children.length || doubtful.has(g) || auditedG.has(g) || !g.lines.length) return null;
-        if (groups.some(x => x !== g && x.pin === pin)) return null;
-        if (!g.pinned && (g.lines.length !== 1 || needsPins(g, doubtful))) return null;
-        if (g.lines.some(tl => tl.indent !== g.lines[0].indent)) return null;
-        const order = [...pin.heads.keys()];
-        const n = order.length;
-        if (n < 2 || n > TABLE_COLUMNS || order.some(c => !validHeader(pin.heads.get(c) || ''))) return null;
-        const heads = order.map(c => pin.heads.get(c));
-        if (new Set(heads).size !== n) return null;
-        // Every variable one word, under a column of its own; a
-        // pinned table's checked with its own header.
-        const src = new Map();
-        const ok = g.lines.every(tl => {
-            if (tl.pipe || tl.startIndicator || tl.parts.some(p => !isVar(p) || !oneWord(p))) return false;
-            const cs = tl.parts.map(p => pin.colOf.get(p.name));
-            if (cs.some(c => c === undefined || !order.includes(c)) || new Set(cs).size !== cs.length) return false;
-            if (g.pinned && tl.parts.some((p, k) => p.column !== pin.heads.get(cs[k]))) return false;
-            tl.parts.forEach((p, k) => (!src.has(cs[k]) || (src.get(cs[k]).opt && !p.opt)) && src.set(cs[k], p));
-            return true;
-        });
-        if (!ok || src.size !== n) return null;
-        // (The columns in header order, as the lines read them.)
-        if (g.lines.some(tl => tl.parts.some((p, k) => k > 0 && order.indexOf(pin.colOf.get(p.name)) <= order.indexOf(pin.colOf.get(tl.parts[k - 1].name))))) return null;
-        // Header lines: ignored by the void group, each header text
-        // once as a whole word; no row holds one.
-        if (pin.headers.some(H => !H || !voided.has(H) || heads.some(h => wholeWordAt(expandTabs(H.raw), h).length !== 1))) return null;
-        if (pin.rows.some(r => heads.some(h => wholeWordAt(expandTabs(r.line.raw), h).length > 0))) return null;
-        return { order, heads, src };
-    }
-
-    /**
-     * tableReads is a reader of g's rows as the engine reads a line of
-     * them (ADR 0007): reads(tl, L, raw, cells) is, when tl matches raw
-     * with every pinned value under its header (cells, or the header line
-     * above row L of lines, rawOf's text), the values it reads by column
-     * ({v, span} each, empty ones left out); null when it doesn't.
-     */
-    function tableReads(pin, linesOf, rawOf) {
-        return (tl, L, raw, cells) => {
-            const caps = simKeep(tl, raw);
-            if (!caps) return null;
-            const hs = [...new Set(tl.parts.filter(p => p.column).map(p => p.column))];
-            const hc = hs.length ? cells || headerAbove(linesOf(L.sample) || [], L.index, hs, rawOf) : null;
-            if (hs.length && !hc) return null;
-            const spans = captureSpans(tl, raw, caps);
-            if (!spans || !tl.parts.every((p, k) => spans[k] === null || !p.column || columnPass(hc, p.column, spans[k]))) return null;
-            const got = new Map();
-            tl.parts.forEach((p, k) => {
-                const v = String(caps[k] === undefined ? '' : caps[k]).trim();
-                const c = pin.colOf.get(p.name);
-                if (v !== '') got.set(c === undefined ? p.name : c, { v, span: spans[k] });
-            });
-            return got;
-        };
-    }
-
-    /**
-     * FLAG_LINE (#972) is a line that may be a row flagged with a
-     * one-character mark before its first cell ("*   10  0000.0c07.ac0a
-     * dynamic  Gi1/0/1"): spaces, a word of one character, any one, then
-     * spaces and more text. Whether it is a flag is decided by places
-     * alone (flagRows), never by the character. flagMarks finds such
-     * lines on input laid out with spaces only, and the samples with each
-     * mark blanked to a space (every place kept): the build reads those
-     * and flagRows checks, on the samples as they are, that each mark sat
-     * before a row of a table and that its reading holds.
-     */
-    const FLAG_LINE = /^( *)(\S)(?= +\S)/;
-    function flagMarks(list) {
-        if (list.some(s => s.text.includes('\t'))) return null;
-        const marks = new Map();
-        list.forEach(s => splitLines(s.text).forEach((x, i) => {
-            const m = FLAG_LINE.exec(x);
-            if (!m) return;
-            if (!marks.has(s.name)) marks.set(s.name, new Map());
-            marks.get(s.name).set(i, { col: m[1].length, ch: m[2] });
-        }));
-        if (!marks.size) return null;
-        const blank = list.map(s => Object.assign({}, s, { text: s.text.replace(new RegExp(FLAG_LINE.source, 'gm'), '$1 ') }));
-        return { list: blank, marks };
-    }
-
-    /**
-     * flagRows (#972) plans, for each table whose rows flagMarks found
-     * flagged, a line per line of the table that reads the row with its mark: the mark captured at its
-     * own column (the line's indent: TTP matches a line's indent exactly)
-     * as {{ flag | re("\S") }}, the values pinned with column() to their
-     * headers as the table's own. The mark's column lies before every cell
-     * of the header line, so a one-character word there is under no
-     * header: no value of the table, by its place alone. Only where that
-     * holds and, on the samples as they are (marks in), each flagged row
-     * is read by one line only, a flag line, its values the table's
-     * reading of it; no flag line reads another line of the samples; no
-     * line of another group reads a flagged row. Returns false when a
-     * mark doesn't sit so: the build is then the one without this
-     * reading (heuristicOnce).
-     */
-    function flagRows(ctx, groups, all, marks) {
-        const doubtful = new Set(ctx.doubts.map(d => d.g));
-        const auditedG = new Set(ctx.audits.map(d => d.g));
-        const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
-        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
-        const markOf = L => (marks.get(L.sample) || new Map()).get(L.index);
-        const rawOf = L => {
-            const m = markOf(L);
-            return m ? L.raw.slice(0, m.col) + m.ch + L.raw.slice(m.col + 1) : L.raw;
-        };
-        // (The samples as they are, by sample.)
-        const asIs = new Map([...bySample].map(([sm, lines]) => [sm, lines.map(rawOf)]));
-        const flagged = [];
-        for (const [sm, at] of marks) {
-            const lines = bySample.get(sm) || [];
-            for (const [i, m] of at) {
-                const L = lines[i];
-                if (!L || L.index !== i || L.raw[m.col] !== ' ' || L.raw.slice(0, m.col).trim() !== '') return false;
-                flagged.push(L);
-            }
-        }
-        const rowOf = new Map();
-        groups.forEach(g => g.pin && g.pin.rows.forEach(r => rowOf.set(r.line, { g, r })));
-        const tables = new Map();
-        for (const L of flagged) {
-            const x = rowOf.get(L);
-            if (!x) return false;
-            if (!tables.has(x.g)) {
-                const t = shapeTable(x.g, groups, doubtful, auditedG, voided);
-                if (!t) return false;
-                tables.set(x.g, Object.assign(t, { rows: [], col: markOf(L).col }));
-            }
-            const t = tables.get(x.g);
-            if (markOf(L).col !== t.col) return false;
-            t.rows.push(x);
-        }
-        // (A line's flag copy has every value pinned with column() to
-        // its header, even where the line itself needs no pins: the flag
-        // line reads a line only with each value under its own column,
-        // never by word order (review r982b: a footer "* 2 entries
-        // flagged", a value under another column's header).)
-        const flagLine = (tl, col, heads) => ({ indent: ' '.repeat(col), flagged: true, parts: [{ name: '\u0000flag', type: 're', re: '\\S' }, ...tl.parts.map(p => Object.assign({}, p, { column: heads.get(p.name) }))] });
-        for (const [g, t] of tables) {
-            const pin = g.pin;
-            // The mark before every cell of its header line.
-            for (const { r } of t.rows) {
-                const cells = headerAbove(asIs.get(r.line.sample), r.line.index, t.heads);
-                if (!cells || [...cells.named.values(), ...cells.others].some(c => c.start <= t.col)) return false;
-            }
-            // By places alone, never the mark's character: some row of the
-            // table has no mark (a mark on every row is, by its place, a
-            // column with no header, a real first cell); no row reaches
-            // the mark's column (a first cell there could be the word).
-            const marked = new Set(t.rows.map(x => x.r.line));
-            if (!pin.rows.some(r => !marked.has(r.line))) return false;
-            if (pin.rows.some(r => r.line.raw.slice(0, t.col + 1).trim() !== '')) return false;
-            const own = g.lines;
-            const heads = new Map(own.flatMap(tl => tl.parts.map(p => [p.name, pin.heads.get(pin.colOf.get(p.name))])));
-            const flags = own.map(tl => flagLine(tl, t.col, heads));
-            const reads = tableReads(pin, sm => asIs.get(sm), x => x);
-            const mine = new Set(t.rows.map(x => x.r.line));
-            for (const lines of all) {
-                for (const L of lines) {
-                    const raw = rawOf(L);
-                    if (raw.trim() === '') continue;
-                    const got = flags.map(tl => reads(tl, L, raw)).filter(Boolean);
-                    if (!mine.has(L)) {
-                        if (got.length) return false;
-                        continue;
-                    }
-                    const r = t.rows.find(x => x.r.line === L).r;
-                    const plain = own.map(tl => reads(tl, L, raw)).filter(Boolean);
-                    if (got.length !== 1 || plain.length || !got[0].has('\u0000flag') || got[0].get('\u0000flag').v !== markOf(L).ch || !got[0].has(t.order[0])) return false;
-                    const vals = [...got[0]].filter(([c]) => c !== '\u0000flag');
-                    const want = t.order.filter(c => (r.cells[c] || []).join(' ') !== '');
-                    if (vals.length !== want.length || vals.some(([c, x]) => (r.cells[c] || []).join(' ') !== x.v)) return false;
-                }
-            }
-            g.flags = { col: t.col, heads };
-        }
-        // No line of another group reads a flagged row.
-        const others = dataEntries(groups).filter(({ g }) => !tables.has(g));
-        if (flagged.some(L => others.some(({ tl }) => simMatch(tl, rawOf(L))))) return false;
-        return true;
-    }
-
-    /**
-     * addFlags puts the lines flagRows planned into their tables: each line of the table has a line of the flag before it,
-     * kept with it (pinWith), named "flag" (or the next free name), every
-     * value pinned with column() to its header (flagRows).
-     */
-    function addFlags(groups) {
-        groups.forEach(g => {
-            if (g.flags === undefined) return;
-            const used = new Set(g.lines.flatMap(tl => tl.parts.filter(isVar).map(p => p.name)));
-            let name = 'flag';
-            for (let k = 2; used.has(name); k++) name = `flag_${k}`;
-            const out = [];
-            g.lines.forEach(tl => {
-                out.push(tl);
-                out.push({ indent: ' '.repeat(g.flags.col), flagged: true, pinWith: tl, parts: [{ name, type: 're', re: '\\S' }, ...tl.parts.map(p => Object.assign({}, p, { column: g.flags.heads.get(p.name) }))] });
-            });
-            g.lines = out;
-            delete g.flags;
-        });
-    }
-
-    /** flagStarts marks every line of a group holding a flag line as a start (addFlags): each reads a row, a record. */
-    function flagStarts(groups) {
-        groups.forEach(g => {
-            if (g.lines.length > 1 && g.lines.some(tl => tl.flagged)) g.lines.forEach(tl => !tl.parts.some(p => p.start) && markStart(tl));
-        });
-    }
-
     function pinFamily(fam, pin, bySample, voided, all) {
         if (fam.some(g => g.children.length)) return null;
         // (No table of "|" cells, however its lines read them: as a pipe
@@ -14297,60 +14057,6 @@
 
     function heuristicOnce(samples, opts) {
         const list = normalizeSamples(samples);
-        // (Rows flagged with a mark, #972: built with the marks blanked,
-        // kept only when flagRows finds each a row of a table it reads
-        // so; else the build as before, from the names as they were.)
-        const flags = flagMarks(list);
-        if (!flags) return heuristicBuild(list, opts, list, null);
-        // (The build as before first: where it is loud, it is kept, loud,
-        // so an unseen row the flag reading can't read is never lost with
-        // gate 1 passing where it failed before.)
-        const state = () => ({
-            names: markNames && {
-                clash: new Map([...markNames.clash].map(([b, ks]) => [b, new Map(ks)])),
-                plain: new Set(markNames.plain),
-                together: new Set(markNames.together),
-                renamed: new Set(markNames.renamed),
-                order: markNames.order,
-            },
-            ids: tailIds,
-        });
-        const restore = x => {
-            if (x.names) Object.assign(markNames, x.names);
-            tailIds = x.ids;
-        };
-        const before = state();
-        const probe = {};
-        const plain = heuristicBuild(list, opts, list, null, probe);
-        if (probe.loud) return plain;
-        const after = state();
-        restore(before);
-        const out = heuristicBuild(flags.list, opts, list, flags.marks);
-        if (out) return out;
-        // (A flag build that doesn't hold returns before it remembers its
-        // doubts and pins: the plain build's stand.)
-        restore(after);
-        return plain;
-    }
-
-    /**
-     * loudBuild is a gate 1 the build as before would likely fail (#972):
-     * a position doubt, no simulation, or a sample line two data lines
-     * read (gate 1's double-match). Not exact: where it says quiet and the
-     * build is loud, a flag reading may still pass gate 1.
-     */
-    function loudBuild(built) {
-        if (built.noSim || built.ctx.doubts.length) return true;
-        const lines = dataEntries(built.groups).map(x => x.tl);
-        return built.all.some(ls => ls.some(L => L.raw.trim() !== '' && lines.filter(tl => simMatch(tl, L.raw)).length > 1));
-    }
-
-    /**
-     * heuristicBuild is heuristicOnce's build of the samples of list, the
-     * samples given (orig) or those with flagged rows' marks blanked
-     * (flagMarks' marks): null when flagRows doesn't hold for them.
-     */
-    function heuristicBuild(list, opts, orig, marks, probe) {
         let built;
         budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };
         try {
@@ -14375,10 +14081,8 @@
                 } finally {
                     budget.steps = spent;
                 }
-                if (marks && !flagRows(built.ctx, built.groups, built.all, marks)) return null;
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
-                if (marks) return null;
                 // Out of simulation steps: the same structure, built with
                 // no simulation (starts from where the lines came from, no
                 // exclude()).
@@ -14394,22 +14098,19 @@
             budget = null;
         }
         const { ctx, groups } = built;
-        if (probe) probe.loud = loudBuild(built);
         const kept = new Set();
         const walk = gs => gs.forEach(x => {
             kept.add(x);
             walk(x.children || []);
         });
         walk(groups);
-        rememberDoubts(orig, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L), ctx.wholes);
+        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L), ctx.wholes);
         const audited = ctx.audits.filter(d => kept.has(d.g)).map(d => d.L);
         releaseSplitNames(groups);
         renameFunctionNames(groups);
         renameChildren(ctx, groups);
-        addFlags(groups);
         splitPinned(groups);
-        flagStarts(groups);
-        rememberPins(orig, groups, audited);
+        rememberPins(list, groups, audited);
         const out = [];
         renderLookups(built.tables || [], out);
         // Scoped "|" tables (#920) before <vars>: a table left unmatched
@@ -14558,7 +14259,7 @@
             }));
             const kids = g.children.filter(written).map(c => c.name);
             const where = parent ? ` (in ${parent.name})` : '';
-            const shape = !g.list ? 'one record' : g.lines.some(tl => tl.flagged) ? 'a list, one record per line any of its lines matches' : 'a list, one record per line its first line matches';
+            const shape = g.list ? 'a list, one record per line its first line matches' : 'one record';
             const parts = [`- group ${g.name}${where}: ${shape}`];
             if (fields.length) parts.push(`fields ${nameList(fields)}`);
             if (kids.length) parts.push(`groups ${nameList(kids)}`);
@@ -14577,11 +14278,6 @@
         const pinned = [...new Set(vars.filter(({ p }) => p.column).map(({ p }) => p.name))];
         if (pinned.length) {
             notes.push(`- ${nameList(pinned)}: column() reads ${pinned.length === 1 ? 'it' : 'each'} only under its own header cell, since word order can't tell those columns apart; a row no line reads that way is unmatched. gottp only: Python TTP's export drops column() and warns`);
-        }
-        // (#972: flagged rows.)
-        const flagNames = [...new Set(vars.filter(({ tl, p }) => tl.flagged && p === tl.parts[0]).map(({ p }) => p.name))];
-        if (flagNames.length) {
-            notes.push(`- ${nameList(flagNames)}: a one-character mark before a row's first cell, at the column the samples show it, before every header cell; a row with it is a record of its table, read by a copy of the line that reads one without it`);
         }
         // (#688: a whole-word exclude is a <vars> regex, NOT_<WORD>.)
         const notVars = new Map();

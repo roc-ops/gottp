@@ -1,11 +1,15 @@
-// Tests for #971 and #972. #972: a row flagged with a one-character mark
-// before its first cell stays a record of its table, the mark an optional
-// field, decided by places alone (any character). #971: an unseen row of a
-// shape the samples don't show is not read by lines of its own (todo,
-// known limits): a line pinned with column() would also read a partial
-// row of a second table after a blank line or under its own header, which
-// base leaves unmatched (ADR 0007's header scope). Run from the repo
-// root:
+// Tests for #971 and #972, both known limits (moved to Later). #971: an
+// unseen row of a shape the samples don't show is not read by lines of its
+// own: a line pinned with column() would also read a partial row of a
+// second table after a blank line or under its own header, which the
+// template leaves unmatched (ADR 0007's header scope). #972: a row flagged
+// with a one-character mark before its first cell is not read into its
+// table. Owner decision (2026-12-17, "Drop unseen flag rows"): a flag line
+// that read unseen flagged rows would also read lines the template leaves
+// unmatched (an aligned footer, a second table's flagged row after a blank
+// line), loud -> silent, and positions alone can't tell them apart. The
+// reads are todo tests; the review repros (r982a, r982b, r982c) are guard
+// tests: those lines stay unmatched. Run from the repo root:
 //   node --test editor/test/*.test.js
 // The inputs are invented (documentation IPs, made-up names).
 'use strict';
@@ -75,7 +79,7 @@ const R1 = [
 const R2 = lines('MTU             Interface     Status   Type', 'xe-0/0/22       no-shut       8        65851', 'xxxxxxe23       tx-only       4        76');
 const R4 = lines('Flaps         Status    Type', 'Te1/0/25      full      access', 'xGi0/26       half      access');
 
-test('#971: a full table gets no lines of row shapes its samples don\'t show (no column() pins, as on 60)', () => {
+test('#971: a full table gets no lines of row shapes its samples don\'t show (no column() pins)', () => {
     for (const texts of [R1, [R2], [R4]]) {
         const tpl = gc.heuristicTemplate(named(texts));
         assert.doesNotMatch(tpl, /column\(/, tpl);
@@ -136,7 +140,9 @@ test('#971 repro 4 known limit: a headerless second table only the unseen text h
     assert.deepEqual(byKey(recs, 'flaps', 'xxe25'), [], fail);
 }));
 
-// --- #972: rows flagged with a one-character mark ---
+// --- #972: rows flagged with a one-character mark (known limit) ---
+
+const TODO972 = 'owner decision 2026-12-17 "Drop unseen flag rows": a flag line would also read lines left unmatched (aligned footer, a second table\'s flagged row), loud -> silent (#972, Later)';
 
 const MACS = lines(
     '   Vlan    Mac Address       Type        Ports',
@@ -145,7 +151,7 @@ const MACS = lines(
     '    30    0000.0c07.ac0c    dynamic     Gi1/0/3'
 );
 
-test('#972: a "*"-flagged row is a record of its table, the flag an optional field', withEngine(async (t, bridge) => {
+test('#972 known limit: a "*"-flagged row is a record of its table, the flag an optional field', { todo: TODO972 }, withEngine(async (t, bridge) => {
     const samples = named([MACS]);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.ok(r.gate1.passed, fail);
@@ -159,7 +165,7 @@ test('#972: a "*"-flagged row is a record of its table, the flag an optional fie
     ], fail);
 }));
 
-test('#972: an unseen flagged row in a place the samples don\'t show reads right', withEngine(async (t, bridge) => {
+test('#972 known limit: an unseen flagged row in a place the samples don\'t show reads right', { todo: TODO972 }, withEngine(async (t, bridge) => {
     const samples = named([MACS]);
     const { tpl, fail } = await check(bridge, samples);
     const unseen = lines(
@@ -182,8 +188,8 @@ test('#972: an unseen flagged row in a place the samples don\'t show reads right
 
 const PORTS = lines('  Port      Status    Vlan', '  Gi0/1     up        10', '* Gi0/2     down      20', '  Gi0/3     up        30');
 
-test('#972: a flagged row in the middle of the samples; unseen flagged rows elsewhere read right', withEngine(async (t, bridge) => {
-    const samples = named([PORTS]);
+test('#972 known limit: flagged rows across two samples read as one table, unseen flagged rows right', { todo: TODO972 }, withEngine(async (t, bridge) => {
+    const samples = named([PORTS, lines('  Port      Status    Vlan', '  Gi0/4     up        10', '* Gi0/5     down      20')]);
     const { tpl, r, fail } = await check(bridge, samples);
     assert.ok(r.gate1.passed, fail);
     const unseen = lines('  Port      Status    Vlan', '* Gi0/7     up        10', '  Gi0/8     down      20', '* Gi0/9     up        30');
@@ -197,79 +203,6 @@ test('#972: a flagged row in the middle of the samples; unseen flagged rows else
     ], fail);
 }));
 
-test('#972: flagged rows across two samples read as one table', withEngine(async (t, bridge) => {
-    const samples = named([PORTS, lines('  Port      Status    Vlan', '  Gi0/4     up        10', '* Gi0/5     down      20')]);
-    const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(r.gate1.passed, fail);
-    const unseen = lines('  Port      Status    Vlan', '  Gi0/7     up        10', '* Gi0/8     down      20', '  Gi0/9     up        30');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(unmatched, [], fail);
-    const rows = recs.filter(x => x.port !== undefined);
-    assert.deepEqual(rows.map(x => [x.port, x.status, x.vlan, x.flag || '']).sort(), [
-        ['Gi0/7', 'up', 10, ''],
-        ['Gi0/8', 'down', 20, '*'],
-        ['Gi0/9', 'up', 30, ''],
-    ], fail);
-}));
-
-// A table whose template as before fails gate 1 (two of its lines read one
-// sample row) isn't given the flag reading: it reads its samples as before,
-// marks and all, and stays loud, rather than passing gate 1 on a reading
-// that loses unseen rows (fuzz, #972).
-test('#972: a flagged table whose template as before is loud stays loud, read as before', withEngine(async (t, bridge) => {
-    const samples = named([
-        lines(
-            '  Neighbor     Port      Duplex    Vlan    Status',
-            '* Gi8/3        access    rx-only   connected 1048',
-            '  Eth5/4       380       half      up      270'
-        ),
-        lines(
-            '  Neighbor     Port      Duplex    Vlan    Status',
-            '  Te1/28       3679      auto      lag     3957',
-            '  Po4/42       notconnect down     fwd     3122',
-            '  Te0/24       260       trunk     trunk   disabled',
-            '* Eth3/29      1920      disabled  access  blk'
-        ),
-    ]);
-    const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(!r.gate1.passed, fail);
-    assert.doesNotMatch(tpl, /\{\{ flag/, fail);
-}));
-
-// An unseen line with a one-character word at the mark's column is read by
-// the flag line only with every value under its own header (column(), ADR
-// 0007), as for a pinned table, never by word order where the table's own
-// line needs no pins (review r982b): a footer, or a row with a value under
-// another column's header, stays unmatched as on 60.
-const W1 = lines('  Port      Status    Mode', '  Gi0/1     up        access', '* Gi0/2     down      trunk', '  Gi0/3     up        access');
-const W2 = lines('  Port      Status    Mode', '* Gi0/4     up        trunk', '  Gi0/5     down      access');
-const V1 = lines('   Vlan   Port      State', '   10     Gi1/0/1   up', '*  20     Gi1/0/2   down', '   30     Gi1/0/3   up');
-const V2 = lines('   Vlan   Port      State', '*  40     Gi1/0/4   up', '   50     Gi1/0/5   down');
-for (const [name, texts, unseen, line, key, want] of [
-    ['a flagged footer after a blank line', [W1, W2], lines('  Port      Status    Mode', '  Gi0/7     up        access', '', '* 2 entries flagged'), 4, 'port', [['Gi0/7', 'up', 'access', '']]],
-    ['a flagged row with a value under another column (dot1q under Mode)', [W1, W2], lines('  Port      Status    Mode', '  Gi0/7     up        access', 'D Gi0/8               dot1q tunnel'), 3, 'port', [['Gi0/7', 'up', 'access', '']]],
-    ['a flagged row with a value under another column (Gi1/0/6 under State)', [V1, V2], lines('   Vlan   Port      State', '   10     Gi1/0/1   up', '>  60               Gi1/0/6 down'), 3, 'vlan', [[10, 'Gi1/0/1', 'up', '']]],
-    ['a flagged short line after a blank line (fuzz seed 91, id 145)', ['  Type        Peer\n  Po5/24      2755\n| Te2/18      1590\n', '  Type        Peer\n  Eth2/37     auto\n  xe-4/20     847\n| Gi6/46      2737\n| Po8/6       1060\n'], '  Type        Peer\n  Po3/11      574\n  xe-6/40     no-shut\n  Eth2/4      3892\n  Te3/25      enabled\n  xe-4/28     201\n\n| 71 disabled\n', 8, 'type', null],
-]) {
-    test(`#972: ${name} is never read by the flag line (unmatched, as on 60)`, withEngine(async (t, bridge) => {
-        const { tpl, r, fail } = await check(bridge, named(texts));
-        // The flagged samples keep their reading: no right -> loud.
-        assert.ok(r.gate1.passed, fail);
-        assert.match(tpl, /\{\{ flag \| re\("\\\\S"\)/, fail);
-        const { recs, unmatched } = await parse(bridge, tpl, unseen);
-        assert.ok(unmatched.includes(line), `line ${line} read: ${JSON.stringify(recs)}\n${fail}`);
-        assert.ok(!recs.some(x => x.flag), JSON.stringify(recs) + '\n' + fail);
-        if (want) {
-            const rows = recs.filter(x => x[key] !== undefined);
-            const cols = Object.keys(rows[0] || {}).filter(k => k !== 'flag');
-            assert.deepEqual(rows.map(x => [...(key === 'vlan' ? [x.vlan, x.port, x.state] : [x.port, x.status, x.mode]), x.flag || '']), want, fail + cols);
-        }
-    }));
-}
-
-// The flag is decided by places alone, never by its character (review
-// r982a): the same layouts with "*", ">", "S", "D", "1", "|" or "x" as the
-// mark read the same.
 const macsWith = m => lines(
     '   Vlan    Mac Address       Type        Ports',
     m + '   10    0000.0c07.ac0a    dynamic     Gi1/0/1',
@@ -278,8 +211,8 @@ const macsWith = m => lines(
 );
 const portsWith = m => lines('  Port      Status    Vlan', '  Gi0/1     up        10', m + ' Gi0/2     down      20', '  Gi0/3     up        30');
 
-for (const m of ['*', '>', 'S', 'D', '1', '|', 'x']) {
-    test(`#972: a row flagged "${m}" is a record of its table, the flag an optional field`, withEngine(async (t, bridge) => {
+test('#972 known limit: a row flagged with any one character ("*", ">", "S", "D", "1", "|", "x") is a record of its table', { todo: TODO972 }, withEngine(async (t, bridge) => {
+    for (const m of ['*', '>', 'S', 'D', '1', '|', 'x']) {
         for (const [text, key, want] of [
             [macsWith(m), 'vlan', [[10, 'Gi1/0/1', m], [20, 'Gi1/0/2', ''], [30, 'Gi1/0/3', '']]],
             [portsWith(m), 'port', [['Gi0/1', 10, ''], ['Gi0/2', 20, m], ['Gi0/3', 30, '']]],
@@ -292,29 +225,39 @@ for (const m of ['*', '>', 'S', 'D', '1', '|', 'x']) {
             const got = rows.map(x => key === 'vlan' ? [x.vlan, x.ports, x.flag || ''] : [x.port, x.vlan, x.flag || '']);
             assert.deepEqual(got, want, fail);
         }
+    }
+}));
+
+// Guards: lines below a flagged table, or with a one-character word at
+// the mark's column, that the template leaves unmatched stay unmatched,
+// never read as flagged rows of the table (reviews r982b and r982c of
+// PR #982; the reason for the owner decision above).
+const W1 = lines('  Port      Status    Mode', '  Gi0/1     up        access', '* Gi0/2     down      trunk', '  Gi0/3     up        access');
+const W2 = lines('  Port      Status    Mode', '* Gi0/4     up        trunk', '  Gi0/5     down      access');
+const V1 = lines('   Vlan   Port      State', '   10     Gi1/0/1   up', '*  20     Gi1/0/2   down', '   30     Gi1/0/3   up');
+const V2 = lines('   Vlan   Port      State', '*  40     Gi1/0/4   up', '   50     Gi1/0/5   down');
+const WH = '  Port      Status    Mode';
+for (const [name, texts, unseen, line, word] of [
+    ['a flagged footer after a blank line', [W1, W2], lines(WH, '  Gi0/7     up        access', '', '* 2 entries flagged'), 4, 'entries'],
+    ['a flagged footer set in the table\'s columns after a blank line (footAligned)', [W1, W2], lines(WH, '  Gi0/7     up        access', '', '* 2         ports     flagged'), 4, 'ports'],
+    ['a flagged footer set in the table\'s columns (footAligned2)', [W1, W2], lines(WH, '  Gi0/7     up        access', '* 2         ports     flagged'), 3, 'ports'],
+    ['a second table\'s flagged row after a blank line (tbl2flag)', [W1, W2], lines(WH, '  Gi0/7     up        access', '', '* Po1       bundled   lacp', '  Po2       down      lacp'), 4, 'Po1'],
+    ['a second table\'s flagged row under a header of its own (tbl2hdr)', [W1, W2], lines(WH, '  Gi0/7     up        access', '', '  Name      Speed     Duplex', '* Gi0/9     1000      full', '  Gi0/10    100       half'), 5, 'Gi0/9'],
+    ['a flagged row with a value under another column (dot1q under Mode)', [W1, W2], lines(WH, '  Gi0/7     up        access', 'D Gi0/8               dot1q tunnel'), 3, 'Gi0/8'],
+    ['a flagged row with a value under another column (Gi1/0/6 under State)', [V1, V2], lines('   Vlan   Port      State', '   10     Gi1/0/1   up', '>  60               Gi1/0/6 down'), 3, 'Gi1/0/6'],
+    ['a flagged short line after a blank line (fuzz seed 91, id 145)', ['  Type        Peer\n  Po5/24      2755\n| Te2/18      1590\n', '  Type        Peer\n  Eth2/37     auto\n  xe-4/20     847\n| Gi6/46      2737\n| Po8/6       1060\n'], '  Type        Peer\n  Po3/11      574\n  xe-6/40     no-shut\n  Eth2/4      3892\n  Te3/25      enabled\n  xe-4/28     201\n\n| 71 disabled\n', 8, 'disabled'],
+]) {
+    test(`#972 guard: ${name} stays unmatched`, withEngine(async (t, bridge) => {
+        const { tpl, fail } = await check(bridge, named(texts));
+        assert.doesNotMatch(tpl, /\{\{ flag/, fail);
+        const { recs, unmatched } = await parse(bridge, tpl, unseen);
+        assert.ok(unmatched.includes(line), `line ${line} read: ${JSON.stringify(recs)}\n${fail}`);
+        assert.ok(!recs.some(x => Object.values(x).includes(word)), JSON.stringify(recs) + '\n' + fail);
     }));
 }
 
-// Where places alone can't tell a flag from a real one-character first
-// cell, the reading isn't used: the template is the one without it.
-test('#972: a mark on every row of the table is not read as a flag (by its place, a column with no header)', () => {
-    for (const ms of [['S', 'S', 'D'], ['*', '*', '*']]) {
-        const text = lines('  Port      Status    Vlan', `${ms[0]} Gi0/1     up        10`, `${ms[1]} Gi0/2     down      20`, `${ms[2]} Gi0/3     up        30`);
-        assert.doesNotMatch(gc.heuristicTemplate(named([text])), /\{\{ flag/);
-    }
-});
-
-test('#972: a one-character word under a header cell is not a flag', () => {
-    // Under the header's first cell.
-    const under = lines('Id   Name     Vlan', '1    core     10', '12   edge     20', '7    spare    30');
-    assert.doesNotMatch(gc.heuristicTemplate(named([under])), /\{\{ flag/);
-    // At the column of the header's first cell, the row's cells after it.
-    const at = lines('  Port        Status    Vlan', '  Gi0/1       up        10', '  S Gi0/2     down      20', '  Gi0/3       up        30');
-    assert.doesNotMatch(gc.heuristicTemplate(named([at])), /\{\{ flag/);
-});
-
 // A pinned table whose lines read rows of disjoint word counts is one
-// group, its records in input order (#875), as on 60.
+// group, its records in input order (#875).
 test('#971: a pinned table kept one group (#875) keeps its records in input order', withEngine(async (t, bridge) => {
     const text = lines('NAME  RX-PKTS  TX-PKTS', 'gxaa       50', 'gxab       51       7', 'gxae       53');
     const { tpl, r, fail } = await check(bridge, named([text]));
