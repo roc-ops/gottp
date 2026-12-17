@@ -138,10 +138,12 @@ test('#875 item 3: a header name of plain words filled under its last word only 
     assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
 }));
 
-test('#846: a table whose every column is filled is unchanged (no column() check)', () => {
+test('#846: a table whose every column is filled keeps its line without a column() check; only lines for unseen row shapes are pinned (#971)', () => {
     const hdr = 'NAME  RX-PKTS TX-PKTS  STATE';
     const tpl = gc.heuristicTemplate([{ name: 's', text: lines(hdr, 'gxaa       50      7   down', 'gxab       51      8   up') }]);
-    assert.doesNotMatch(tpl, /column\(/, tpl);
+    const data = tpl.split('\n').filter(l => l.startsWith('{{ name'));
+    assert.doesNotMatch(data[0], /column\(/, tpl);
+    assert.ok(data.length > 1 && data.slice(1).every(l => /column\(/.test(l)), tpl);
 });
 
 test('#846: a title line with a joined name over indented rows of many words passes gate 1 as on base (not a merged column)', withEngine(async (t, bridge) => {

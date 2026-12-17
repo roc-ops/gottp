@@ -283,7 +283,9 @@ test('a dense one-space table reads as on base whatever its samples\' alignment 
                 // (One line of the first sample's names: a shifted sample
                 // takes them, as on base. A vague "rx_pkts_tx_pkts" or
                 // "col3" when the shifted sample comes first is base's too.)
-                assert.equal(tpl.split('\n').filter(l => l.startsWith('{{ name')).length, 1, `one data line, as on base\n${fail}`);
+                // (The lines after it, pinned with column(), read unseen
+                // row shapes the samples don't show, #971.)
+                assert.equal(tpl.split('\n').filter(l => l.startsWith('{{ name') && !l.includes('column(')).length, 1, `one data line, as on base\n${fail}`);
             }
         }
     }

@@ -55,7 +55,7 @@ function records(data, g, key = 'name') {
 
 const HDR = 'NAME  RX-PKTS  TX-PKTS  STATE';
 
-test('#815.2: a column filled in all rows but one is pinned; an unseen row with only the other column is unmatched, never read wrong', withEngine(async (t, bridge) => {
+test('#815.2: a column filled in all rows but one is pinned; an unseen row with only the other column is read by its columns, never read wrong', withEngine(async (t, bridge) => {
     const samples = [{ name: 's', text: lines(HDR, 'eth0  12       7        up', 'eth1  40       9        down', 'eth2  41                up') }];
     const tpl = gc.heuristicTemplate(samples);
     assert.match(tpl, /column\("RX-PKTS"\)/, tpl);
@@ -68,9 +68,14 @@ test('#815.2: a column filled in all rows but one is pinned; an unseen row with 
         { name: 'eth1', rx_pkts: 40, tx_pkts: '9', state: 'down' },
         { name: 'eth2', rx_pkts: 41, tx_pkts: '', state: 'up' },
     ]);
-    // The issue's rows: TX-PKTS alone, and "-" in either column. No line
-    // of the template reads them, so they stay unmatched (loud).
-    for (const row of ['gx0            8        down', 'gx1            -        down', 'gx2   -                 up']) {
+    // The issue's rows: TX-PKTS alone is read by the line of its columns
+    // (#971), "-" in either column by none, so it stays unmatched.
+    {
+        const { data, unmatched } = await parse(bridge, tpl, lines(HDR, 'gx0            8        down'));
+        assert.deepEqual(records(data, 'names'), [{ name: 'gx0', tx_pkts: '8', state: 'down' }], tpl);
+        assert.deepEqual(unmatched, []);
+    }
+    for (const row of ['gx1            -        down', 'gx2   -                 up']) {
         const { data, unmatched } = await parse(bridge, tpl, lines(HDR, row));
         assert.deepEqual(records(data, 'names'), [], `${row}\n${JSON.stringify(data)}`);
         assert.deepEqual(unmatched, [2], row);
@@ -152,8 +157,8 @@ test('tabs: a pinned template reads tab-separated rows by their expanded columns
     // Tabs expand to stops of 8: "gx0\t5\t\tup" puts 5 at 8 (RX-PKTS) and
     // up at 24 (STATE); "gx1\t\t8\tdown" puts 8 at 16 (TX-PKTS).
     const { data, unmatched } = await parse(bridge, tpl, lines(HDR, 'gx0\t5\t7\tup', 'gx1\t\t8\tdown'));
-    assert.deepEqual(records(data, 'names'), [{ name: 'gx0', rx_pkts: 5, tx_pkts: '7', state: 'up' }]);
-    assert.deepEqual(unmatched, [3]);
+    assert.deepEqual(records(data, 'names'), [{ name: 'gx0', rx_pkts: 5, tx_pkts: '7', state: 'up' }, { name: 'gx1', tx_pkts: '8', state: 'down' }]);
+    assert.deepEqual(unmatched, []);
     // A tab-separated sample is left as it was: no column() in it.
     const tabbed = [{ name: 'a', text: lines('NAME\tRX-PKTS\tTX-PKTS\tSTATE', 'eth0\t12\t\tup', 'eth1\t\t9\tdown') }];
     assert.doesNotMatch(gc.heuristicTemplate(tabbed), /column\(/);
@@ -184,10 +189,12 @@ test('the <doc> notes name the pinned fields', () => {
     const samples = [{ name: 'a', text: lines(HDR, 'eth0  12                up', 'eth1           9        down') }];
     const tpl = gc.heuristicTemplate(samples, { explain: true });
     assert.match(tpl, /- name, tx_pkts, state, rx_pkts: column\(\) reads each only under its own header cell/, tpl);
-    assert.doesNotMatch(gc.heuristicTemplate([{ name: 'a', text: lines(HDR, 'eth0  12       7        up') }], { explain: true }), /column\(\)/);
+    // (A full table's own line stays unpinned; its lines for the row
+    // shapes the samples don't show are pinned, #971.)
+    assert.match(gc.heuristicTemplate([{ name: 'a', text: lines(HDR, 'eth0  12       7        up') }], { explain: true }), /- lines of 6 row shapes the samples don't show \(name, rx_pkts; name, tx_pkts; name, rx_pkts, tx_pkts; name, state; and 2 more\): a row with empty cells is read by the line of its filled columns/);
 });
 
-test('a table with no rows in doubt is unchanged, byte for byte', () => {
+test('a table with no rows in doubt keeps its line, byte for byte; a line per row shape its samples don\'t show follows it (#971)', () => {
     const tpl = gc.heuristicTemplate([{ name: 'a', text: lines(HDR, 'eth0  12       7        up', 'eth1  40       9        down') }]);
     assert.equal(tpl, [
         '<group void="">',
@@ -196,6 +203,19 @@ test('a table with no rows in doubt is unchanged, byte for byte', () => {
         '<group name="names*">',
         String.raw`{{ name | re("\\S*\\d\\S*") }} {{ rx_pkts | DIGIT | to_int }} {{ tx_pkts | DIGIT | to_int }} {{ state }}`,
         '</group>',
+        ...[
+            ['NAME', 'RX-PKTS'],
+            ['NAME', 'TX-PKTS'],
+            ['NAME', 'RX-PKTS', 'TX-PKTS'],
+            ['NAME', 'STATE'],
+            ['NAME', 'RX-PKTS', 'STATE'],
+            ['NAME', 'TX-PKTS', 'STATE'],
+        ].flatMap(cols => ['<group name="names*">', cols.map(c => ({
+            NAME: String.raw`{{ name | re("\\S*\\d\\S*") | column("NAME") }}`,
+            'RX-PKTS': '{{ rx_pkts | DIGIT | to_int | column("RX-PKTS") }}',
+            'TX-PKTS': '{{ tx_pkts | DIGIT | to_int | column("TX-PKTS") }}',
+            STATE: '{{ state | column("STATE") }}',
+        })[c]).join(' '), '</group>']),
         '',
     ].join('\n'));
 });
