@@ -317,18 +317,19 @@
     //    lines change; else the template is that of 59.
     // 61: key=value rows (#984): a key= token is layout, not cell text. A
     //    row of one pair joins the key=value table of its run at its
-    //    indent (rows of one pair each, two or more at one indent, are a
-    //    table; not under a header with a word over each word of every
-    //    row) (joinOnePairs); key=value rows with at most an index and
+    //    indent where a row of several has its key (rows of one pair
+    //    each, two or more at one indent, are a table; not under a header
+    //    with a word over each word of every row) (joinOnePairs); key=value rows with at most an index and
     //    one word before their first key= take no header line, unless the
     //    header has a word over each of their words (eqHeaderless); a
-    //    value holding "=" stops before a key= word (<vars> KV_WIDE); a
     //    key=value line of rows with no digit is kept, not left to the
     //    void group (keyAnchored); a line of joined rows of one pair that
     //    exact lines would leave in part to the void group is kept
     //    (guardCatchAll), so gate 1 fails it by its catch-all value; in an
     //    exact line, the key of such a row of one value word stays literal
-    //    text (descr={{ descr }}). Else the template is that of 60.
+    //    text (descr={{ descr }}). None of these where a sample holds a
+    //    lone key=value line with no digit (kvLone). Else the template is
+    //    that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -1334,9 +1335,14 @@
      * two or more rows of one pair, all at one indent, are a table of
      * their own. A row of one pair after a blank line, or at another
      * indent, is read as before; so is a run under a header line with a
-     * word over each word of every row.
+     * word over each word of every row. A row of one pair joins a run with
+     * rows of several only where its key is a key of one of them: the
+     * key= tokens of a value word ('comment="see x=1"', a pair x by
+     * EQ_KEY) make no table for the rows of other keys around it. It
+     * returns the joins, [{L, e}]: the build applies them (kvLone).
      */
     function joinOnePairs(lines) {
+        const out = [];
         const one = L => L.kind !== 'blank' && !L.eq && !L.kv && !L.legend && L.tokens && L.tokens.length > 0 ? eqOf(L.tokens, 1) : null;
         let i = 0;
         while (i < lines.length) {
@@ -1359,15 +1365,14 @@
                 const full = new Set(runs.filter(x => !x.e).map(x => x.L.indent));
                 const ones = runs.filter(x => x.e);
                 const indents = new Set(ones.map(x => x.L.indent));
-                const join = full.size ? ones.filter(x => full.has(x.L.indent)) : ones.length >= 2 && indents.size === 1 ? ones : [];
-                join.forEach(({ L, e }) => {
-                    L.eq = e;
-                    L.eqOne = true;
-                    L.kind = 'data';
-                });
+                const keys = new Set(runs.filter(x => !x.e).flatMap(x => x.L.eq.pairs.map(p => p.key)));
+                const join = full.size ? ones.filter(x => full.has(x.L.indent) && keys.has(x.e.pairs[0].key)) :
+                    ones.length >= 2 && indents.size === 1 ? ones : [];
+                out.push(...join);
             }
             i = Math.max(j, i + 1);
         }
+        return out;
     }
 
     /**
@@ -1382,7 +1387,7 @@
      * "mtu   x=1"): by positions, a header over its columns.
      */
     function eqHeaderless(rows, H) {
-        if (!rows.length || !rows.every(r => r.eq)) return false;
+        if (kvLone || !rows.length || !rows.every(r => r.eq)) return false;
         if (H && H.tokens && rows.every(r => r.tokens.length === H.tokens.length && r.tokens.every((t, k) => t.start === H.tokens[k].start))) return false;
         const index = rows.every(r => r.eq.prefix.length === 0 || /^\d+[:.]?$/.test(r.eq.prefix[0].text));
         return rows.every(r => r.eq.prefix.length - (index && r.eq.prefix.length ? 1 : 0) <= 1);
@@ -3415,8 +3420,6 @@
             else if (p.notVar) cap = ` | re("${p.notVar}")`;
             // (A guard column's no-number word, #825 item 2: a <vars> regex.)
             else if (p.type === 're' && p.re === PIPE_NO_NUMBER) cap = ` | re("${p.opt ? 'OPT_' : ''}${PIPE_NO_NUMBER_VAR}")`;
-            // (A key=value value holding "=", #984: a <vars> regex.)
-            else if (p.type === 'wide' && p.noKey) cap = ` | re("${p.opt ? 'OPT_' : ''}${KV_WIDE_VAR}")`;
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
@@ -3687,9 +3690,6 @@
                 // value (#519) stops before a word with "=".
                 const v = value(p, toks[ti]);
                 let end = p.type === 'wide' ? toks.length : run(ti);
-                // (A key=value value holding "=", KV_WIDE, #984, ends
-                // before a key= word.)
-                if (p.noKey) for (let k = ti + 1; k < end; k++) if (EQ_KEY.test(toks[k].text)) end = k;
                 if (p.type === 'kv') {
                     end = ti + 1;
                     while (end < toks.length && !toks[end].text.includes('=')) end++;
@@ -4929,6 +4929,14 @@
     // of the tables read tabIndented, and of the lines of the tables read
     // under a header.
     let tabReading = null;
+    // The build under way (buildHeuristic) holds a lone key=value line
+    // with no digit, a line of one pair no key=value table joined (#984):
+    // its key=value rows are read as on generate-core/60 (no row of one
+    // pair joins, no header is refused, eqHeaderless, and a line of rows
+    // with no digit is not kept, keyAnchored). The void group took that
+    // line on 60 too, and on 60 such inputs were loud more often than
+    // not; the new readings would leave the line void with gate 1 passing.
+    let kvLone = false;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
     const lineOfKey = (lines, k) => {
@@ -4969,7 +4977,18 @@
             });
         });
         undoDigitLabels(all);
-        all.forEach(joinOnePairs);
+        // (Key=value rows of one pair, #984: joined, unless a lone
+        // key=value line with no digit, kvLone, keeps the reading of
+        // generate-core/60.)
+        const joins = all.flatMap(joinOnePairs);
+        const joined = new Set(joins.map(x => x.L));
+        kvLone = all.some(ls => ls.some(L => L.kind !== 'blank' && !L.eq && !joined.has(L) && L.tokens && L.tokens.length > 0 &&
+            !/\d/.test(L.raw) && eqOf(L.tokens, 1)));
+        if (!kvLone) joins.forEach(({ L, e }) => {
+            L.eq = e;
+            L.eqOne = true;
+            L.kind = 'data';
+        });
         all.forEach(lines => lines.forEach(L => sampleLines.set(L, lines)));
         all.forEach(lines => sampleSets.set(lines, all));
         // Tables drawn with "|" borders (#600.4) are read first; the rest
@@ -10978,10 +10997,7 @@
             if (full.length === 0) return { type: 'word', opt: true };
             // A value holding "=" itself ('message="Sent = 18"') runs to the
             // next key it can: words with any spaces between them.
-            // It never runs over a key= word (KV_WIDE, #984): on a line of
-            // fewer keys, the next pair of a longer row is no more of it
-            // ('comment="a = b" type=yes' read by "... comment={{ comment }}").
-            if (full.some(v => v.slice(1).some(x => x.text.includes('=')))) return { type: 'wide', opt: empty, noKey: true };
+            if (full.some(v => v.slice(1).some(x => x.text.includes('=')))) return { type: 'wide', opt: empty };
             if (full.some(v => v.length > 1)) return { type: 'kv', opt: empty };
             return { type: colType(full.map(v => tokType(v[0].text))), opt: empty };
         };
@@ -11011,14 +11027,6 @@
         if (g.lines.length > 1) g.lines.forEach(markStart);
         return g;
     }
-
-    // A key=value value holding "=" (#984): words with any spaces between
-    // them, none after the first a key= word (EQ_KEY): a word with no letter
-    // first, or a letter, then letters, digits, "_", ".", "/" or "-", then
-    // the word's end or another character than "=". Written with "|", so in
-    // <vars> (KV_WIDE_VAR): "|" can't be written inside re().
-    const KV_WIDE = '\\S+(?: +(?:[^\\sA-Za-z]\\S*|[A-Za-z][A-Za-z0-9_./-]*(?:[^\\sA-Za-z0-9_./=-]\\S*)?))*';
-    const KV_WIDE_VAR = 'KV_WIDE';
 
     // literalKeyText: gate 1 accepts the key's digits as literal text
     // (parser/gate1.go literalWordFree, mirrored here and pinned by
@@ -12439,7 +12447,7 @@
      */
     function notWordVars(groups) {
         const names = new Map();
-        const used = new Set([OPT_MAC, PIPE_NO_NUMBER_VAR, 'OPT_' + PIPE_NO_NUMBER_VAR, KV_WIDE_VAR, 'OPT_' + KV_WIDE_VAR]);
+        const used = new Set([OPT_MAC, PIPE_NO_NUMBER_VAR, 'OPT_' + PIPE_NO_NUMBER_VAR]);
         const out = new Map();
         dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
             delete p.notVar;
@@ -13267,7 +13275,7 @@
      * lines.
      */
     function keyAnchored(tl) {
-        return tl.parts.some(p => isVar(p) && p.prefix && !p.keyName && EQ_KEY.test(p.prefix));
+        return !kvLone && tl.parts.some(p => isVar(p) && p.prefix && !p.keyName && EQ_KEY.test(p.prefix));
     }
 
     /**
@@ -13997,17 +14005,6 @@
         return out;
     }
 
-    /** kvWideVars: the <vars> regexes key=value values holding "=" read (KV_WIDE, #984), name → regex. */
-    function kvWideVars(groups) {
-        const out = new Map();
-        dataEntries(groups).forEach(({ tl }) => tl.parts.forEach(p => {
-            if (!isVar(p) || p.type !== 'wide' || !p.noKey || p.notVar) return;
-            if (p.opt) out.set('OPT_' + KV_WIDE_VAR, `(?:${KV_WIDE})?`);
-            else out.set(KV_WIDE_VAR, KV_WIDE);
-        }));
-        return out;
-    }
-
     function renderGroup(g, out) {
         if (g.lines.length === 0 && g.children.length === 0) return;
         // (A "_" group scoping a table by its header lines, pipeScopes.)
@@ -14277,13 +14274,11 @@
         const notVars = notWordVars(shown);
         const optMac = optMacVars(shown);
         const noNumber = noNumberVars(shown);
-        const kvWide = kvWideVars(shown);
-        if (optMac || notVars.size || noNumber.size || kvWide.size) {
+        if (optMac || notVars.size || noNumber.size) {
             out.push('<vars>');
             if (optMac) out.push(`${OPT_MAC} = ${JSON.stringify(`(?:${SIM.mac})?`)}`);
             notVars.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
             noNumber.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
-            kvWide.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
             out.push('</vars>');
         }
         if (ctx.voids.size > 0) {
@@ -14405,10 +14400,6 @@
         const noNums = [...new Set(vars.filter(({ p }) => p.type === 're' && p.re === PIPE_NO_NUMBER).map(({ p }) => p.name))];
         if (noNums.length) {
             notes.push(`- <vars> ${PIPE_NO_NUMBER_VAR}: a word that is no number, signed or not, so a numbered header's row is never read as a row; a regex with | written in <vars> since | can't be written inside re(); ${nameList(noNums)} read${noNums.length === 1 ? 's' : ''} it`);
-        }
-        const kvWides = [...new Set(vars.filter(({ p }) => p.type === 'wide' && p.noKey && !p.notVar).map(({ p }) => p.name))];
-        if (kvWides.length) {
-            notes.push(`- <vars> ${KV_WIDE_VAR}: a key=value value holding "=", words up to the next key= word, so a row's next pair is never read into it; a regex with | written in <vars> since | can't be written inside re(); ${nameList(kvWides)} read${kvWides.length === 1 ? 's' : ''} it`);
         }
         // A group with no lines and no child groups isn't written
         // (renderGroup), so no note names it.

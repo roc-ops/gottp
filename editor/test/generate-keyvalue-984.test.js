@@ -184,7 +184,12 @@ test('#984.1 a joined one-pair row of one typed word keeps its key as literal te
     assert.doesNotMatch(u, /mtu=1500/, `${tpl}\n${u}`);
 }));
 
-test('#984.3 a value holding "=" does not run over the next key= of its row', withEngine(async (t, bridge) => {
+test('#984.3 known limit: a value holding "=" does not run over the next key= of its row', {
+    todo: 'no case may go from right to loud (owner rule, #968; reaffirmed 2026-12-17 on #972): a value that stops ' +
+        'before a key= word fails an unseen row whose value holds a word of that shape (\'descr="see x=1"\'), which ' +
+        'generate-core/60 read right, and positions and key= tokens cannot tell such a value word from a pair. Read as ' +
+        'on generate-core/60: where a line of fewer keys matches the row too, TTP may run the value over the next pair',
+}, withEngine(async (t, bridge) => {
     const text = lines([
         '  0 as4-capability=down comment="a = b" type=yes',
         '  1 comment="a = b" type=yes as4-capability=down',
@@ -205,11 +210,9 @@ test('#984.3 a value holding "=" does not run over the next key= of its row', wi
 }));
 
 test('#984.3 known limit: a value holding a key= word ("see x=1") is one value', {
-    todo: 'by the key= token test "x=1" is a pair, so a value word of that shape ends the value. In the samples the ' +
-        'row reads with a field x (generate-core/60 read it into the value where a line of the same keys without x ' +
-        'matched too: TTP took that line, the one that ran values over real pairs, #984.3); unseen, the row has a key ' +
-        'the template does not know and gate 1 fails it (unmatched line). Positions and key= tokens cannot tell a ' +
-        'pair from such a value word',
+    todo: 'read as on generate-core/60: by the key= token test "x=1" is a pair, so in the samples the row reads ' +
+        'with a field x. Positions and key= tokens cannot tell a pair from such a value word; reading it as one ' +
+        'value would need the quotes (cell text)',
 }, withEngine(async (t, bridge) => {
     const text = lines([
         ' 0 disabled=yes l2mtu=core descr="see x=1" vlan-id=sfp1',
@@ -228,6 +231,49 @@ test('#984.3 known limit: a value holding a key= word ("see x=1") is one value',
     const r2 = await check(bridge, ['5 comment="see x=1" type=up speed=half\n'], tpl2);
     assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
     assert.deepEqual(pick(records(r2)[0], ['comment', 'type']), { comment: '"see x=1"', type: 'up' }, tpl2);
+}));
+
+test('#984.3 guard: an unseen value holding a key= word ("see x=1") still reads, as on generate-core/60', withEngine(async (t, bridge) => {
+    const text = lines([
+        '  name=192.0.2.7 type=edge descr=wlan1',
+        '  name=yes type=ether1 descr="p, q = 7"',
+        '  name=1500 type=sfp1',
+        '  type=ether2 descr=sfp1',
+        '  name=192.0.2.7 descr=""',
+        '  type=9000 descr=100',
+        '',
+        '  uptime=17',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, ['  name=sfp1 type=1500 descr="see x=1"\n'], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.deepEqual(pick(records(r)[0], ['name', 'type', 'descr', 'x']), { name: 'sfp1', type: '1500', descr: '"see x=1"' }, tpl);
+}));
+
+test('#984.1 guard: one-pair rows do not join a row whose only pairs are keys no other row has', withEngine(async (t, bridge) => {
+    // ('comment="see x=1"' is by key= tokens two pairs, comment and x: the
+    // rows of l2mtu and owner are no rows of its table. generate-core/60
+    // failed gate 1 here; it still does, not reading comment as '"see'.)
+    const text = lines([
+        ' l2mtu=1500',
+        ' comment="see x=1"',
+        ' l2mtu=sfp1',
+        ' owner=100',
+        '     uptime=5d',
+    ]);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+}));
+
+test('#984.1 guard: a lone key=value line with no digit keeps the input as generate-core/60 read it', withEngine(async (t, bridge) => {
+    // ("total=ok" at another indent: generate-core/60 failed gate 1 on
+    // this input; joining the one-pair rows would leave "total=ok" to the
+    // void group with gate 1 passing, loud to silent.)
+    const text = lines(['  0 rx-rate=no name=up speed=down', '  1 rx-rate=up', '  2 rx-rate=yes name=static speed=full', '  3 speed=auto', '  4 speed=down', '      total=ok']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
 }));
 
 test('#984.4 digit-free key=value rows are rows, not void lines', withEngine(async (t, bridge) => {
