@@ -276,6 +276,21 @@ test('#984.1 guard: a lone key=value line with no digit keeps the input as gener
     assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
 }));
 
+test('#984 guard: a key=value value holding "=", or a key of a row on no other row, keeps the input as generate-core/60 read it', withEngine(async (t, bridge) => {
+    // (generate-core/60 failed gate 1 on each: refusing the header, or
+    // joining the rows of one pair, left a value run over the next pair,
+    // comment="half rx-rate=up", or descr="see x=1" read as descr '"see',
+    // with gate 1 passing.)
+    for (const text of [
+        lines(['/ip address', '0 vlan-id=half comment=half rx-rate=up', '1 vlan-id=edge comment="c = d = e"', '2 vlan-id=auto comment="p, q = 7"', '    total=5d']),
+        lines(['R comment=up', 'D comment=10ms mode=wlan1 descr="lab rack" owner=10ms', 'X descr="see x=1"', 'R descr="lab rack"', 'D descr=ether1']),
+    ]) {
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, [text], tpl);
+        assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+    }
+}));
+
 test('#984.4 digit-free key=value rows are rows, not void lines', withEngine(async (t, bridge) => {
     const text = lines([
         'type=yes disabled=yes',

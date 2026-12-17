@@ -317,10 +317,12 @@
     //    lines change; else the template is that of 59.
     // 61: key=value rows (#984): a key= token is layout, not cell text. A
     //    row of one pair joins the key=value table of its run at its
-    //    indent where a row of several has its key (rows of one pair
-    //    each, two or more at one indent, are a table; not under a header
-    //    with a word over each word of every row) (joinOnePairs); key=value rows with at most an index and
-    //    one word before their first key= take no header line, unless the
+    //    indent where a row of several has its key and each key of those
+    //    rows is on two rows or more (rows of one pair each, two or more
+    //    at one indent, are a table; not under a header with a word over
+    //    each word of every row) (joinOnePairs); key=value rows with at
+    //    most an index and one word before their first key= take no
+    //    header line, unless the
     //    header has a word over each of their words (eqHeaderless); a
     //    key=value line of rows with no digit is kept, not left to the
     //    void group (keyAnchored); a line of joined rows of one pair that
@@ -328,8 +330,8 @@
     //    (guardCatchAll), so gate 1 fails it by its catch-all value; in an
     //    exact line, the key of such a row of one value word stays literal
     //    text (descr={{ descr }}). None of these where a sample holds a
-    //    lone key=value line with no digit (kvLone). Else the template is
-    //    that of 60.
+    //    lone key=value line with no digit, or a key=value value holding
+    //    "=" (kvOff). Else the template is that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -1338,8 +1340,10 @@
      * word over each word of every row. A row of one pair joins a run with
      * rows of several only where its key is a key of one of them: the
      * key= tokens of a value word ('comment="see x=1"', a pair x by
-     * EQ_KEY) make no table for the rows of other keys around it. It
-     * returns the joins, [{L, e}]: the build applies them (kvLone).
+     * EQ_KEY) make no table for the rows of other keys around it; nor
+     * does a run where a key of a row of several is on no other row
+     * ('descr="see x=1"' among rows of descr). It returns the joins,
+     * [{L, e}]: the build applies them (kvOff).
      */
     function joinOnePairs(lines) {
         const out = [];
@@ -1366,7 +1370,9 @@
                 const ones = runs.filter(x => x.e);
                 const indents = new Set(ones.map(x => x.L.indent));
                 const keys = new Set(runs.filter(x => !x.e).flatMap(x => x.L.eq.pairs.map(p => p.key)));
-                const join = full.size ? ones.filter(x => full.has(x.L.indent) && keys.has(x.e.pairs[0].key)) :
+                const rows = key => runs.filter(x => (x.e || x.L.eq).pairs.some(p => p.key === key)).length;
+                const twice = [...keys].every(key => rows(key) >= 2);
+                const join = full.size ? twice ? ones.filter(x => full.has(x.L.indent) && keys.has(x.e.pairs[0].key)) : [] :
                     ones.length >= 2 && indents.size === 1 ? ones : [];
                 out.push(...join);
             }
@@ -1387,7 +1393,7 @@
      * "mtu   x=1"): by positions, a header over its columns.
      */
     function eqHeaderless(rows, H) {
-        if (kvLone || !rows.length || !rows.every(r => r.eq)) return false;
+        if (kvOff || !rows.length || !rows.every(r => r.eq)) return false;
         if (H && H.tokens && rows.every(r => r.tokens.length === H.tokens.length && r.tokens.every((t, k) => t.start === H.tokens[k].start))) return false;
         const index = rows.every(r => r.eq.prefix.length === 0 || /^\d+[:.]?$/.test(r.eq.prefix[0].text));
         return rows.every(r => r.eq.prefix.length - (index && r.eq.prefix.length ? 1 : 0) <= 1);
@@ -4930,13 +4936,15 @@
     // under a header.
     let tabReading = null;
     // The build under way (buildHeuristic) holds a lone key=value line
-    // with no digit, a line of one pair no key=value table joined (#984):
-    // its key=value rows are read as on generate-core/60 (no row of one
-    // pair joins, no header is refused, eqHeaderless, and a line of rows
-    // with no digit is not kept, keyAnchored). The void group took that
-    // line on 60 too, and on 60 such inputs were loud more often than
-    // not; the new readings would leave the line void with gate 1 passing.
-    let kvLone = false;
+    // with no digit, a line of one pair no key=value table joined, or a
+    // key=value value holding "=" (#984): its key=value rows are read as
+    // on generate-core/60 (no row of one pair joins, no header is
+    // refused, eqHeaderless, and a line of rows with no digit is not
+    // kept, keyAnchored). The void group took the lone line on 60 too,
+    // and a value holding "=" runs to the next key it can, over a pair of
+    // a longer row on a line of fewer keys; on 60 such inputs were loud
+    // more often than not, and the new readings would leave them silent.
+    let kvOff = false;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
     const lineOfKey = (lines, k) => {
@@ -4978,13 +4986,18 @@
         });
         undoDigitLabels(all);
         // (Key=value rows of one pair, #984: joined, unless a lone
-        // key=value line with no digit, kvLone, keeps the reading of
-        // generate-core/60.)
+        // key=value line with no digit or a value holding "=", kvOff,
+        // keeps the reading of generate-core/60.)
         const joins = all.flatMap(joinOnePairs);
         const joined = new Set(joins.map(x => x.L));
-        kvLone = all.some(ls => ls.some(L => L.kind !== 'blank' && !L.eq && !joined.has(L) && L.tokens && L.tokens.length > 0 &&
-            !/\d/.test(L.raw) && eqOf(L.tokens, 1)));
-        if (!kvLone) joins.forEach(({ L, e }) => {
+        const eqIn = p => p.tok.text.slice(p.key.length + 1).includes('=') || p.toks.some(t => t.text.includes('='));
+        kvOff = all.some(ls => ls.some(L => {
+            if (L.kind === 'blank' || !L.tokens || L.tokens.length === 0) return false;
+            const e = L.eq || eqOf(L.tokens, 1);
+            if (!e) return false;
+            return e.pairs.some(eqIn) || (!L.eq && !joined.has(L) && !/\d/.test(L.raw));
+        }));
+        if (!kvOff) joins.forEach(({ L, e }) => {
             L.eq = e;
             L.eqOne = true;
             L.kind = 'data';
@@ -13275,7 +13288,7 @@
      * lines.
      */
     function keyAnchored(tl) {
-        return !kvLone && tl.parts.some(p => isVar(p) && p.prefix && !p.keyName && EQ_KEY.test(p.prefix));
+        return !kvOff && tl.parts.some(p => isVar(p) && p.prefix && !p.keyName && EQ_KEY.test(p.prefix));
     }
 
     /**
