@@ -48,8 +48,7 @@ test('table columns named Default, Chain, Re and Equal get the "_value" suffix',
         name: 'a',
         text: 'Name     Default  Chain    Re     Equal\nedge-1   10       input    a1     yes\nedge-2   20       output   b2     no\n',
     }]);
-    // (Lines for row shapes the samples don't show repeat the names, #971.)
-    assert.deepEqual([...new Set(varNames(tpl))], ['name', 'default_value', 'chain_value', 're_value', 'equal_value']);
+    assert.deepEqual(varNames(tpl), ['name', 'default_value', 'chain_value', 're_value', 'equal_value']);
 });
 
 test('a renamed variable stays unique within its group', () => {

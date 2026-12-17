@@ -30,9 +30,7 @@ async function check(bridge, samples) {
 }
 
 /** dataGroups is the names of a template's data groups. */
-// (Groups of one table share its name: lines for row shapes the samples
-// don't show are groups of their own, #971.)
-const dataGroups = tpl => [...new Set([...tpl.matchAll(/<group name="([^"]+)">/g)].map(m => m[1]))];
+const dataGroups = tpl => [...tpl.matchAll(/<group name="([^"]+)">/g)].map(m => m[1]);
 
 // ---------------------------------------------- #520 one group per run
 

@@ -211,9 +211,8 @@ test('#829 item 2: one sparse column beside filled ones reads an unseen row of t
     const { tpl, r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, true, fail);
     const { recs, unmatched } = await parse(bridge, tpl, lines(H, 'eth8  4        7        up', 'eth9           7        up'));
-    // (The empty-cell row is read by its line of the filled columns, #971.)
-    unseenRight(recs, [{ name: 'eth8', rx_pkts: 4, tx_pkts: '7', state: 'up' }, { name: 'eth9', tx_pkts: '7', state: 'up' }], 'name', fail);
-    assert.deepEqual(unmatched, [], fail);
+    unseenRight(recs, [{ name: 'eth8', rx_pkts: 4, tx_pkts: '7', state: 'up' }], 'name', fail);
+    assert.deepEqual(unmatched, [3], fail);
 }));
 
 test('#829 item 3: one-space header cells read an unseen row off its header words not at all', withEngine(async (t, bridge) => {

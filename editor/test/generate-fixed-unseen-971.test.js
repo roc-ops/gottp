@@ -1,7 +1,10 @@
-// Tests for #971 and #972: on space-only input, an unseen row of a shape
-// the samples don't show (an empty last or middle cell) reads right, and a
-// row flagged with a one-character mark ("*") before its first cell stays
-// a record of its table, the mark an optional field. Run from the repo
+// Tests for #971 and #972. #972: a row flagged with a one-character mark
+// before its first cell stays a record of its table, the mark an optional
+// field, decided by places alone (any character). #971: an unseen row of a
+// shape the samples don't show is not read by lines of its own (todo,
+// known limits): a line pinned with column() would also read a partial
+// row of a second table after a blank line or under its own header, which
+// base leaves unmatched (ADR 0007's header scope). Run from the repo
 // root:
 //   node --test editor/test/*.test.js
 // The inputs are invented (documentation IPs, made-up names).
@@ -63,67 +66,53 @@ async function parse(bridge, tpl, text) {
 /** byKey is the records of recs whose field key is k, without empty fields. */
 const byKey = (recs, key, k) => recs.filter(x => x[key] === k).map(x => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== '' && v !== null)));
 
-// --- #971: unseen rows of shapes the samples don't show ---
+// --- #971: unseen rows of shapes the samples don't show (known limits) ---
 
 const R1 = [
     lines('Name    Status          Vlan', 'xe20         3          disabled', '1/21         7          enabled'),
     lines('Name    Status          Vlan', '0/22         7          enabled', '1/23         1          disabled'),
 ];
-
-test('#971 repro 1: an unseen row with its last cell empty reads right', withEngine(async (t, bridge) => {
-    const samples = named(R1);
-    const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(r.gate1.passed, fail);
-    const unseen = lines('Name    Status          Vlan', '0/24         7          enabled', '0/29         1');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(unmatched, [], fail);
-    assert.deepEqual(byKey(recs, 'name', '0/24'), [{ name: '0/24', status: 7, vlan: 'enabled' }], fail);
-    assert.deepEqual(byKey(recs, 'name', '0/29'), [{ name: '0/29', status: 1 }], fail);
-    // The samples' own rows read as before.
-    for (const s of R1) assert.deepEqual((await parse(bridge, tpl, s)).unmatched, [], fail);
-}));
-
-test('#971 repro 1: an unseen row with its middle cell empty reads right; a line of its first cell alone (a prompt, a count) is left unmatched, never a record', withEngine(async (t, bridge) => {
-    const samples = named(R1);
-    const { tpl, fail } = await check(bridge, samples);
-    // (A row with only its first cell is lost, as on base: by position it
-    // is a prompt such as "sw1#" or a count, #973.)
-    const unseen = lines('Name    Status          Vlan', '0/30', '0/31                    enabled', '0/32         9          disabled', 'sw1#');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(unmatched, [2, 5], fail);
-    assert.deepEqual(byKey(recs, 'name', '0/30'), [], fail);
-    assert.deepEqual(byKey(recs, 'name', 'sw1#'), [], fail);
-    assert.deepEqual(byKey(recs, 'name', '0/31'), [{ name: '0/31', vlan: 'enabled' }], fail);
-    assert.deepEqual(byKey(recs, 'name', '0/32'), [{ name: '0/32', status: 9, vlan: 'disabled' }], fail);
-}));
-
-test('#971: an unseen row whose value sits under no header cell is left unread, never read under a neighbour', withEngine(async (t, bridge) => {
-    const samples = named(R1);
-    const { tpl, fail } = await check(bridge, samples);
-    // "5" stands in the gap between Status and Vlan.
-    const unseen = lines('Name    Status          Vlan', '0/33                 5');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(byKey(recs, 'name', '0/33'), [], fail);
-    assert.deepEqual(unmatched, [2], fail);
-}));
-
 const R2 = lines('MTU             Interface     Status   Type', 'xe-0/0/22       no-shut       8        65851', 'xxxxxxe23       tx-only       4        76');
+const R4 = lines('Flaps         Status    Type', 'Te1/0/25      full      access', 'xGi0/26       half      access');
 
-test('#971 repro 2: an unseen row with a middle cell empty reads right', withEngine(async (t, bridge) => {
-    const samples = named([R2]);
-    const { tpl, r, fail } = await check(bridge, samples);
+test('#971: a full table gets no lines of row shapes its samples don\'t show (no column() pins, as on 59)', () => {
+    for (const texts of [R1, [R2], [R4]]) {
+        const tpl = gc.heuristicTemplate(named(texts));
+        assert.doesNotMatch(tpl, /column\(/, tpl);
+    }
+});
+
+// The review of PR #982 (r982a): lines of unseen row shapes pinned with
+// column() read a second table's partial rows after a blank line, and
+// under a header of their own, as rows of the first table, where base
+// leaves them unmatched (loud). They stay unmatched.
+test('#971: a second table\'s partial rows after the table stay unmatched, never read under the first table\'s names', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named([R4]));
     assert.ok(r.gate1.passed, fail);
-    const unseen = lines('MTU             Interface     Status   Type', 'xe-0/0/22       no-shut       8        65851', 'xxxxGi0/31      rx-only                158');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(unmatched, [], fail);
-    assert.deepEqual(byKey(recs, 'mtu', 'xxxxGi0/31'), [{ mtu: 'xxxxGi0/31', interface: 'rx-only', type: 158 }], fail);
-    assert.deepEqual(byKey(recs, 'mtu', 'xe-0/0/22'), [{ mtu: 'xe-0/0/22', interface: 'no-shut', status: 8, type: 65851 }], fail);
+    for (const [unseen, un] of [
+        [lines('Flaps         Status    Type', 'Te1/0/27      full      access', '', 'o6/24         4', 'xxe25                   67'), [4, 5]],
+        [lines('Flaps         Status    Type', 'Te1/0/27      full      access', '', 'Port          Count', 'o6/24         4', 'Po2           9'), [4, 5, 6]],
+    ]) {
+        const { recs, unmatched } = await parse(bridge, tpl, unseen);
+        assert.deepEqual(unmatched, un, fail);
+        assert.deepEqual(recs.filter(x => x.flaps).map(x => x.flaps), ['Te1/0/27'], fail);
+    }
 }));
 
-// A headerless second table: no header line, so no column() check can
-// place an unseen row's values by position. Those shapes are #973's
-// (positions alone can't be checked by the engine there); the tests keep
-// what Generate does now: the row is never read under the wrong column.
+test('#971 repro 1 known limit: an unseen row with its last or middle cell empty reads right', { todo: 'positions can\'t scope a line for it to its own table (ADR 0007); #973' }, withEngine(async (t, bridge) => {
+    const { tpl, fail } = await check(bridge, named(R1));
+    const { recs, unmatched } = await parse(bridge, tpl, lines('Name    Status          Vlan', '0/24         7          enabled', '0/29         1', '0/31                    enabled'));
+    assert.deepEqual(unmatched, [], fail);
+    assert.deepEqual(byKey(recs, 'name', '0/29'), [{ name: '0/29', status: 1 }], fail);
+    assert.deepEqual(byKey(recs, 'name', '0/31'), [{ name: '0/31', vlan: 'enabled' }], fail);
+}));
+
+test('#971 repro 2 known limit: an unseen row with a middle cell empty reads right', { todo: 'positions can\'t scope a line for it to its own table (ADR 0007); #973' }, withEngine(async (t, bridge) => {
+    const { tpl, fail } = await check(bridge, named([R2]));
+    const { recs } = await parse(bridge, tpl, lines('MTU             Interface     Status   Type', 'xxxxGi0/31      rx-only                158'));
+    assert.deepEqual(byKey(recs, 'mtu', 'xxxxGi0/31'), [{ mtu: 'xxxxGi0/31', interface: 'rx-only', type: 158 }], fail);
+}));
+
 const R3 = lines(
     'Cost            Type            Duplex            MTU   Speed',
     'Po6/1            511                 2             44      58',
@@ -133,67 +122,18 @@ const R3 = lines(
     'Po6/32                  7881            disabled           9     1'
 );
 
-test('#971 repro 3: an unseen row of a headerless second table with a cell empty is never read under the wrong column', withEngine(async (t, bridge) => {
-    const samples = named([R3]);
-    const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(r.gate1.passed, fail);
-    const unseen = lines(
-        'Cost            Type            Duplex            MTU   Speed',
-        'Po6/1            511                 2             44      58',
-        '',
-        'e31                     876             disabled           8     549',
-        'Po6/40                  403                             8761     6'
-    );
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.ok(recs.every(x => !Object.values(x).includes('Po6/40')), fail);
-    assert.deepEqual(unmatched, [5], fail);
-}));
-
 test('#971 repro 3 known limit: an unseen row of a headerless second table with a cell empty reads right or fails gate 1', { todo: 'no header line to check its values by position (#973)' }, withEngine(async (t, bridge) => {
-    const samples = named([R3]);
-    const { tpl, r, fail } = await check(bridge, samples);
+    const { tpl, r, fail } = await check(bridge, named([R3]));
     const unseen = lines('Cost            Type            Duplex            MTU   Speed', 'Po6/1            511                 2             44      58', '', 'Po6/40                  403                             8761     6');
     const { recs } = await parse(bridge, tpl, unseen);
     assert.ok(!r.gate1.passed || recs.some(x => Object.values(x).includes('Po6/40')), fail);
 }));
 
-const R4 = lines('Flaps         Status    Type', 'Te1/0/25      full      access', 'xGi0/26       half      access');
-
-test('#971 repro 4: the table alone reads right; an unseen row with a value under no header is left unread', withEngine(async (t, bridge) => {
-    const samples = named([R4]);
-    const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(r.gate1.passed, fail);
-    const unseen = lines('Flaps         Status    Type', 'Te1/0/25      full      access', 'xGi0/26       half      access', '', 'o6/24                                 4');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(byKey(recs, 'flaps', 'Te1/0/25'), [{ flaps: 'Te1/0/25', status: 'full', type: 'access' }], fail);
-    assert.ok(recs.every(x => !Object.values(x).includes('o6/24')), fail);
-    assert.deepEqual(unmatched, [5], fail);
-}));
-
 test('#971 repro 4 known limit: a headerless second table only the unseen text has is never read under the first table\'s columns', { todo: 'a full row of it is laid out like a row of the table, by position (#973)' }, withEngine(async (t, bridge) => {
-    const samples = named([R4]);
-    const { tpl, fail } = await check(bridge, samples);
+    const { tpl, fail } = await check(bridge, named([R4]));
     const unseen = lines('Flaps         Status    Type', 'Te1/0/25      full      access', '', 'xxe25           tun                  67');
     const { recs } = await parse(bridge, tpl, unseen);
     assert.deepEqual(byKey(recs, 'flaps', 'xxe25'), [], fail);
-}));
-
-// A table that already shows rows with empty cells (pinned with column()
-// on base): unseen rows of the shapes it doesn't show read right too.
-const SPARSE = lines('Port      Status    Speed     Vlan', 'Gi0/1     up        1000      10', 'Gi0/5     up        100', 'Gi0/3     up        10        30');
-
-test('#971: a pinned table reads unseen rows of the shapes its samples don\'t show', withEngine(async (t, bridge) => {
-    const samples = named([SPARSE]);
-    const { tpl, r, fail } = await check(bridge, samples);
-    assert.ok(r.gate1.passed, fail);
-    const unseen = lines('Port      Status    Speed     Vlan', 'Gi0/7     up        1000      10', 'Gi0/8               10        30', 'Gi0/9     up', 'Gi0/10              10', 'Gi0/11    up                  40', 'Gi0/12    up        1000');
-    const { recs, unmatched } = await parse(bridge, tpl, unseen);
-    assert.deepEqual(unmatched, [], fail);
-    assert.deepEqual(byKey(recs, 'port', 'Gi0/8'), [{ port: 'Gi0/8', speed: 10, vlan: 30 }], fail);
-    assert.deepEqual(byKey(recs, 'port', 'Gi0/9'), [{ port: 'Gi0/9', status: 'up' }], fail);
-    assert.deepEqual(byKey(recs, 'port', 'Gi0/10'), [{ port: 'Gi0/10', speed: 10 }], fail);
-    assert.deepEqual(byKey(recs, 'port', 'Gi0/11'), [{ port: 'Gi0/11', status: 'up', vlan: 40 }], fail);
-    assert.deepEqual(byKey(recs, 'port', 'Gi0/12'), [{ port: 'Gi0/12', status: 'up', speed: 1000 }], fail);
 }));
 
 // --- #972: rows flagged with a one-character mark ---
@@ -296,36 +236,67 @@ test('#972: a flagged table whose template as before is loud stays loud, read as
     assert.doesNotMatch(tpl, /\{\{ flag/, fail);
 }));
 
+
+// The flag is decided by places alone, never by its character (review
+// r982a): the same layouts with "*", ">", "S", "D", "1", "|" or "x" as the
+// mark read the same.
+const macsWith = m => lines(
+    '   Vlan    Mac Address       Type        Ports',
+    m + '   10    0000.0c07.ac0a    dynamic     Gi1/0/1',
+    '    20    0000.0c07.ac0b    static      Gi1/0/2',
+    '    30    0000.0c07.ac0c    dynamic     Gi1/0/3'
+);
+const portsWith = m => lines('  Port      Status    Vlan', '  Gi0/1     up        10', m + ' Gi0/2     down      20', '  Gi0/3     up        30');
+
+for (const m of ['*', '>', 'S', 'D', '1', '|', 'x']) {
+    test(`#972: a row flagged "${m}" is a record of its table, the flag an optional field`, withEngine(async (t, bridge) => {
+        for (const [text, key, want] of [
+            [macsWith(m), 'vlan', [[10, 'Gi1/0/1', m], [20, 'Gi1/0/2', ''], [30, 'Gi1/0/3', '']]],
+            [portsWith(m), 'port', [['Gi0/1', 10, ''], ['Gi0/2', 20, m], ['Gi0/3', 30, '']]],
+        ]) {
+            const { tpl, r, fail } = await check(bridge, named([text]));
+            assert.ok(r.gate1.passed, fail);
+            const { recs, unmatched } = await parse(bridge, tpl, text);
+            assert.deepEqual(unmatched, [], fail);
+            const rows = recs.filter(x => x[key] !== undefined);
+            const got = rows.map(x => key === 'vlan' ? [x.vlan, x.ports, x.flag || ''] : [x.port, x.vlan, x.flag || '']);
+            assert.deepEqual(got, want, fail);
+        }
+    }));
+}
+
+// Where places alone can't tell a flag from a real one-character first
+// cell, the reading isn't used: the template is the one without it.
+test('#972: a mark on every row of the table is not read as a flag (by its place, a column with no header)', () => {
+    for (const ms of [['S', 'S', 'D'], ['*', '*', '*']]) {
+        const text = lines('  Port      Status    Vlan', `${ms[0]} Gi0/1     up        10`, `${ms[1]} Gi0/2     down      20`, `${ms[2]} Gi0/3     up        30`);
+        assert.doesNotMatch(gc.heuristicTemplate(named([text])), /\{\{ flag/);
+    }
+});
+
+test('#972: a one-character word under a header cell is not a flag', () => {
+    // Under the header's first cell.
+    const under = lines('Id   Name     Vlan', '1    core     10', '12   edge     20', '7    spare    30');
+    assert.doesNotMatch(gc.heuristicTemplate(named([under])), /\{\{ flag/);
+    // At the column of the header's first cell, the row's cells after it.
+    const at = lines('  Port        Status    Vlan', '  Gi0/1       up        10', '  S Gi0/2     down      20', '  Gi0/3       up        30');
+    assert.doesNotMatch(gc.heuristicTemplate(named([at])), /\{\{ flag/);
+});
+
 // A pinned table whose lines read rows of disjoint word counts is one
-// group, its records in input order (#875). The lines of unseen row shapes
-// are groups of their own after it, so the samples' records keep their
-// order; only rows of a shape the samples don't show come after the rest.
+// group, its records in input order (#875), as on 59.
 test('#971: a pinned table kept one group (#875) keeps its records in input order', withEngine(async (t, bridge) => {
     const text = lines('NAME  RX-PKTS  TX-PKTS', 'gxaa       50', 'gxab       51       7', 'gxae       53');
     const { tpl, r, fail } = await check(bridge, named([text]));
     assert.ok(r.gate1.passed, fail);
-    let { recs, unmatched } = await parse(bridge, tpl, text);
+    const { recs, unmatched } = await parse(bridge, tpl, text);
     assert.deepEqual(unmatched, [], fail);
     assert.deepEqual(recs.filter(x => x.name).map(x => x.name), ['gxaa', 'gxab', 'gxae'], fail);
-    const ports = lines('Port      Status    Speed     Vlan', 'Gi0/1     up        1000      10', 'Gi0/5     up        100', 'Gi0/3     up        10        30');
-    const c2 = await check(bridge, named([ports]));
-    assert.ok(c2.r.gate1.passed, c2.fail);
-    ({ recs, unmatched } = await parse(bridge, c2.tpl, ports));
-    assert.deepEqual(unmatched, [], c2.fail);
-    assert.deepEqual(recs.filter(x => x.port).map(x => x.port), ['Gi0/1', 'Gi0/5', 'Gi0/3'], c2.fail);
-    // An unseen row of a shape the samples don't show (Vlan without
-    // Speed) is read, after the rows of the shapes they show.
-    const unseen = lines('Port      Status    Speed     Vlan', 'Gi0/7     up                  70', 'Gi0/8     up        100', 'Gi0/9     up        10        90');
-    ({ recs, unmatched } = await parse(bridge, c2.tpl, unseen));
-    assert.deepEqual(unmatched, [], c2.fail);
-    assert.deepEqual(recs.filter(x => x.port).map(x => [x.port, x.speed, x.vlan]), [['Gi0/8', 100, undefined], ['Gi0/9', 10, 90], ['Gi0/7', undefined, 70]], c2.fail);
 }));
 
-// A sample with a tab gets no lines of unseen row shapes, also where
-// Generate reads its tabs at 8-column stops (#925): an unseen row's tab
-// moves the values after it by the width of the text before it, so a value
-// can sit under the next header (fuzz, #971).
-test('#971: a tabbed table gets no lines of unseen shapes; a row its tab shifts is never read under the wrong column', withEngine(async (t, bridge) => {
+// A tabbed table: an unseen row's tab moves the values after it by the
+// width of the text before it (#925, fuzz of #971).
+test('#971: a tabbed table gets no column() lines; a row its tab shifts is never read under the wrong column', withEngine(async (t, bridge) => {
     const hdr = ['Port\tCost    Type\tSpeed', '  ------------------------------'];
     const samples = named([
         lines(...hdr, '  Gi0/1\t153     32\tauto', '  Gi0/2\t857     797\ttrunk', '  Gi0/3\t577     784\tauto'),

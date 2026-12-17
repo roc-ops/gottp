@@ -309,6 +309,13 @@
     //    one-record group joins with other lines (rows on both sides), are
     //    in doubt (strayDoubts, sparseDoubts) (#966, #923). Doubts only:
     //    the template is that of 58.
+    // 60: a row flagged with a one-character word before its table's
+    //    first cell ("*", ">", "S", "1", any character) is a record of
+    //    the table with the mark as an optional field (flagMarks,
+    //    flagRows, addFlags) (#972). Decided by places alone: the mark
+    //    sits at one column before every cell of the header line and
+    //    every row, and some row of the table has none. Elsewhere the
+    //    template is that of 59.
     const GENERATOR_VERSION = 'generate-core/60';
 
     // ------------------------------------------------------------ samples
@@ -9592,16 +9599,8 @@
                 if (!sets.has(r)) sets.set(r, []);
                 sets.get(r).push(tl);
             });
-            if (sets.size < 2) continue;
-            // (The table's own lines are split, or kept one group, as
-            // they would be without the lines of unseen row shapes,
-            // #971: the samples' records keep their order. Each shape
-            // line is a group of its own after them.)
-            const own = [...sets].filter(([r]) => !r.shape).map(([, lines]) => lines);
-            const shaped = [...sets].filter(([r]) => r.shape).map(([, lines]) => lines);
-            const apart = own.length < 2 || apartCounts(own);
-            if (apart && !shaped.length) continue;
-            const parts = (apart ? [[].concat(...own)] : own).concat(shaped).map(lines => Object.assign(newGroup(g.name, g.list), { lines, names: g.names, pinned: true }));
+            if (sets.size < 2 || apartCounts([...sets.values()])) continue;
+            const parts = [...sets.values()].map(lines => Object.assign(newGroup(g.name, g.list), { lines, names: g.names, pinned: true }));
             groups.splice(i, 1, ...parts);
             i += parts.length - 1;
         }
@@ -9633,40 +9632,15 @@
     }
 
     /**
-     * unseenShapes (#971) finds, for a table read under a header on input
-     * laid out with spaces only, the rows of shapes its samples don't show:
-     * a row with an empty cell (last or middle) that no line of the table
-     * reads, so TTP leaves it unmatched and it is lost with gate 1
-     * passing. For each such shape (the first column filled, any set of
-     * the others), it plans a line of those columns, each value pinned
-     * with column() to its header (ADR 0007). Such a line reads a row of
-     * that shape right by construction: each value of the row must
-     * overlap its own header's cell and no other cell of the header line,
-     * so at most one line's columns fit a row's values, and a row whose
-     * values fit none (a value in a gap, a cell of two words) is left
-     * unmatched, as before. The lines go in at the end of the build
-     * (addShapes), each a group of its own named as the table's
-     * (splitPinned); the table's own lines are kept as they were.
-     *
-     * Only where that is sound: a table with a header line of one line
-     * (each header text a whole word once on it, ignored by the void
-     * group, no row holding one), every variable one plain word under a
-     * header of its own, every column read, the first filled in every
-     * row; the table alone in its samples (every other line one the void
-     * group ignores, so no row of another table, seen or unseen, sits
-     * where these lines read); no tab in any sample; no row of the table
-     * in doubt or audited; at most SHAPE_COLUMNS columns (a line per
-     * shape: 2^(n-1) lines at most). A new line that reads a line of the
-     * samples is dropped: the samples read as before. Positions only:
-     * never a cell's text or kind.
+     * TABLE_COLUMNS is the most columns of a table shapeTable takes
+     * (#972): its flag reading was checked on tables of 2 to 6 columns.
      */
-    const SHAPE_COLUMNS = 6;
+    const TABLE_COLUMNS = 6;
 
     /**
-     * shapeTable is table g as unseenShapes and flagRows (#971, #972)
-     * read it, or null when they can't: a list group of its own pin with
+     * shapeTable is table g as flagRows (#972) reads it, or null when they can't: a list group of its own pin with
      * no children, not in doubt or audited, pinned or one line that needs
-     * no pins; 2 to SHAPE_COLUMNS distinct valid header texts, each a
+     * no pins; 2 to TABLE_COLUMNS distinct valid header texts, each a
      * whole word once on header lines the void group ignores, none in a
      * row; every line at one indent, every variable one plain word under
      * a column of its own, in header order (a pinned table's checked
@@ -9683,7 +9657,7 @@
         if (g.lines.some(tl => tl.indent !== g.lines[0].indent)) return null;
         const order = [...pin.heads.keys()];
         const n = order.length;
-        if (n < 2 || n > SHAPE_COLUMNS || order.some(c => !validHeader(pin.heads.get(c) || ''))) return null;
+        if (n < 2 || n > TABLE_COLUMNS || order.some(c => !validHeader(pin.heads.get(c) || ''))) return null;
         const heads = order.map(c => pin.heads.get(c));
         if (new Set(heads).size !== n) return null;
         // Every variable one word, under a column of its own; a
@@ -9733,110 +9707,18 @@
         };
     }
 
-    function unseenShapes(ctx, groups, all) {
-        if (all.some(lines => lines.some(L => L.raw.includes('\t')))) return;
-        const doubtful = new Set(ctx.doubts.map(d => d.g));
-        const auditedG = new Set(ctx.audits.map(d => d.g));
-        const bySample = new Map(all.map(lines => [lines.length ? lines[0].sample : null, lines]));
-        const voided = new Set(ctx.voidLines.filter(L => ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))));
-        for (const g of groups) {
-            const t = shapeTable(g, groups, doubtful, auditedG, voided);
-            if (!t) continue;
-            const pin = g.pin;
-            const { order, heads, src } = t;
-            const n = order.length;
-            // The table alone in its samples.
-            const rowLines = new Set(pin.rows.map(r => r.line));
-            if (all.some(lines => lines.some(L => L.kind !== 'blank' && L.raw.trim() !== '' && !rowLines.has(L) && !voided.has(L)))) continue;
-            // Each row read by a line as its cells, every value under its
-            // header (pinned, as the engine checks it), the first filled.
-            const pinnedOf = tl => Object.assign({}, tl, { parts: tl.parts.map(p => Object.assign({}, p, { column: pin.heads.get(pin.colOf.get(p.name)) })) });
-            const reads = tableReads(pin, sm => bySample.get(sm), x => x.raw);
-            const pinnedLines = g.lines.map(pinnedOf);
-            const shapeOf = got => order.filter(c => got.has(c)).join(',');
-            const seen = new Set();
-            const toks = [];
-            let bad = false;
-            for (const r of pin.rows) {
-                const cells = headerAbove(bySample.get(r.line.sample) || [], r.line.index, heads, x => x.raw);
-                const got = pinnedLines.map(tl => reads(tl, r.line, r.line.raw, cells)).filter(Boolean);
-                if (!cells || got.length !== 1 || !got[0].has(order[0]) || [...got[0]].some(([c, x]) => (r.cells[c] || []).join(' ') !== x.v)) {
-                    bad = true;
-                    break;
-                }
-                seen.add(shapeOf(got[0]));
-                toks.push({ r, cells, got: got[0] });
-            }
-            if (bad) continue;
-            // The shapes no line of the table reads: each a line. (Of two
-            // columns or more: a line of the first value alone would read
-            // an unseen prompt, title or count, "sw1#", as a row.)
-            const plan = [];
-            for (let m = 1; m < 1 << (n - 1); m++) {
-                const cols = [order[0], ...order.slice(1).filter((c, k) => m & (1 << k))];
-                if (seen.has(cols.join(','))) continue;
-                // (A row of this shape put together from the samples' own
-                // values at their own places, where one sample holds them
-                // all apart: a line of the table that reads it already
-                // reads the shape.)
-                let covered = false;
-                let fits = false;
-                const line = { indent: g.lines[0].indent, parts: cols.map(c => shapePart({ p: src.get(c), column: pin.heads.get(c) })) };
-                for (const lines of all) {
-                    const at = new Map();
-                    toks.filter(t => t.r.line.sample === (lines[0] && lines[0].sample)).forEach(t => t.got.forEach((x, c) => !at.has(c) && x.span && at.set(c, { v: x.v, span: x.span, cells: t.cells })));
-                    if (!cols.every(c => at.has(c)) || new Set(cols.map(c => at.get(c).cells)).size !== 1) continue;
-                    const parts = cols.map(c => at.get(c));
-                    if (parts.some((x, k) => k > 0 && x.span.start <= parts[k - 1].span.end)) continue;
-                    let raw = '';
-                    parts.forEach(x => (raw = raw.padEnd(x.span.start) + x.v));
-                    if (pinnedLines.some(tl => reads(tl, null, raw, parts[0].cells))) covered = true;
-                    const got = reads(line, null, raw, parts[0].cells);
-                    if (got && cols.every(c => got.has(c) && got.get(c).v === at.get(c).v)) fits = true;
-                }
-                if (covered || !fits) continue;
-                // (No line of the samples read by it.)
-                if (all.some(lines => lines.some(L => L.raw.trim() !== '' && reads(line, L, L.raw)))) continue;
-                plan.push(cols.map(c => ({ p: src.get(c), column: pin.heads.get(c) })));
-            }
-            if (plan.length) g.shapes = plan;
-        }
-    }
-
-    /**
-     * shapePart is a variable of a line unseenShapes planned: x.p's copy,
-     * pinned to header x.column, never empty. An optional cell keeps its
-     * optional pattern's kind (a string, no conversion), so a column reads
-     * the same in every row.
-     */
-    function shapePart(x) {
-        const q = Object.assign({}, x.p, { opt: false, column: x.column });
-        if (x.p.opt) Object.assign(q, { type: 're', re: x.p.type === 're' ? x.p.re : OPT[x.p.type] });
-        return q;
-    }
-
-    /** addShapes puts the lines unseenShapes planned into their tables, each pinned (a group of its own, splitPinned), with the variables' final names. */
-    function addShapes(groups) {
-        groups.forEach(g => {
-            if (!g.shapes) return;
-            const indent = g.lines[0].indent;
-            g.shapes.forEach(ps => g.lines.push({ indent, shape: true, parts: ps.map(shapePart) }));
-            g.pinned = true;
-            delete g.shapes;
-        });
-    }
-
     /**
      * FLAG_LINE (#972) is a line that may be a row flagged with a
      * one-character mark before its first cell ("*   10  0000.0c07.ac0a
-     * dynamic  Gi1/0/1"): spaces, one character that is no letter, digit,
-     * "_", "|" or space, then spaces and more text. flagMarks finds such
+     * dynamic  Gi1/0/1"): spaces, a word of one character, any one, then
+     * spaces and more text. Whether it is a flag is decided by places
+     * alone (flagRows), never by the character. flagMarks finds such
      * lines on input laid out with spaces only, and the samples with each
      * mark blanked to a space (every place kept): the build reads those
      * and flagRows checks, on the samples as they are, that each mark sat
      * before a row of a table and that its reading holds.
      */
-    const FLAG_LINE = /^( *)([^\w\s|])(?= +\S)/;
+    const FLAG_LINE = /^( *)(\S)(?= +\S)/;
     function flagMarks(list) {
         if (list.some(s => s.text.includes('\t'))) return null;
         const marks = new Map();
@@ -9853,8 +9735,7 @@
 
     /**
      * flagRows (#972) plans, for each table whose rows flagMarks found
-     * flagged, a line per line of the table (and per line unseenShapes
-     * planned) that reads the row with its mark: the mark captured at its
+     * flagged, a line per line of the table that reads the row with its mark: the mark captured at its
      * own column (the line's indent: TTP matches a line's indent exactly)
      * as {{ flag | re("\S") }}, the values pinned with column() to their
      * headers as the table's own. The mark's column lies before every cell
@@ -9913,7 +9794,14 @@
                 const cells = headerAbove(asIs.get(r.line.sample), r.line.index, t.heads);
                 if (!cells || [...cells.named.values(), ...cells.others].some(c => c.start <= t.col)) return false;
             }
-            const own = g.lines.concat((g.shapes || []).map(ps => ({ indent: g.lines[0].indent, parts: ps.map(shapePart) })));
+            // By places alone, never the mark's character: some row of the
+            // table has no mark (a mark on every row is, by its place, a
+            // column with no header, a real first cell); no row reaches
+            // the mark's column (a first cell there could be the word).
+            const marked = new Set(t.rows.map(x => x.r.line));
+            if (!pin.rows.some(r => !marked.has(r.line))) return false;
+            if (pin.rows.some(r => r.line.raw.slice(0, t.col + 1).trim() !== '')) return false;
+            const own = g.lines;
             const flags = own.map(tl => flagLine(tl, t.col));
             const reads = tableReads(pin, sm => asIs.get(sm), x => x);
             const mine = new Set(t.rows.map(x => x.r.line));
@@ -9943,8 +9831,7 @@
     }
 
     /**
-     * addFlags puts the lines flagRows planned into their tables, after
-     * addShapes: each line of the table has a line of the flag before it,
+     * addFlags puts the lines flagRows planned into their tables: each line of the table has a line of the flag before it,
      * kept with it (pinWith), named "flag" (or the next free name).
      */
     function addFlags(groups) {
@@ -14447,23 +14334,6 @@
                 } finally {
                     budget.steps = spent;
                 }
-                // (Lines for the rows of shapes a table's samples don't
-                // show, #971: with steps of their own; running out plans
-                // none.)
-                budget.steps = 0;
-                try {
-                    // (Not on a sample with a tab, read at its stops or
-                    // not, #925: an unseen row's tab moves its values by
-                    // the width of the text before it.)
-                    if (!orig.some(s => s.text.includes('\t'))) unseenShapes(built.ctx, built.groups, built.all);
-                } catch (err) {
-                    built.groups.forEach(g => delete g.shapes);
-                    if (!(err instanceof BudgetExceeded)) throw err;
-                    // (Flagged rows read only with the table's shapes.)
-                    if (marks) return null;
-                } finally {
-                    budget.steps = spent;
-                }
                 if (marks && !flagRows(built.ctx, built.groups, built.all, marks)) return null;
             } catch (err) {
                 if (!(err instanceof BudgetExceeded)) throw err;
@@ -14495,7 +14365,6 @@
         releaseSplitNames(groups);
         renameFunctionNames(groups);
         renameChildren(ctx, groups);
-        addShapes(groups);
         addFlags(groups);
         splitPinned(groups);
         flagStarts(groups);
@@ -14668,12 +14537,7 @@
         if (pinned.length) {
             notes.push(`- ${nameList(pinned)}: column() reads ${pinned.length === 1 ? 'it' : 'each'} only under its own header cell, since word order can't tell those columns apart; a row no line reads that way is unmatched. gottp only: Python TTP's export drops column() and warns`);
         }
-        // (#971: lines for rows of shapes the samples don't show; #972:
-        // flagged rows.)
-        const shaped = [...new Set(vars.filter(({ tl }) => tl.shape).map(({ tl }) => tl.parts.filter(isVar).map(p => p.name).join(', ')))];
-        if (shaped.length) {
-            notes.push(`- lines of ${shaped.length} row shape${shaped.length === 1 ? '' : 's'} the samples don't show (${shaped.slice(0, 4).join('; ')}${shaped.length > 4 ? `; and ${shaped.length - 4} more` : ''}): a row with empty cells is read by the line of its filled columns, each value pinned with column() to its header`);
-        }
+        // (#972: flagged rows.)
         const flagNames = [...new Set(vars.filter(({ tl, p }) => tl.flagged && p === tl.parts[0]).map(({ p }) => p.name))];
         if (flagNames.length) {
             notes.push(`- ${nameList(flagNames)}: a one-character mark before a row's first cell, at the column the samples show it, before every header cell; a row with it is a record of its table, read by a copy of the line that reads one without it`);
