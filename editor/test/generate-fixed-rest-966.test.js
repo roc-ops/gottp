@@ -1008,6 +1008,14 @@ const R16_BLOCKS = {
         ],
         rows: null,
     },
+    'two content-sized blocks split by a Page line in one paragraph (awm ppage 45 id 0)': {
+        texts: [
+            'Speed  Port  State\nGi0/25  1074  265\nGi0/12  full  trunk\n\nTe5/6/15   x339530\nCable4/7   down\nGi4/9      58522\nPage 5\nPo1/5     x377081\nEth4/7    x327508\n',
+            'Speed  Port  State\nGi0/16  trunk  blk\nGi0/41  3610  trunk\nGi0/24  1301  blk\nGi0/32  3464  648\n\nPo2/4     89600\nCable9/2  x979126\nGi5/7     up\nPage 6\nPo5/8         blk\nCable3/0/26   down\nEth5/4/85     x479533\n',
+            'Speed  Port  State\nGi0/34  1862  access\nGi0/48  lag   full\nGi0/1  4009  1559\nGi0/46  2842  connected\n\nPo2/9       notconnect\nPo2/0/42    trunk\nPage 4\nPo5/3  notconnect\nTe6/9  x608821\n',
+        ],
+        rows: 'nopage',
+    },
 };
 
 for (const [name, { texts, rows }] of Object.entries(R16_BLOCKS)) {
@@ -1019,7 +1027,7 @@ for (const [name, { texts, rows }] of Object.entries(R16_BLOCKS)) {
         const key = ws => JSON.stringify([...ws].sort());
         for (const text of texts) {
             const recs = await parse(bridge, tpl, text);
-            const want = rows || text.split('\n\n').slice(1).join('\n').split('\n').filter(l => l.trim()).map(l => l.trim().split(/\s+/));
+            const want = Array.isArray(rows) ? rows : text.split('\n\n').slice(1).join('\n').split('\n').filter(l => l.trim()).filter(l => !/^Page \d+$/.test(l.trim())).map(l => l.trim().split(/\s+/));
             for (const words of want) assert.ok(recs.some(x => key(Object.values(x).map(String).filter(Boolean)) === key(words)), `${words}\n${JSON.stringify(recs)}\n${fail}`);
         }
     }));

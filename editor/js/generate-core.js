@@ -9049,8 +9049,9 @@
      * wide for its column; by positions alone it is laid out like a row
      * with an empty cell, so it and the values after it are not counted
      * (#966 rounds 15 and 16). The columns are
-     * counted block by
-     * block (one paragraph of one sample): one variable under one column
+     * counted block by block (one paragraph of one sample, a line not set
+     * in columns, "Page 2", ending a block as a blank line does, #966
+     * round 16): one variable under one column
      * in every row of a block is a reading by position, and is left as it
      * was, even where it sits under another column in another sample or
      * paragraph.
@@ -9110,10 +9111,25 @@
         // with no header sized to its own content sits at other places
         // in each sample and each paragraph, so one variable is counted
         // under the header's columns block by block, #966 round 14.)
+        // (A line not set in columns, no two of its words two or more
+        // spaces apart, ends a block as a blank line does: "Page 2"
+        // between two such tables, each sized to its own content, lays
+        // them out as one table with empty cells, #966 round 16.)
+        const inColumns = x => {
+            if (x.raw === undefined) return true;
+            const ts = tokensOf(expandTabs(x.raw));
+            return ts.some((t, k) => k > 0 && t.start - ts[k - 1].end >= 2);
+        };
         const paraOf = new Map();
         all.forEach(lines => {
             let p = 0;
-            lines.forEach(x => { if (x.kind === 'blank') p++; else paraOf.set(x, p); });
+            lines.forEach(x => {
+                if (x.kind === 'blank') { p++; return; }
+                const sep = !inColumns(x);
+                if (sep) p++;
+                paraOf.set(x, p);
+                if (sep) p++;
+            });
         });
         const seen = new Map();
         dataEntries(groups).forEach(({ tl, g }) => {
