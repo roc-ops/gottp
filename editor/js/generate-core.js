@@ -335,9 +335,9 @@
     //    joined line too. On a line that joins rows of one pair, the
     //    flags take exactly the one word count those rows hold there
     //    (eqLayout), so an unseen row with one more is unmatched, as on
-    //    60; where rows of one key at one indent hold different counts,
+    //    60; where rows of one key hold different counts, at any indent,
     //    in one line or across lines, groups or samples, the build is
-    //    60's (kvClash, kvCounts);
+    //    60's (kvClash, kvCounts); an index takes no word holding "=";
     //    a line of rows of several pairs keeps open flags (where a join and
     //    such a line are both in the build, in any group or sample, it is
     //    60's: kvOpen, kvJoin, kvClash). None of these where a sample holds a
@@ -5013,7 +5013,7 @@
     // kvHeads: per header line (its words), whether the key=value rows
     // under it refused it (eqHeaderless), for the build under way.
     let kvHeads = new Map();
-    // kvCounts (review r985i): per indent and key of a line joining
+    // kvCounts (review r985i): per key of a line joining
     // one-pair rows, the word counts before the key its rows hold, across
     // every line and group of the build.
     let kvCounts = new Map();
@@ -11095,14 +11095,17 @@
             // "eth0 mtu=9000"): positions can't tell an unseen row's extra
             // word from a flag, so the build is 60's, which leaves it loud.
             const spread = lines.some(l => l.src.some(r => r.eqOne) && l.parts.some(p => p.name === 'flags' && p.words && p.words[0] !== p.words[1]));
-            // The same holds for one key at one indent across the build
+            // The same holds for one key across the build, at any indent
             // (review r985i M1): rows of " a/b=" with two words before the
             // key under a heading and with one after a blank line, or in
             // another sample, land in lines of their own, each of one
-            // count, yet an unseen row with one more word fits the other.
+            // count, yet an unseen row with one more word fits the other;
+            // so do rows at another indent ("  D D n/m=" with " eth0 n/m=":
+            // "  eth2 10G n/m=no" read as flags "eth2 10G", review r985j
+            // round 11, fuzz984ki seed 462).
             const across = lines.some(l => {
                 if (!l.src.some(r => r.eqOne)) return false;
-                const k = l.indent + '|' + l.parts.filter(p => p.prefix).map(p => p.prefix).join(' ');
+                const k = l.parts.filter(p => p.prefix).map(p => p.prefix).join(' ');
                 if (!kvCounts.has(k)) kvCounts.set(k, new Set());
                 const set = kvCounts.get(k);
                 l.src.forEach(r => set.add(r.eq.prefix.length));
@@ -11188,6 +11191,16 @@
             // one: "mtd[readflash]:device=x".)
             if (n === 'flags') return { type: 'cell', opt: false, noEq: vs.every(v => v.every(x => !x.text.includes('='))) };
             if (full.length === 0) return { type: 'word', opt: true };
+            // An index takes no word holding "=" (a key= word is layout):
+            // an unseen row with no index, "vlan-id=10ms status=ether1",
+            // would read "vlan-id=10ms" as the index of a line
+            // "{{ index }} status=" (review r985j round 11, fuzz984u seed
+            // 463), where 60 leaves it unmatched.
+            if (n === 'index') {
+                const t = colType(full.map(v => tokType(v[0].text)));
+                if (t === 'digit') return { type: 're', re: '[^\\s=]*\\d[^\\s=]*', opt: empty };
+                return { type: t, opt: empty };
+            }
             // A value holding "=" itself ('message="Sent = 18"') runs to the
             // next key it can: words with any spaces between them.
             if (full.some(v => v.slice(1).some(x => x.text.includes('=')))) return { type: 'wide', opt: empty };

@@ -841,3 +841,30 @@ for (const [label, samples, unseen] of [
         assert.deepEqual(b.samples[0].output, a.samples[0].output);
     }));
 }
+
+// ---- Round 11, raw leftovers of the round-11 sweep (loud on
+// generate-core/60, silent on 56c98577). An index takes no word holding
+// "=" (u463: "vlan-id=10ms" read as the index of "{{ index }} status=");
+// one key's one-pair rows with different word counts before it at two
+// indents are 60's (ki462: "  eth2 10G n/m=no" read as flags "eth2 10G").
+test('#984.1 guard: a key=value row with no index stays unmatched where 60 leaves it so, not read with its key= word as the index (fuzz984u seed 463)', withEngine(async (t, bridge) => {
+    const S = [{ name: 's0', text: lines(['0: XS disabled=9000', '1 R disabled=yes', '2: XS descr=core', '', 'Interfaces:', '1 vlan-id=no status=198.51.100.9/24', '2 status=no', '3. vlan-id=9000 status=up', '4. vlan-id=wlan', '',
+        '0 vlan-id=10ms status=wlan', '1. vlan-id=198.51.100.9/24 status=yes', '2. vlan-id=core status=yes', '3 status=core']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+    const unseen = lines(['vlan-id=10ms status=ether1', '44 vlan-id=40 status=ether1']);
+    const a = await check(bridge, [unseen], plain(S));
+    assert.equal(a.gate1.passed, false);
+    const b = await check(bridge, [unseen], r.template);
+    assert.equal(b.gate1.passed, false);
+}));
+
+test('#984.1 guard: one key\'s one-pair rows with different word counts before it at two indents read as generate-core/60 (fuzz984ki seed 462)', withEngine(async (t, bridge) => {
+    const S = [{ name: 's0', text: lines(['  D D n/m=core ', '  * D n/m=100 ', '  * * n/m=edge ']) }, { name: 's1', text: lines([' eth0 n/m=core ', ' eth1 n/m=198.51.100.9/24 ']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+    assert.equal(r.template, plain(S));
+    const unseen = lines(['  eth2 10G n/m=no ']);
+    const a = await check(bridge, [unseen], plain(S));
+    const b = await check(bridge, [unseen], r.template);
+    assert.equal(b.gate1.passed, a.gate1.passed);
+    assert.deepEqual(b.samples[0].output, a.samples[0].output);
+}));
