@@ -237,8 +237,10 @@ func TestMeterJunk(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		m.Junk(1 << 20)
 	}
-	if got := gcCycles() - cycles; got > 1 {
-		t.Errorf("200 MiB of garbage measured beside other work holding twice the budget collected %d times, want at most 1", got)
+	// A held Junk collects at most a fifth of the time, and these calls
+	// take far less than a collection.
+	if got := gcCycles() - cycles; got > 3 {
+		t.Errorf("200 MiB of garbage measured beside other work holding twice the budget collected %d times, want at most 3", got)
 	}
 	if used := m.Counted(); used != 0 {
 		t.Errorf("counted %d bytes, want 0: measured garbage counts toward no failure", used)
@@ -277,6 +279,58 @@ func TestMeterJunk(t *testing.T) {
 	if used := m.Counted(); used > budget/2 {
 		t.Errorf("counted %d MiB after a collection of garbage, want the live heap", used>>20)
 	}
+	m.Stop()
+
+	// Other work holding twice the budget, the runtime not collecting:
+	// Junk still collects the parse's garbage each time about a budget
+	// of it is measured, so it doesn't grow with what other work holds
+	// (#952 review r952t M-b).
+	other = make([][]byte, 2*budget>>20)
+	for i := range other {
+		other[i] = make([]byte, 1<<20)
+	}
+	m = Start(budget, 0, nil)
+	cycles = gcCycles()
+	for i := 0; i < 4*budget>>20; i++ {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+		m.Junk(1 << 20)
+		time.Sleep(time.Millisecond)
+	}
+	if got := gcCycles() - cycles; got < 3 {
+		t.Errorf("four budgets of garbage measured beside other work holding twice the budget collected %d times, want at least 3", got)
+	}
+	if used := m.Counted(); used != 0 {
+		t.Errorf("counted %d bytes, want 0", used)
+	}
+	m.Stop()
+	runtime.KeepAlive(other)
+	other = nil
+
+	// Other work holding just under the budget: a held collection
+	// doesn't rebase the count on what other work holds, which would
+	// end the hold and collect every few MiB of garbage (12 collections
+	// here where 4 do; 68 where 16 do beside 60 MiB held at a 64 MiB
+	// budget).
+	runtime.GC()
+	_, base := heap()
+	other = make([][]byte, (budget*15/16-int64(base))>>20)
+	for i := range other {
+		other[i] = make([]byte, 1<<20)
+	}
+	runtime.GC()
+	m = Start(budget, 0, nil)
+	cycles = gcCycles()
+	for i := 0; i < 4*budget>>20; i++ {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+		m.Junk(1 << 20)
+		time.Sleep(time.Millisecond)
+	}
+	if got := gcCycles() - cycles; got > 8 {
+		t.Errorf("four budgets of garbage measured beside other work holding nearly the budget collected %d times, want at most 8 (one a budget of it)", got)
+	}
+	runtime.KeepAlive(other)
 }
 
 // Made counts a value already made: when it takes the count past the

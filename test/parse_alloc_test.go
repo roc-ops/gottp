@@ -323,6 +323,13 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 	keep := func(n int, item string) string {
 		return fmt.Sprintf("var keep = 'x'.repeat(48 << 20); var e = %s; var a = new Array(%d).fill(e); data.n = a.join('').length + keep.length;", item, n)
 	}
+	// An array built by push is counted less than one built by fill
+	// (#959), so less of the margin is left for what is made between
+	// measures (#952 review r952t M-a: 1.14 to 1.15 times the budget).
+	keepPush := func(n int, item string) string {
+		return fmt.Sprintf("var keep = 'x'.repeat(48 << 20); var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length + keep.length;", item, n)
+	}
+	rep := "{toString: function () { var t = 'x'.repeat(1e4); return ''; }}"
 	for _, tc := range []struct {
 		name   string
 		budget int64
@@ -356,6 +363,8 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		// heap was collected only once past the ceiling.
 		{"toString making an array literal, 48 MiB kept", 64 << 20, keep(65536, arr), true},
 		{"toString making an object literal, 48 MiB kept", 64 << 20, keep(65536, obj), true},
+		{"pushed, toString making an array literal, 48 MiB kept", 64 << 20, keepPush(65536, arr), true},
+		{"pushed, toString making repeat(1e4), 48 MiB kept", 64 << 20, keepPush(65536, rep), true},
 		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 	} {
@@ -374,6 +383,48 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 			if max := tc.budget + tc.budget/8; grew > max {
 				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
 			}
+		})
+	}
+}
+
+// While other work holds the heap past the budget, a join's own
+// garbage still stays within an eighth past it: the Meter collects no
+// more than once a budget of it is measured, so it doesn't grow with
+// what other work holds (#952 review r952t M-b: 1.88 and 4.41 times a
+// 64 MiB budget beside 120 and 400 MiB held, when it waited for the
+// runtime to collect on its own). The join fits and isn't failed.
+func TestParseAllocJoinBesideHeldHeap(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	item := "var e = {toString: function () { var t = [" + strings.Repeat("0, ", 999) + "0]; return ''; }}; "
+	for _, tc := range []struct {
+		held int // MiB other work holds
+		body string
+	}{
+		{128, item + "var a = []; for (var i = 0; i < 32768; i++) a.push(e); data.n = a.join('').length;"},
+		{400, item + "var a = []; for (var i = 0; i < 32768; i++) a.push(e); data.n = a.join('').length;"},
+		// The parse's own count near its budget leaves the least room.
+		{128, item + "var keep = 'x'.repeat(48 << 20), a = []; for (var i = 0; i < 16384; i++) a.push(e); data.n = a.join('').length + keep.length;"},
+	} {
+		held, body := tc.held, tc.body
+		t.Run(fmt.Sprintf("%d MiB held, %d bytes of script", held, len(body)), func(t *testing.T) {
+			kept := make([]byte, held<<20)
+			for i := 0; i < len(kept); i += 4096 {
+				kept[i] = 1
+			}
+			limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
+			start, forced0 := time.Now(), forcedGCs()
+			grew, _, err := parseHeaps(t, jsMacro(body), limit)
+			t.Logf("the heap grew by %d MiB in %v, %d forced collections (%v)", grew>>20, time.Since(start), forcedGCs()-forced0, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if max := int64(budget + budget/8); grew > max {
+				t.Errorf("the heap grew by %d MiB beside %d MiB held, past %d MiB", grew>>20, held, max>>20)
+			}
+			runtime.KeepAlive(kept)
 		})
 	}
 }
@@ -445,14 +496,16 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 				// After each collection Junk takes the live heap past the
 				// count as what is measured so far, and when that is more
 				// than an eighth of the budget and leaves no room under the
-				// ceiling, the heap is other work's: Junk collects no more
-				// until the runtime's next cycle. It forced none with one
-				// keeping (162 to 165 ms a join) and none with three making
-				// garbage (419 to 422 ms); it forced 710 to 779 with one
-				// keeping, at 7 times the time, when it collected at every
-				// call, and 65 to 77 with three when all was counted.
-				if forced > 10 {
-					t.Errorf("join %d forced %d collections, want at most 10", r, forced)
+				// ceiling, the heap is other work's: Junk measures from 0
+				// again and collects at most a fifth of the time. It forced
+				// 16 to 18 with one keeping (179 to 190 ms a join; none, at
+				// 161 to 165 ms, when it waited for the runtime, which let
+				// a join beside other work holding 400 MiB reach 4.4 times
+				// its budget) and none with three making garbage; it forced
+				// 1,100 with one keeping, at 10 times the time, with no
+				// wait, and 65 to 77 with three when all was counted.
+				if forced > 40 {
+					t.Errorf("join %d forced %d collections, want at most 40", r, forced)
 				}
 			}
 			runtime.KeepAlive(kept)
