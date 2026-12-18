@@ -655,6 +655,9 @@ for (const [label, rows, unseen] of [
     ['f6', ['eth0 state=up 1500', 'eth1 state=down 9000'], ['eth2 state=up 1500 extra']],
     ['f7', ['Reqid=40b30053  -1407954565:1812', 'Reqid=50c41164  -2518065676:2923'], null],
     ['f8', ['x Reqid=40b30053  -1407954565:1812', 'y Reqid=50c41164  -2518065676:2923'], null],
+    // An index is a word before the key too.
+    ['an index before the key (v3)', [' 1 descr=lab rack 7', ' 2 descr=core room 9'], [' 3 descr=a b 5 extra']],
+    ['an index before the key, among rows of several pairs (c11)', [' 0 name=ether1 vlan-id=10 comment=lab rack', ' 1 comment=core link', ' 2 name=ether3 vlan-id=20 comment=edge'], [' 4 comment=up 1500']],
     ['t5', ['a mode=1 up', 'b mode=2 down', 'c mode=3 up'], ['d mode=4 up extra', 'e mode=5', 'f state=6 up']],
 ]) {
     test(`#984.1 guard: one-pair rows with a word before key= whose value would run to the end of the line are read as generate-core/60 reads them (${label})`, withEngine(async (t, bridge) => {

@@ -11055,8 +11055,8 @@
             const shapes = [...sig2].map(x => JSON.parse(x));
             const takes = shapes.some(([pa, ka]) => shapes.some(([pb, kb]) => pb < pa && ends(kb, ka)));
             const eqFlag = rows.some(r => r.eq.prefix.some(t => t.text.includes('=')));
-            // A joined row with words before its key= whose value capture
-            // takes several words runs to the end of the line ("eth0
+            // A joined row with words before its key= (an index too, "1
+            // comment=core link") whose value capture takes several words runs to the end of the line ("eth0
             // state=up 1500" as state "up 1500"): positions can't tell
             // whether the last word is the value's, and an unseen "eth2
             // state=up 1500 extra" would read silently (review r985e S1).
