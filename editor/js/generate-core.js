@@ -346,7 +346,8 @@
     //    could take a row with fewer words before its first key= (its keys
     //    end the row's, which has more) or a word there holds "=", or such
     //    words are an index on some rows and not on others, in any sample
-    //    or run, or a joined row with a word before its key=, or a key
+    //    or run (with or without a joined row: digit-free rows kept by
+    //    keyAnchored count), or a joined row with a word before its key=, or a key
     //    captured as <name>_key, has a value capture of several words on
     //    its line (it would run to the end of the line), or rows
     //    under one header line take it in one place and
@@ -11051,6 +11052,13 @@
         // Else the build is made again as on generate-core/60
         // (heuristicOnce, kvClash): the check is on the rows that share
         // the group, in every sample and run.
+        // Rows the readings bring into the group with no row of one pair
+        // (digit-free rows 60 leaves void, keyAnchored) can do the same:
+        // "  XS name=up" read "  2: I vlan-id=100" as flags "2: I"
+        // (fuzz984u seed 414). Where the words before a first key= are an
+        // index on some rows and not on others, the build is 60's
+        // (kvClash; on 60's own build this changes nothing).
+        if (!kvOff && new Set(rows.filter(r => r.eq.prefix.length).map(r => EQ_INDEX.test(r.eq.prefix[0].text))).size > 1) kvClash = true;
         if (rows.some(r => r.eqOne)) {
             const kept = rows.filter(r => !r.eqOne);
             const sig = ls => new Map(ls.flatMap(l => {

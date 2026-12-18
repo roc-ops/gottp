@@ -623,7 +623,9 @@ for (const [label, rows] of [
         assert.ok(read.gate1.passed && keyWordCount(read, samples) > 0, `${kvTemplate(samples)}\n${JSON.stringify(read.samples[0].output)}`);
         const r = await gc.heuristicCandidate(bridge, { samples }, samples);
         assert.equal(r.template, gc.heuristicTemplate(samples));
-        assert.equal(r.keyValue, 'off');
+        // 'off' (the key= word check), or 'same' where the build is
+        // already 60's (mixed index kinds in a group, kvClash).
+        assert.notEqual(r.keyValue, 'kept');
     }));
 }
 
@@ -790,4 +792,20 @@ test('#984.1 guard: one-pair rows of one key at two indents keep one count each;
     assert.equal(r.gate1.passed, true, failures(r));
     const b = await check(bridge, [lines(['/ip address', '  I lab a/b=static'])], r.template);
     assert.equal(b.gate1.passed, false, `${r.template}\n${JSON.stringify(b.samples[0].output)}`);
+}));
+
+// Rows the readings bring into a key=value group (here "  XS name=up
+// descr=static", digit-free rows generate-core/60 leaves to the void group)
+// leave the index reading of the group's other rows: where the words
+// before the first key= are an index on some rows and not on others, the
+// build is generate-core/60's, whether or not a row of one pair joined
+// (fuzz984u seed 414: "  2: I vlan-id=100 ..." read as flags "2: I", one
+// more wrong value than 60's).
+test('#984 guard: rows the readings add to a key=value group leave the index of its other rows (fuzz984u seed 414)', withEngine(async (t, bridge) => {
+    const S = [{ name: 's0', text: lines(['section 0', '  /interface', '  2: I vlan-id=100 type=sfp1 status=wlan', '  3 I vlan-id=198.51.100.9/24 type=ether1 status=static comment=no',
+        '  4. I vlan-id=198.51.100.9/24 type=edge status=1500 comment=ether1', '', '  2. vlan-id=ether2 type=no status=up comment=up', '  3 vlan-id=ether1 type=1500 comment=ether1',
+        '  4 vlan-id=core type=yes status=edge comment=ether2', '', '/interface', 'mtu=up status=198.51.100.9/24 mode=up disabled=sfp1', 'disabled=auto',
+        'mtu=wlan status=up mode=auto disabled=no', '', 'section 2', '  /ip address', '  XS name=up descr=static', '  I speed=no name=static descr=auto']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+    assert.equal(r.template, plain(S));
 }));
