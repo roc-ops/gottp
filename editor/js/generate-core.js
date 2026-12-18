@@ -335,7 +335,9 @@
     //    joined line too. On a line that joins rows of one pair, the
     //    flags take exactly the one word count those rows hold there
     //    (eqLayout), so an unseen row with one more is unmatched, as on
-    //    60; where they hold different counts, the build is 60's (kvClash);
+    //    60; where rows of one key at one indent hold different counts,
+    //    in one line or across lines, groups or samples, the build is
+    //    60's (kvClash, kvCounts);
     //    a line of rows of several pairs keeps open flags. None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
     //    value holding "=" (kvOff); nor where a join
@@ -5008,6 +5010,10 @@
     // kvHeads: per header line (its words), whether the key=value rows
     // under it refused it (eqHeaderless), for the build under way.
     let kvHeads = new Map();
+    // kvCounts (review r985i): per indent and key of a line joining
+    // one-pair rows, the word counts before the key its rows hold, across
+    // every line and group of the build.
+    let kvCounts = new Map();
     // kvOn: the #984 readings may be used at all. Only heuristicCandidate
     // sets it, as it can run gate 1 on generate-core/60's template first
     // and keep 60's where that fails; heuristicTemplate alone can't tell,
@@ -11076,7 +11082,20 @@
             // "eth0 mtu=9000"): positions can't tell an unseen row's extra
             // word from a flag, so the build is 60's, which leaves it loud.
             const spread = lines.some(l => l.src.some(r => r.eqOne) && l.parts.some(p => p.name === 'flags' && p.words && p.words[0] !== p.words[1]));
-            if (spread || tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+            // The same holds for one key at one indent across the build
+            // (review r985i M1): rows of " a/b=" with two words before the
+            // key under a heading and with one after a blank line, or in
+            // another sample, land in lines of their own, each of one
+            // count, yet an unseen row with one more word fits the other.
+            const across = lines.some(l => {
+                if (!l.src.some(r => r.eqOne)) return false;
+                const k = l.indent + '|' + l.parts.filter(p => p.prefix).map(p => p.prefix).join(' ');
+                if (!kvCounts.has(k)) kvCounts.set(k, new Set());
+                const set = kvCounts.get(k);
+                l.src.forEach(r => set.add(r.eq.prefix.length));
+                return set.size > 1;
+            });
+            if (across || spread || tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         lines.forEach(l => {
             const parts = l.parts.map(p => Object.assign({}, p, { name: uniqueNameOnce(g, p.name) }));
@@ -14491,6 +14510,7 @@
         const marks = copy(markNames);
         kvClash = false;
         kvHeads = new Map();
+        kvCounts = new Map();
         const out = heuristicBuild(samples, opts);
         if (!kvClash) return out;
         if (marks) markNames = marks;
@@ -14501,6 +14521,7 @@
             kvForce = false;
             kvClash = false;
             kvHeads = new Map();
+            kvCounts = new Map();
         }
     }
 

@@ -754,3 +754,40 @@ for (const [label, samples, unseen] of [
         assert.equal(b.gate1.passed, false, `${r.template}\n${JSON.stringify(b.samples[0].output)}`);
     }));
 }
+
+// ---- Round 10 (review r985i): the one-count rule holds per key and indent
+// across the whole build, not per line. One-pair rows of the same key at
+// the same indent that land in different lines or groups (a heading takes
+// one run, a blank line or another sample starts the next) with different
+// word counts before the key: positions can't tell an unseen row's extra
+// word from a flag, so the build is generate-core/60's.
+for (const [label, samples, unseen] of [
+    ['n1', [['/ip address', ' * D a/b=static', ' X D a/b=sfp1', ' R I a/b=1500', '', ' X a/b=ok', ' * a/b=ok']], ['/ip address', ' I lab a/b=static']],
+    ['n3', [['/ip address', ' * D a/b=static', ' X D a/b=sfp1', ' R I a/b=1500', '', ' X a/b=ok', ' * a/b=ok']], ['/ip address', ' X D a/b=sfp1', '', ' I lab a/b=static']],
+    ['n5', [['/ip address', ' * D a/b=static', ' X D a/b=sfp1'], [' X a/b=ok', ' * a/b=ok']], ['/ip address', ' I lab a/b=static']],
+    ['v402b', [['/ip address', ' * D a/b=static ', ' X D a/b=sfp1 ', ' R I a/b=1500 ', '', ' X a/b=ok ', ' * a/b=ok ']], ['/ip address', ' I a/b=static ', ' I lab a/b=198.51.100.9/24 ']],
+]) {
+    test(`#984.1 guard: one-pair rows of one key at one indent with different word counts before the key in different lines or samples are read as generate-core/60 reads them (${label})`, withEngine(async (t, bridge) => {
+        const S = samples.map((rows, i) => ({ name: 's' + i, text: lines(rows) }));
+        const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+        assert.equal(r.template, plain(S));
+        const a = await check(bridge, [lines(unseen)], plain(S));
+        const b = await check(bridge, [lines(unseen)], r.template);
+        assert.equal(b.gate1.passed, a.gate1.passed);
+        assert.deepEqual(b.samples[0].output, a.samples[0].output);
+    }));
+}
+
+// Indent is a position: one-pair rows of one key at two indents, each
+// with one count (two words at indent 1, one at indent 2; review r985i
+// n9), keep their reading. An unseen row at indent 1 with two words fits
+// the only count seen there (n9, read as flags, as every one-count line
+// is), and one at indent 2 with two words has one more than that indent
+// holds, so it stays loud, as on generate-core/60 (n9b).
+test('#984.1 guard: one-pair rows of one key at two indents keep one count each; an unseen row with one more word than its indent holds stays loud (n9b)', withEngine(async (t, bridge) => {
+    const S = [{ name: 's0', text: lines(['/ip address', ' * D a/b=static', ' X D a/b=sfp1', ' R I a/b=1500', '', '  X a/b=ok', '  * a/b=ok']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+    assert.equal(r.gate1.passed, true, failures(r));
+    const b = await check(bridge, [lines(['/ip address', '  I lab a/b=static'])], r.template);
+    assert.equal(b.gate1.passed, false, `${r.template}\n${JSON.stringify(b.samples[0].output)}`);
+}));
