@@ -758,19 +758,18 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// read every jmeas objects, and what was allocated past what the
 	// prelude counted (spent + gacc) goes to the Meter's Junk, which
 	// collects the heap sooner but never fails the parse: some of it may
-	// be other work's (#952 review r952r M1). jcap an object converted
-	// bounds it, on the whole: a window may take what earlier ones left
-	// (jcr), since a level's end can leave tens of KB in one, so at most
-	// jcap an object of other work's can make the parse collect. jd is
-	// how deep joins are; mA is -1 until the outermost converts an object.
-	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 16, jcap = 4096, jcr = 0;
+	// be other work's (#952 review r952r M1). It isn't capped: a toString
+	// that makes one big value it drops (a 1000-element literal) makes
+	// KBs a call that only this measure sees (#952 review r952s M1). jd
+	// is how deep joins are; mA is -1 until the outermost converts an
+	// object.
+	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 16;
 	function meas() {
 		var a = allocs(), s = spent + gacc, u;
 		if (mA >= 0) {
-			jcr += mK * jcap;
-			u = Math.min(a - mA - (s - mS), jcr);
-			if (u > 0) { jcr -= u; junk(est(u)); }
-		} else jcr = 0;
+			u = a - mA - (s - mS);
+			if (u > 0) junk(est(u));
+		}
 		mA = a; mS = s; mK = 0;
 	}
 	function joinItems(o, l, sep, conv, what) {

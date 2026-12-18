@@ -134,6 +134,12 @@ function m(data) { var a = []; for (var i = 0; i < 50000000; i++) { a.push("item
 }
 
 func TestParseMemoryResults(t *testing.T) {
+	if raceEnabled {
+		// 20 to 30 s each under -race on 300,000 lines, which the race
+		// job can't spare (#952 review r952s S1); the plain step runs it,
+		// and TestParseMemoryVarsAndLookup runs the watcher under -race.
+		t.Skip("300,000 lines; runs without -race")
+	}
 	in := gottp.Inputs{"Default_Input": manyLines(300000)}
 	for _, tc := range []struct{ name, tmpl string }{
 		{"many records", `<group name="intf*">
@@ -162,6 +168,12 @@ interface {{ line | _line_ | to_list | joinmatches }}
 // ParseOptions.MacroLimits.ParseMemory overrides the compile's, and a
 // negative one turns the limit off.
 func TestParseMemoryParseOptions(t *testing.T) {
+	if raceEnabled {
+		// 20 to 30 s each under -race on 300,000 lines, which the race
+		// job can't spare (#952 review r952s S1); the plain step runs it,
+		// and TestParseMemoryVarsAndLookup runs the watcher under -race.
+		t.Skip("300,000 lines; runs without -race")
+	}
 	in := gottp.Inputs{"Default_Input": manyLines(300000)}
 	tmpl := "<group name=\"intf*\">\ninterface {{ name }} description {{ desc | ORPHRASE }}\n</group>"
 	ct := compileT(t, tmpl, &gottp.CompileOptions{Sandbox: true})
@@ -184,6 +196,12 @@ func TestParseMemoryParseOptions(t *testing.T) {
 // start, and the parse ran to the end; under -race on CI the third parse
 // of TestParseMemoryParseOptions did, #952.)
 func TestParseMemoryAfterResults(t *testing.T) {
+	if raceEnabled {
+		// 20 to 30 s each under -race on 300,000 lines, which the race
+		// job can't spare (#952 review r952s S1); the plain step runs it,
+		// and TestParseMemoryVarsAndLookup runs the watcher under -race.
+		t.Skip("300,000 lines; runs without -race")
+	}
 	in := gottp.Inputs{"Default_Input": manyLines(300000)}
 	tmpl := "<group name=\"intf*\">\ninterface {{ name }} description {{ desc | ORPHRASE }}\n</group>"
 	func() {

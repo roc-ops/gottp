@@ -3,6 +3,7 @@ package memlimit
 import (
 	"errors"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -219,23 +220,25 @@ func TestMeterRebase(t *testing.T) {
 }
 
 // Junk never fails a parse, and doesn't count toward a failure: with
-// other work holding more than the budget, all the garbage measured only
-// collects the heap, and the parse's own small values still fit (#952
-// review r952r M1). When the live heap fits, it starts the count from
-// there, as a rebase does.
+// other work holding more than the budget, the garbage measured
+// collects nothing (collecting can't help), and the parse's own small
+// values still fit (#952 reviews r952r M1, r952s M1). When the heap
+// passes the ceiling with garbage and the live heap fits, it collects
+// and starts the count from there, as a rebase does.
 func TestMeterJunk(t *testing.T) {
 	const budget = 16 << 20
 	other := make([][]byte, 2*budget>>20)
 	for i := range other {
 		other[i] = make([]byte, 1<<20)
 	}
+	runtime.GC()
 	m := Start(budget, 0, nil)
 	cycles := gcCycles()
 	for i := 0; i < 200; i++ {
 		m.Junk(1 << 20)
 	}
-	if got := gcCycles() - cycles; got == 0 {
-		t.Error("200 MiB of garbage measured collected nothing")
+	if got := gcCycles() - cycles; got > 1 {
+		t.Errorf("200 MiB of garbage measured beside other work holding twice the budget collected %d times, want at most 1", got)
 	}
 	if used := m.Counted(); used != 0 {
 		t.Errorf("counted %d bytes, want 0: measured garbage counts toward no failure", used)
@@ -251,14 +254,26 @@ func TestMeterJunk(t *testing.T) {
 	other = nil
 	runtime.GC()
 
-	// Garbage counted, then measured: the collection finds the heap
-	// nearly empty, and the count starts from it.
+	// Garbage counted, then garbage measured, with the runtime not
+	// collecting: once the heap passes the ceiling, the collection finds
+	// it nearly empty, and the count starts from it.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	m = Start(budget, 0, nil)
 	defer m.Stop()
 	if err := m.Check(budget-Small, what("fill")); err != nil {
 		t.Fatal(err)
 	}
-	m.Junk(budget / 4)
+	cycles = gcCycles()
+	var sink []byte
+	for i := 0; i < 2*budget>>20; i++ {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+		m.Junk(1 << 20)
+	}
+	_ = sink
+	if gcCycles() == cycles {
+		t.Error("twice the budget of garbage measured collected nothing")
+	}
 	if used := m.Counted(); used > budget/2 {
 		t.Errorf("counted %d MiB after a collection of garbage, want the live heap", used>>20)
 	}

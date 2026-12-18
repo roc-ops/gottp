@@ -20,11 +20,15 @@
 //     process's live heap is near it. One thing more is measured but
 //     not counted (Junk): what the process's heap allocated while a
 //     JavaScript join converted objects with the macro's own code (a
-//     toString), at most 4 KiB an object on the whole. It makes the
-//     Meter collect sooner, and when the live heap then fits in the
-//     budget the count starts from it, but it never fails a parse: some
-//     of it may be other work's, which can make a parse collect more
-//     often, never fail.
+//     toString), past what the parse counted. With the live heap past
+//     the count at the last collection, it makes the Meter collect once
+//     the heap passes the ceiling, and when the live heap then fits in
+//     the budget the count starts from it, but it never fails a parse:
+//     some of it may be other work's, which can make a parse collect
+//     more often, never fail. When such a collection finds other work
+//     holding the heap (more than an eighth of the budget past the count,
+//     with less than an eighth left below the ceiling), Junk collects no
+//     more until the runtime next collects on its own.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
 //     watches the process's Go heap. It collects the heap when it
 //     starts, so its base is what was live then; every Tick it reads
@@ -142,6 +146,7 @@ type Meter struct {
 	churn  atomic.Bool   // the last rebase found the live heap no bigger
 	junk   atomic.Int64  // garbage Junk has measured since the last collection
 	junkGC atomic.Uint64 // the runtime's count of collections at Junk's last call
+	junkNo atomic.Bool   // Junk's last collection found the live heap past the budget
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -459,45 +464,73 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // (a join's items' own toString), past what the parse counted. Some of
 // it may be other work's, which must not fail the parse or slow it much
 // (#952 review r952r M1), so it is kept apart from the count and never
-// fails: once it and the count are past the ceiling, the Meter collects
-// the heap, starts it again from 0, and, when the process's live heap
-// is under the count and fits in the budget, counts from that (as a
-// rebase would). When the live heap doesn't fit, the count stays as it
-// was: only the parse's own Check, Made and Fits fail. A collection
-// the runtime ran meanwhile starts the garbage from 0 too, so other
-// work's garbage, which makes the runtime collect often, makes the Meter
-// collect little more.
+// fails. It is kept as how far the heap is past the count: from the
+// last collection's live heap less the count, plus what was measured
+// since. Once the count and it come within a 32nd of the budget of the
+// ceiling, so has the heap, and the Meter collects it (the margin is for
+// what is made between measures: a 1000-element literal at 64 MiB with
+// 48 MiB kept reached 1.14 times the budget collecting at the ceiling); when the live heap then fits in the budget and is
+// under the count, the count starts from it (as a rebase would). It
+// never stops a parse: only the parse's own Check, Made and Fits fail.
+//
+// Nothing is capped, since a toString that makes one big value it
+// drops (a 1000-element literal) makes KBs a call that only this sees
+// (#952 review r952s M1: 1.56 to 2.24 times the budget while it was
+// capped at 4 KiB an object). Collecting can't help when other work
+// holds the heap: when a collection finds more than an eighth of the
+// budget live past the count, leaving less than an eighth below the
+// ceiling, Junk collects no more until the runtime has collected on its
+// own (collecting at every call made a join 7 times slower beside other
+// work holding the budget).
 func (m *Meter) Junk(n int64) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return
 	}
-	if c := gcCycles(); m.junkGC.Swap(c) != c {
+	if c, live := heapMarked(); m.junkGC.Swap(c) != c {
 		// A collection has ended since the last call: what was measured
-		// before it is gone.
-		m.junk.Store(0)
+		// before it is gone, and the heap is what it marked.
+		m.junkFrom(int64(min(live, 1<<62)))
 	}
-	if m.used.Load()+m.junk.Add(n) <= m.ceiling() {
+	if m.junkNo.Load() || m.used.Load()+m.junk.Add(n) <= m.ceiling()-m.alloc/32 {
 		return
 	}
-	m.junk.Store(0)
 	c := collect()
 	m.junkGC.Store(c.cycles)
-	live := int64(min(c.live, uint64(m.alloc)+1))
-	if live > m.alloc {
+	live := int64(min(c.live, 1<<62))
+	if live <= m.alloc {
+		last := m.live.Swap(live)
+		m.churn.Store(last > 0 && live <= last+m.alloc/16)
+		for {
+			old := m.used.Load()
+			if old <= live {
+				break
+			}
+			if m.used.CompareAndSwap(old, live) {
+				m.floor.Store(live)
+				break
+			}
+		}
+	}
+	m.junkFrom(live)
+}
+
+// junkFrom starts Junk's garbage from a collection that found live
+// bytes live: what of them the count doesn't cover (other work's, or
+// the parse's own that the count missed) is on the heap too, and what
+// the count covers but isn't live (it was garbage) is room. When more
+// than an eighth of the budget past the count is live, and that leaves
+// less than an eighth of the budget below the ceiling, other work holds
+// the heap and collecting can't help it: Junk collects no more until
+// the runtime has collected on its own.
+func (m *Meter) junkFrom(live int64) {
+	d := live - m.used.Load()
+	if d > m.alloc/8 && live+m.alloc/8 > m.ceiling() {
+		m.junkNo.Store(true)
+		m.junk.Store(0)
 		return
 	}
-	last := m.live.Swap(live)
-	m.churn.Store(last > 0 && live <= last+m.alloc/16)
-	for {
-		old := m.used.Load()
-		if old <= live {
-			return
-		}
-		if m.used.CompareAndSwap(old, live) {
-			m.floor.Store(live)
-			return
-		}
-	}
+	m.junkNo.Store(false)
+	m.junk.Store(d)
 }
 
 // ceiling is how far the count may go before a rebase: the budget, or
@@ -641,6 +674,14 @@ type collection struct {
 	lower   uint64    // at least what was live when it began
 	objects uint64    // the heap objects when it ended
 	cycles  uint64    // the runtime's count of collections when it ended
+}
+
+// heapMarked is the runtime's count of collections and the bytes the
+// last of them marked live (with what was allocated while it marked).
+func heapMarked() (uint64, uint64) {
+	s := []metrics.Sample{{Name: cyclesName}, {Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64(), s[1].Value.Uint64()
 }
 
 // gcCycles is the runtime's count of collections.

@@ -310,6 +310,19 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 	self := func(n int, item string) string {
 		return fmt.Sprintf("var e = %s; var a = new Array(%d).fill(e); a.push(a); data.n = a.join('').length;", item, n)
 	}
+	// toStrings that make one big value they drop, which no estimate
+	// counts: a 1000-element array literal, a 200-property object
+	// literal (#952 review r952s M1: 1.56 to 2.24 times the budget while
+	// what was measured was capped at 4 KiB an object).
+	arr := "{toString: function () { var t = [" + strings.Repeat("0, ", 999) + "0]; return ''; }}"
+	var props []string
+	for i := range 200 {
+		props = append(props, fmt.Sprintf("p%d: %d", i, i))
+	}
+	obj := "{toString: function () { var t = {" + strings.Join(props, ", ") + "}; return ''; }}"
+	keep := func(n int, item string) string {
+		return fmt.Sprintf("var keep = 'x'.repeat(48 << 20); var e = %s; var a = new Array(%d).fill(e); data.n = a.join('').length + keep.length;", item, n)
+	}
 	for _, tc := range []struct {
 		name   string
 		budget int64
@@ -336,6 +349,13 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"toString giving padStart", 64 << 20, self(16384, "{toString: function () { return ''.padStart(100, 'x'); }}"), false},
 		{"toString giving a join, 16 MiB", 16 << 20, "var b = ['p', 'q']; " + self(16384, "{toString: function () { return b.slice(0, 1).join(''); }}"), false},
 		{"short strings, 128 MiB", 128 << 20, self(30000, "'x'"), false},
+		// At 64 MiB these took 45 and 68 s, so they run at 16 MiB.
+		{"toString making an array literal, 16 MiB", 16 << 20, self(4096, arr), false},
+		{"toString making an object literal, 16 MiB", 16 << 20, self(4096, obj), false},
+		// 65,536 items with 48 MiB kept reached 72 to 73 MiB when the
+		// heap was collected only once past the ceiling.
+		{"toString making an array literal, 48 MiB kept", 64 << 20, keep(65536, arr), true},
+		{"toString making an object literal, 48 MiB kept", 64 << 20, keep(65536, obj), true},
 		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 	} {
@@ -422,13 +442,17 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 				if took > 20*time.Second {
 					t.Errorf("join %d took %v", r, took)
 				}
-				// What is measured is at most 4 KiB an object on the whole,
-				// and the runtime's own collections start it again: 19 to 21
-				// collections with one keeping, at about the time of the join
-				// alone, and 1 with three making garbage (65 to 77 when all
-				// the others made was counted).
-				if forced > 40 {
-					t.Errorf("join %d forced %d collections, want at most 40", r, forced)
+				// After each collection Junk takes the live heap past the
+				// count as what is measured so far, and when that is more
+				// than an eighth of the budget and leaves no room under the
+				// ceiling, the heap is other work's: Junk collects no more
+				// until the runtime's next cycle. It forced none with one
+				// keeping (162 to 165 ms a join) and none with three making
+				// garbage (419 to 422 ms); it forced 710 to 779 with one
+				// keeping, at 7 times the time, when it collected at every
+				// call, and 65 to 77 with three when all was counted.
+				if forced > 10 {
+					t.Errorf("join %d forced %d collections, want at most 10", r, forced)
 				}
 			}
 			runtime.KeepAlive(kept)
