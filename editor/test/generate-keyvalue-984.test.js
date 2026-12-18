@@ -465,3 +465,18 @@ test('#984 guard: a quote in any key=value value, escaped or doubled, keeps the 
         assert.ok(!r.gate1.passed, `${comment}\n${tpl}\n${JSON.stringify(r.samples[0].output)}`);
     }
 }));
+
+test('#984.1 guard: a joined row leaves rows with fewer words before their first key= in another run unmatched by its line', withEngine(async (t, bridge) => {
+    // (Joined, " 4. speed=192.0.2.7" made a line "{{ index }} speed=" that
+    // read " interface=sfp1 speed=static" of the next run with index
+    // "interface=sfp1"; fuzz984m.)
+    const text = lines([' 2 interface=edge speed=down', ' 3. interface=100 speed=40', ' 4. speed=192.0.2.7', ' 5: interface=wlan speed=100', '',
+        ' interface=sfp1 speed=static', ' interface=40 speed=no', ' interface=ether1 speed=edge']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const top = [].concat(r.samples[0].output)[0] || {};
+    const plain = Object.values(top).filter(Array.isArray).flat().filter(x => ['sfp1', '40', 'ether1'].includes(String(x.interface)));
+    assert.equal(plain.length, 3, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+    plain.forEach(x => assert.ok(!('index' in x), `${JSON.stringify(x)}\n${tpl}`));
+}));

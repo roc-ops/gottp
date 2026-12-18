@@ -334,10 +334,12 @@
     //    row of one pair that joins no table, a lone key=value line, or a
     //    value holding "=" or a quote character (kvOff); nor where a join
     //    would change the line, names, types or index/flags reading of a
-    //    row it does not touch, or leaves a key=value group with words
-    //    before the first key= that are an index on some rows and not on
-    //    others, in any sample or run (eqGroup, kvClash: the build is made
-    //    again with kvOff). Else the template is that of 60.
+    //    row it does not touch, or leaves a key=value group where a line
+    //    could take a row with fewer words before its first key= (its keys
+    //    end the row's, which has more) or a word there holds "=", or such
+    //    words are an index on some rows and not on others, in any sample
+    //    or run (eqGroup, kvClash: the build is made again with kvOff).
+    //    Else the template is that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -10991,9 +10993,14 @@
         const lines = eqLayout(rows);
         // Joined rows of one pair (joinOnePairs, #984) leave every other
         // row of the group on the line it reads without them, with the
-        // same names, types and index/flags reading; and the words before
-        // the first key= of the group's rows are all an index or all not
-        // one ("* vlan-id=up" with "1 vlan-id=10" would read "1" as flags).
+        // same names, types and index/flags reading; no row's keys end
+        // with the keys of a row with more words before its first key=
+        // and are more (a joined line "{{ index }} speed=" would read
+        // " interface=sfp1 speed=static" of another run with index
+        // "interface=sfp1"), and no word before a first key= holds "="
+        // (flags would take a pair); and those words are all an index or
+        // all not one ("* vlan-id=up" with "1 vlan-id=10" would read "1"
+        // as flags).
         // Else the build is made again as on generate-core/60
         // (heuristicOnce, kvClash): the check is on the rows that share
         // the group, in every sample and run.
@@ -11006,7 +11013,13 @@
             const now = sig(lines);
             const before = sig(eqLayout(kept));
             const kinds = new Set(rows.filter(r => r.eq.prefix.length).map(r => EQ_INDEX.test(r.eq.prefix[0].text)));
-            if (kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+            const keys = r => r.eq.pairs.map(p => p.key);
+            const ends = (b, a) => b.length > a.length && a.every((k, i) => b[b.length - a.length + i] === k);
+            const sig2 = new Set(rows.map(r => JSON.stringify([r.eq.prefix.length, keys(r)])));
+            const shapes = [...sig2].map(x => JSON.parse(x));
+            const takes = shapes.some(([pa, ka]) => shapes.some(([pb, kb]) => pb < pa && ends(kb, ka)));
+            const eqFlag = rows.some(r => r.eq.prefix.some(t => t.text.includes('=')));
+            if (takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         lines.forEach(l => {
             const parts = l.parts.map(p => Object.assign({}, p, { name: uniqueNameOnce(g, p.name) }));
