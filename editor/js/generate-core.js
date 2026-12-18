@@ -330,7 +330,9 @@
     //    exact lines would leave in part to the void group is kept
     //    (guardCatchAll), so gate 1 fails it by its catch-all value; in an
     //    exact line, the key of such a row of one value word stays literal
-    //    text (descr={{ descr }}). None of these where a sample holds a
+    //    text (descr={{ descr }}); a joined row whose exact line would
+    //    capture its key= word in a value (descr=lab rack 7) keeps the
+    //    joined line too. None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
     //    value holding "=" (kvOff); nor where a join
     //    would change the line, names, types or index/flags reading of a
@@ -341,9 +343,9 @@
     //    or run, or rows under one header line take it in one place and
     //    refuse it in another (eqGroup, eqHeaderless, kvClash: the build
     //    is made again with kvOff). The readings are used only by
-    //    heuristicCandidate, where 60's template for the same samples
-    //    passes gate 1 (else 60's is the candidate, byte for byte);
-    //    heuristicTemplate alone builds 60's. Else the template is that
+    //    heuristicCandidate, where 60's template and the new one both
+    //    pass gate 1 on the same samples (else 60's is the candidate, byte
+    //    for byte); heuristicTemplate alone builds 60's. Else the template is that
     //    of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
@@ -11913,6 +11915,8 @@
      * lines go to the void group when they hold no digit. Returns the new
      * lines. dry: only says, as the result's voided, how many sample lines
      * would go to the void group (nothing is added to it, no name taken).
+     * The result's keyed: how many joined rows of one key=value pair
+     * (#984) would have their key= word captured as (part of) a value.
      */
     function exactLines(ctx, g, tl, dry = false) {
         const names = tl.parts.filter(isVar).map(p => p.name);
@@ -11924,6 +11928,7 @@
         });
         const out = [];
         out.voided = 0;
+        out.keyed = 0;
         const toVoid = ls => {
             if (dry) out.voided += ls.length;
             else ls.forEach(L => addVoid(ctx, L, false));
@@ -11941,6 +11946,17 @@
         };
         by.forEach(ls => {
             let v = 0;
+            // (The key= word of a joined row is layout: unless keyAt keeps
+            // the key literal, or the whole word is literal text, a capture
+            // would take it, "descr=lab" or "Reqid=40b30053" read as a
+            // value, review r985d M1: counted as keyed.)
+            const keyTok = L => (L.eqOne && L.eq && L.eq.pairs.length === 1 ? L.tokens.indexOf(L.eq.pairs[0].tok) : -1);
+            ls[0].tokens.forEach((t, k) => {
+                const at = ls.filter(L => keyTok(L) === k);
+                if (!at.length || keyAt(ls, k)) return;
+                const vals = ls.map(L => L.tokens[k].text);
+                if (!(ls.length > 1 && vals.every(x => x === vals[0]) && !/\d/.test(vals[0]) && !UNSAFE.test(vals[0]))) out.keyed += at.length;
+            });
             const parts = ls[0].tokens.map((t, k) => {
                 const key = keyAt(ls, k);
                 if (key) {
@@ -12006,9 +12022,17 @@
                 // no reading of the words is sound). Where exactLines types
                 // every row ("Reqid=40b30053  -1407954565:1812", "descr=10ms"
                 // read as descr={{ descr }}), its lines are used, as for any
-                // other line.
+                // other line; nor where they would capture a row's key=
+                // word, the key being layout ("descr=lab rack 7" as
+                // {{ descr }} {{ descr_2 }} {{ descr_3 }}, "Reqid=40b30053
+                // -1407954565:1812" as {{ reqid }} {{ reqid_2 }}: an unseen
+                // "mtu=a b 5" would read as descr "mtu=a", review r985d M1).
                 const joined = tl => tl.src && tl.src.length > 0 && tl.src.every(L => L.eqOne);
-                const keep = tl => joined(tl) && exactLines(ctx, g, tl, true).voided > 0;
+                const keep = tl => {
+                    if (!joined(tl)) return false;
+                    const x = exactLines(ctx, g, tl, true);
+                    return x.voided > 0 || x.keyed > 0;
+                };
                 g.lines = g.lines.flatMap(tl => (catchAll(tl) && !keep(tl) ? exactLines(ctx, g, tl) : [tl])).filter(tl => {
                     const k = lineShape(tl);
                     if (seen.has(k)) return false;
@@ -14156,7 +14180,11 @@
     // checkCandidate fails a heuristic template that reads one. A few sets
     // are kept, the latest first.
     const DOUBTS = new Map();
-    const doubtKey = list => list.map(s => s.text).join('\u0000');
+    // (Per build too: the build with the key=value readings of #984 on,
+    // kv, and the one of generate-core/60 keep their rows in doubt apart,
+    // so a /60 draft of the same samples, as webmcp's or a rebuild on a
+    // cache miss, never stands in for the other's, review r985d S2.)
+    const doubtKey = (list, kv = kvOn) => list.map(s => s.text).join('\u0000') + (kv ? '\u0001kv' : '');
     /**
      * engineLines maps each of sample text's lines, as splitLines splits
      * it, to its line number in the engine, which splits on "\n" only: a
@@ -14242,11 +14270,16 @@
         out.auditHeads = heads;
     }
 
-    /** positionDoubts is the sample lines heuristicTemplate reads as rows in doubt, for these samples (#513). */
-    function positionDoubts(samples) {
+    /**
+     * positionDoubts is the sample lines heuristicTemplate reads as rows in
+     * doubt, for these samples (#513); opts.keyValue: those of the build
+     * with the #984 readings on (heuristicCandidate's 'kept').
+     */
+    function positionDoubts(samples, opts = {}) {
         const list = normalizeSamples(samples);
-        if (!DOUBTS.has(doubtKey(list))) heuristicTemplate(samples);
-        return DOUBTS.get(doubtKey(list)) || [];
+        const kv = !!opts.keyValue;
+        if (!DOUBTS.has(doubtKey(list, kv))) heuristicTemplate(samples, { keyValue: kv });
+        return DOUBTS.get(doubtKey(list, kv)) || [];
     }
 
     /**
@@ -14294,40 +14327,38 @@
     /**
      * heuristicCandidate builds the heuristic template and checks it
      * (checkCandidate, generator "heuristic"), with the key=value readings
-     * of #984 only where they can't take away a gate 1 failure: it builds
-     * generate-core/60's template for the same samples (heuristicTemplate)
-     * and, where the readings change it, checks 60's first. If 60's fails
-     * gate 1, or the check gives an error, 60's template is the candidate,
-     * byte for byte; else the one with the readings (#984 review r985c M1:
-     * a failure the readings remove may be the only sign a row reads
-     * wrong, whatever the characters that made it). The check is on the
-     * training samples, the gate checkCandidate runs; heuristicTemplate
-     * alone, with no engine, builds 60's.
+     * of #984 only where they change no gate 1 verdict on the training
+     * samples: it builds generate-core/60's template for the same samples
+     * (heuristicTemplate) and the one with the readings (keyValue), and
+     * where they differ checks 60's first. If 60's fails gate 1, or the
+     * check gives an error, 60's template is the candidate, byte for byte
+     * (#984 review r985c M1: a failure the readings remove may be the only
+     * sign a row reads wrong, whatever the characters that made it). If
+     * 60's passes and the one with the readings fails gate 1 or errors,
+     * 60's too (review r985d S1: a reading that adds a failure may turn a
+     * right read loud; the wrong→loud gains, 60 dropping rows to its void
+     * group, are given up). Else the one with the readings. The check is
+     * on the training samples, the gate checkCandidate runs;
+     * heuristicTemplate alone, with no engine, builds 60's. Each template
+     * is checked with the rows in doubt of its own build (positionDoubts,
+     * opts.keyValue).
      * @returns {Promise<object>} checkCandidate's result, plus keyValue:
      *   'same' (the readings change nothing), 'kept' or 'off' (60's kept).
+     *   A later check of a 'kept' template passes keyValue: true.
      */
     async function heuristicCandidate(engine, source, samples, opts = {}) {
         const check = opts.check || {};
-        const list = normalizeSamples(samples);
-        const key = doubtKey(list);
         // (Through the api, so a stand-in heuristicTemplate, as tests set,
         // is the one checked.)
         const plain = api.heuristicTemplate(samples, Object.assign({}, opts, { keyValue: false }));
-        const plainDoubts = DOUBTS.get(key);
         const read = api.heuristicTemplate(samples, Object.assign({}, opts, { keyValue: true }));
-        const readDoubts = DOUBTS.get(key);
-        // (Each template is checked with the rows in doubt of its own
-        // build, positionFailures.)
-        const use = d => { DOUBTS.delete(key); if (d) DOUBTS.set(key, d); };
-        if (read === plain) {
-            use(plainDoubts);
-            return Object.assign(await checkCandidate(engine, source, plain, Object.assign({ generator: 'heuristic' }, check)), { keyValue: 'same' });
-        }
-        use(plainDoubts);
-        const before = await checkCandidate(engine, source, plain, Object.assign({ generator: 'heuristic' }, check));
+        const run = (tpl, kv) => checkCandidate(engine, source, tpl, Object.assign({ generator: 'heuristic' }, check, { keyValue: kv }));
+        const before = await run(plain, false);
+        if (read === plain) return Object.assign(before, { keyValue: 'same' });
         if (before.error || !before.gate1.passed) return Object.assign(before, { keyValue: 'off' });
-        use(readDoubts);
-        return Object.assign(await checkCandidate(engine, source, read, Object.assign({ generator: 'heuristic' }, check)), { keyValue: 'kept' });
+        const after = await run(read, true);
+        if (after.error || !after.gate1.passed) return Object.assign(before, { keyValue: 'off' });
+        return Object.assign(after, { keyValue: 'kept' });
     }
 
     /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
@@ -14770,7 +14801,9 @@
      * @param {{engineCheck: Function, engineParse: Function, engineLoad?: Function}} engine
      * @param {object} source {samples: [...], schema?} or {files, parserDir, schema?}
      * @param {string} template
-     * @param {object} [opts] {generator: 'heuristic'|'model'|'hybrid' (default 'model'), allowlistVersion}
+     * @param {object} [opts] {generator: 'heuristic'|'model'|'hybrid' (default 'model'), allowlistVersion,
+     *   keyValue: a heuristic template built with the #984 readings on (heuristicCandidate's 'kept'), checked
+     *   with that build's rows in doubt}
      * @returns {Promise<CandidateResult>} {template, generator, error, gate1: {passed, failures},
      *   gate2: {passed, failures}|null, failures, warnings, samples: [{sample, unmatched, unmatchedLines,
      *   gate1Passed, gate2Passed, output}], unmatched, capturedDigitTokens, groups, allowlistVersion}.
@@ -14880,11 +14913,11 @@
         return cells.every(([a, c]) => spans.some(([x, y]) => x >= a && y <= c));
     }
 
-    async function positionFailures(engine, samples, template) {
+    async function positionFailures(engine, samples, template, kv = false) {
         if (!engine || typeof engine.compileTemplate !== 'function' || typeof engine.parseTemplate !== 'function') return [];
         const out = [];
         try {
-            const doubts = positionDoubts(samples);
+            const doubts = positionDoubts(samples, { keyValue: kv });
             const audits = doubts.audits || [];
             const wholes = doubts.wholes || [];
             if (doubts.length === 0 && audits.length === 0 && wholes.length === 0) return [];
@@ -15023,7 +15056,7 @@
             }
         }
         // A heuristic template must read no row in doubt (#513).
-        if (generator === 'heuristic') g1.push(...(await positionFailures(engine, src.samples, template)));
+        if (generator === 'heuristic') g1.push(...(await positionFailures(engine, src.samples, template, !!opts.keyValue)));
         const parserGate1 = parserLevel.filter(f => GATE1_RULES.has(f.rule)).length === 0;
         perSample.forEach(ps => {
             ps.gate1Passed = parserGate1 && !g1.some(f => f.sample === ps.sample);

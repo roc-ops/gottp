@@ -532,3 +532,61 @@ test('#984 heuristicCandidate keeps the readings where generate-core/60 passes g
     assert.equal(r.template, kvTemplate(samples));
     assert.deepEqual(records(r).map(x => pick(x, ['index', 'vlan_id'])), [{ index: '0', vlan_id: '10' }, { index: '1', vlan_id: '373' }, { index: '2', vlan_id: '20' }]);
 }));
+
+// ---- Round 5 (review r985d): a key= token never lands in a captured
+// value, and the readings are kept only where both templates pass gate 1.
+const keyInValue = r => r.samples.some(s => JSON.stringify(s.output).match(/":"[A-Za-z][\w./-]*=/));
+for (const [label, rows, unseen] of [
+    ['rl3, a typed last word', ['  descr=lab rack 7', '  descr=core room 9'], null],
+    ['v2, an unseen row of another key', ['  descr=lab rack 7', '  descr=core room 9', '  descr=x y 3'], ['  mtu=a b 5', '  descr=one two 4']],
+    ['the Reqid shape, a word after the value', ['Reqid=40b30053  -1407954565:1812', 'Reqid=50c41164  -2518065676:2923'], ['Foo=1  -1:2']],
+]) {
+    test(`#984.1 guard: a joined one-pair row whose value is not its last single word keeps key= out of every value (${label})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's0', text: lines(rows) }];
+        // The line with the readings stays loud (catch-all): no capture
+        // takes the key= token.
+        const tpl = kvTemplate(samples);
+        const rr = await check(bridge, [lines(rows)], tpl);
+        assert.ok(!keyInValue(rr) || !rr.gate1.passed, `${tpl}\n${JSON.stringify(rr.samples[0].output)}`);
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.template, gc.heuristicTemplate(samples), r.template);
+        assert.notEqual(r.keyValue, 'kept');
+        if (unseen) {
+            const plain = await check(bridge, [lines(unseen)], gc.heuristicTemplate(samples));
+            const u = await check(bridge, [lines(unseen)], r.template);
+            assert.equal(u.gate1.passed, plain.gate1.passed, r.template);
+        }
+    }));
+}
+
+test('#984 guard: where the readings fail gate 1 and generate-core/60 passes, the candidate is 60\'s byte for byte (rl9)', withEngine(async (t, bridge) => {
+    // (60 drops both rows to the void group, silently; the reading is
+    // right but fails catch-all: right→loud is possible by the same
+    // path, so 60's is kept, giving up this wrong→loud gain.)
+    for (const rows of [['  descr="lab rack"', '  descr="core room"'], ['descr=a b', 'descr=c d']]) {
+        const samples = [{ name: 's0', text: lines(rows) }];
+        const read = await check(bridge, [lines(rows)], kvTemplate(samples));
+        assert.equal(read.gate1.passed, false, kvTemplate(samples));
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.gate1.passed, true, failures(r));
+        assert.equal(r.keyValue, 'off');
+        assert.equal(r.template, gc.heuristicTemplate(samples));
+    }
+}));
+
+test('#984 the rows in doubt of each build are kept apart: a /60 build of the same samples, or an evicted cache, leaves a kept template its own', withEngine(async (t, bridge) => {
+    const samples = [{ name: 's0', text: lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 vlan-id=373', ' 2 name=ether3 vlan-id=20 mtu=1500']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+    assert.equal(r.keyValue, 'kept');
+    const want = JSON.stringify(gc.positionDoubts(samples, { keyValue: true }));
+    // A webmcp-style draft (60's build of the same samples) between.
+    gc.heuristicTemplate(samples);
+    assert.equal(JSON.stringify(gc.positionDoubts(samples, { keyValue: true })), want);
+    const again = await gc.checkCandidate(bridge, { samples }, r.template, { generator: 'heuristic', keyValue: true });
+    assert.equal(JSON.stringify(again.gate1), JSON.stringify(r.gate1));
+    // Evicted: more than the cache holds of other samples.
+    for (let i = 0; i < 20; i++) gc.heuristicTemplate([{ name: 's0', text: lines([` ${i} name=x${i} mtu=1500`, ` ${i + 1} name=y mtu=9000`]) }]);
+    assert.equal(JSON.stringify(gc.positionDoubts(samples, { keyValue: true })), want);
+    const late = await gc.checkCandidate(bridge, { samples }, r.template, { generator: 'heuristic', keyValue: true });
+    assert.equal(JSON.stringify(late.gate1), JSON.stringify(r.gate1));
+}));
