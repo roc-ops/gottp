@@ -29,7 +29,9 @@
 //     a collection finds other work holding the heap (more than an
 //     eighth of the budget past the count, with less than an eighth
 //     left below the ceiling), Junk measures from 0 again, so what the
-//     parse makes still makes it collect, at most a fifth of the time.
+//     parse makes still makes it collect: within that 16th at most a
+//     fifth of the time, past the ceiling 5 ms after its last
+//     collection at most.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
 //     watches the process's Go heap. It collects the heap when it
 //     starts, so its base is what was live then; every Tick it reads
@@ -149,6 +151,8 @@ type Meter struct {
 	junkGC atomic.Uint64 // the runtime's count of collections at Junk's last call
 	junkNo atomic.Bool   // Junk's last collection found the live heap past the budget
 	junkAt atomic.Int64  // when a held Junk may next collect (UnixNano)
+	junkBy atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
+	junkTo atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -487,11 +491,20 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // what the parse made since would take a heap of its own near the
 // ceiling, however much other work holds; and since what it measures
 // then is other work's garbage too, which can fill that room every few
-// ms, it collects at most a fifth of the time, waiting four times as
-// long as its last collection took (collecting at every call made a
-// join 7 times slower beside other work holding the budget; waiting for
-// the runtime to collect let a join reach 1.9 and 4.4 times the budget
-// beside other work holding 120 and 400 MiB, #952 review r952t M-b).
+// ms, within the 16th below the ceiling it collects at most a fifth of
+// the time, waiting four times as long as its last collection took
+// (collecting at every call made a join 7 times slower beside other
+// work holding the budget; waiting for the runtime to collect let a
+// join reach 1.9 and 4.4 times the budget beside other work holding 120
+// and 400 MiB, #952 review r952t M-b). Past the ceiling it waits at
+// most junkPast after its last collection ended: beside a pointer-dense
+// heap one collection takes 20-120 ms, and waiting four times that let
+// a join reach 1.7 to 7.1 times the budget (#952 review r952u M1); the
+// join is slower there instead (2.4 s against 1 s beside 400 MiB of
+// 32-byte nodes). Collecting at once past the ceiling made a join
+// beside a goroutine keeping 96 MiB and making garbage force 750
+// collections and take 1.4 s, against 26 and 0.2 s with junkPast,
+// since that garbage takes the count past the ceiling within µs.
 func (m *Meter) Junk(n int64) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return
@@ -499,17 +512,23 @@ func (m *Meter) Junk(n int64) {
 	if c, live := heapMarked(); m.junkGC.Swap(c) != c {
 		// A collection has ended since the last call: what was measured
 		// before it is gone, and the heap is what it marked.
-		m.junkFrom(int64(min(live, 1<<62)))
+		m.junkFrom(int64(min(live, 1<<62)), false)
 	}
 	// While other work holds the heap, junk is only what was measured
 	// since the hold began, so this collects once what the parse made
 	// would take a heap of its own near the ceiling, however much other
 	// work holds (#952 review r952t M-b). What is measured then is
 	// other work's garbage too, which can fill that room every few ms,
-	// so a held Junk collects at most a fifth of the time: not again
-	// until four times as long as its last collection took has passed.
+	// so within the last 16th a held Junk collects at most a fifth of
+	// the time: not again until four times as long as its last
+	// collection took has passed. Past the ceiling it waits junkPast
+	// at most (#952 review r952u M1).
 	held := m.junkNo.Load()
-	if m.used.Load()+m.junk.Add(n) <= m.ceiling()-m.alloc/16 || held && time.Now().UnixNano() < m.junkAt.Load() {
+	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
+	if t <= ceil-m.alloc/16 {
+		return
+	}
+	if now := time.Now().UnixNano(); held && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
 		return
 	}
 	start := time.Now()
@@ -517,6 +536,7 @@ func (m *Meter) Junk(n int64) {
 	if held {
 		took := time.Since(start)
 		m.junkAt.Store(start.Add(5 * took).UnixNano())
+		m.junkTo.Store(time.Now().Add(junkPast).UnixNano())
 	}
 	m.junkGC.Store(c.cycles)
 	live := int64(min(c.live, 1<<62))
@@ -539,8 +559,12 @@ func (m *Meter) Junk(n int64) {
 			}
 		}
 	}
-	m.junkFrom(live)
+	m.junkFrom(live, true)
 }
+
+// junkPast is the longest a held Junk past the ceiling waits after its
+// last collection ended.
+const junkPast = 5 * time.Millisecond
 
 // junkFrom starts Junk's garbage from a collection that found live
 // bytes live: what of them the count doesn't cover (other work's, or
@@ -548,15 +572,39 @@ func (m *Meter) Junk(n int64) {
 // the count covers but isn't live (it was garbage) is room. When more
 // than an eighth of the budget past the count is live, and that leaves
 // less than an eighth of the budget below the ceiling, other work holds
-// the heap and collecting can't help it: Junk collects no more until
-// the runtime has collected on its own.
-func (m *Meter) junkFrom(live int64) {
+// the heap and collecting can't help it: Junk holds, and measures only
+// what is made from then (see Junk). Forced is a collection Junk ran and
+// waited for; the runtime's own one also marked what was made while it
+// marked (beside a pointer-dense heap, tens of MiB), which is junk too:
+// a hold measured from 0 after it let a join reach 1.16 times the
+// budget beside 48 MiB of nodes (#952 review r952u M1).
+func (m *Meter) junkFrom(live int64, forced bool) {
 	d := live - m.used.Load()
 	if d > m.alloc/8 && live+m.alloc/8 > m.ceiling() {
+		by := m.junkBy.Load()
+		switch {
+		case forced:
+			// The caller waited for this collection, so what it marked
+			// was live as it began: other work's, to measure from.
+			m.junkBy.Store(d)
+			m.junk.Store(0)
+		case m.junkNo.Load() && by >= 0:
+			// The runtime's own collection marked what was made while
+			// it marked too; past what other work held, that is junk.
+			m.junkBy.Store(min(by, d))
+			m.junk.Store(max(d-by, 0))
+		default:
+			// Nothing tells other work's heap from what was made while
+			// the runtime's collection marked it (beside a pointer-dense
+			// heap, many MiB): all of it is junk, so a collection that
+			// can tell comes within an eighth of the budget.
+			m.junkBy.Store(-1)
+			m.junk.Store(d)
+		}
 		m.junkNo.Store(true)
-		m.junk.Store(0)
 		return
 	}
+	m.junkBy.Store(-1)
 	m.junkNo.Store(false)
 	m.junk.Store(d)
 }

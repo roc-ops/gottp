@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/metrics"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -387,33 +388,78 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 	}
 }
 
+// heldNode is a pointer-dense value other work may hold: 32 bytes, as
+// a parse's results are mostly small objects that point at others.
+type heldNode struct {
+	p, q *heldNode
+	x    [2]int64
+}
+
+// holdHeap holds about mib MiB as one []byte (pointer-free: a
+// collection doesn't scan it), as 32-byte linked nodes, or as small
+// maps like a parse's results (pointer-dense: a collection takes
+// 20-120 ms to mark them).
+func holdHeap(kind string, mib int) any {
+	switch kind {
+	case "nodes":
+		nodes := make([]*heldNode, 0, mib<<20/32)
+		var last *heldNode
+		for range cap(nodes) {
+			last = &heldNode{p: last, q: last, x: [2]int64{int64(len(nodes))}}
+			nodes = append(nodes, last)
+		}
+		return nodes
+	case "maps":
+		maps := make([]map[string]any, 0, mib<<20/400)
+		for i := range cap(maps) {
+			maps = append(maps, map[string]any{"interface": "Gi" + strconv.Itoa(i), "vlan": i, "desc": "x"})
+		}
+		return maps
+	}
+	kept := make([]byte, mib<<20)
+	for i := 0; i < len(kept); i += 4096 {
+		kept[i] = 1
+	}
+	return kept
+}
+
 // While other work holds the heap past the budget, a join's own
 // garbage still stays within an eighth past it: the Meter collects no
 // more than once a budget of it is measured, so it doesn't grow with
 // what other work holds (#952 review r952t M-b: 1.88 and 4.41 times a
 // 64 MiB budget beside 120 and 400 MiB held, when it waited for the
-// runtime to collect on its own). The join fits and isn't failed.
+// runtime to collect on its own). That holds beside a pointer-dense
+// heap too, whose collections take long enough that waiting four times
+// as long between them let the join reach 1.5 to 7.1 times the budget
+// (#952 review r952u M1), and beside one that holds just under the
+// budget, which the runtime's own collection, marking what the join
+// made meanwhile, can make look past it. The join fits and isn't
+// failed.
 func TestParseAllocJoinBesideHeldHeap(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
 	}
 	const budget = 64 << 20
 	item := "var e = {toString: function () { var t = [" + strings.Repeat("0, ", 999) + "0]; return ''; }}; "
+	join := item + "var a = []; for (var i = 0; i < 32768; i++) a.push(e); data.n = a.join('').length;"
 	for _, tc := range []struct {
-		held int // MiB other work holds
+		held int    // MiB other work holds
+		kind string // as a []byte, nodes or maps; see holdHeap
 		body string
 	}{
-		{128, item + "var a = []; for (var i = 0; i < 32768; i++) a.push(e); data.n = a.join('').length;"},
-		{400, item + "var a = []; for (var i = 0; i < 32768; i++) a.push(e); data.n = a.join('').length;"},
+		{128, "bytes", join},
+		{400, "bytes", join},
 		// The parse's own count near its budget leaves the least room.
-		{128, item + "var keep = 'x'.repeat(48 << 20), a = []; for (var i = 0; i < 16384; i++) a.push(e); data.n = a.join('').length + keep.length;"},
+		{128, "bytes", item + "var keep = 'x'.repeat(48 << 20), a = []; for (var i = 0; i < 16384; i++) a.push(e); data.n = a.join('').length + keep.length;"},
+		{48, "nodes", join},
+		{64, "nodes", join},
+		{400, "nodes", join},
+		{64, "maps", join},
+		{400, "maps", join},
 	} {
 		held, body := tc.held, tc.body
-		t.Run(fmt.Sprintf("%d MiB held, %d bytes of script", held, len(body)), func(t *testing.T) {
-			kept := make([]byte, held<<20)
-			for i := 0; i < len(kept); i += 4096 {
-				kept[i] = 1
-			}
+		t.Run(fmt.Sprintf("%d MiB held as %s, %d bytes of script", held, tc.kind, len(body)), func(t *testing.T) {
+			kept := holdHeap(tc.kind, held)
 			limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
 			start, forced0 := time.Now(), forcedGCs()
 			grew, _, err := parseHeaps(t, jsMacro(body), limit)
@@ -497,13 +543,17 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 				// count as what is measured so far, and when that is more
 				// than an eighth of the budget and leaves no room under the
 				// ceiling, the heap is other work's: Junk measures from 0
-				// again and collects at most a fifth of the time. It forced
-				// 16 to 18 with one keeping (179 to 190 ms a join; none, at
-				// 161 to 165 ms, when it waited for the runtime, which let
-				// a join beside other work holding 400 MiB reach 4.4 times
-				// its budget) and none with three making garbage; it forced
-				// 1,100 with one keeping, at 10 times the time, with no
-				// wait, and 65 to 77 with three when all was counted.
+				// again and collects at most a fifth of the time, and past
+				// the ceiling 5 ms after its last collection at most. It
+				// forced 26 with one keeping (196 to 226 ms a join; 16 to 18,
+				// at 179 to 190 ms, when it waited as long past the ceiling,
+				// which let a join beside 400 MiB of small linked objects
+				// reach 7 times its budget; none, at 161 to 165 ms, when it
+				// waited for the runtime) and none with three making
+				// garbage; it forced 1,100 with one keeping, at 10 times the
+				// time, with no wait, 750 at 1.4 s when it collected at once
+				// past the ceiling, and 65 to 77 with three when all was
+				// counted.
 				if forced > 40 {
 					t.Errorf("join %d forced %d collections, want at most 40", r, forced)
 				}

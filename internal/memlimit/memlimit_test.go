@@ -237,10 +237,13 @@ func TestMeterJunk(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		m.Junk(1 << 20)
 	}
-	// A held Junk collects at most a fifth of the time, and these calls
-	// take far less than a collection.
-	if got := gcCycles() - cycles; got > 3 {
-		t.Errorf("200 MiB of garbage measured beside other work holding twice the budget collected %d times, want at most 3", got)
+	// A held Junk collects once what it measured since the hold began
+	// passes the ceiling (at most junkPast after its last collection),
+	// and no sooner: these calls take far less than a collection, so
+	// the wait keeps it from collecting in the last 16th below the
+	// ceiling.
+	if got := gcCycles() - cycles; got > 200/(budget>>20)+2 {
+		t.Errorf("200 MiB of garbage measured beside other work holding twice the budget collected %d times, want at most %d (one a budget of it)", got, 200/(budget>>20)+2)
 	}
 	if used := m.Counted(); used != 0 {
 		t.Errorf("counted %d bytes, want 0: measured garbage counts toward no failure", used)
@@ -331,6 +334,76 @@ func TestMeterJunk(t *testing.T) {
 		t.Errorf("four budgets of garbage measured beside other work holding nearly the budget collected %d times, want at most 8 (one a budget of it)", got)
 	}
 	runtime.KeepAlive(other)
+}
+
+// A hold's bound doesn't wait on how long its collections take (#952
+// review r952u M1: beside a pointer-dense heap, one took 20-120 ms, and
+// waiting four times that let a join reach 1.7 to 7.1 times the
+// budget), and what the runtime's own collection marked while a join
+// made garbage counts as the join's garbage, not other work's (beside
+// 48 MiB of nodes at 64 MiB, it reached 1.16 times the budget).
+func TestMeterJunkHold(t *testing.T) {
+	const budget = 16 << 20
+	// Only the collections Junk forces: one the runtime ends between
+	// the setup below and Junk's call would start Junk from the real
+	// heap instead (it did under -race).
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+
+	// Entered from the runtime's own collection, nothing tells other
+	// work's heap from what was made while it marked: all is junk.
+	m.junkFrom(2*budget, false)
+	if !m.junkNo.Load() || m.junk.Load() != 2*budget {
+		t.Fatalf("held %v with junk %d MiB, want held with all 32 MiB", m.junkNo.Load(), m.junk.Load()>>20)
+	}
+	// A collection the caller waited for finds what other work holds.
+	m.junkFrom(2*budget, true)
+	if !m.junkNo.Load() || m.junk.Load() != 0 || m.junkBy.Load() != 2*budget {
+		t.Fatalf("held %v with junk %d, other work %d MiB, want held from 0 beside 32 MiB", m.junkNo.Load(), m.junk.Load(), m.junkBy.Load()>>20)
+	}
+	// The runtime's next collection: past that is junk.
+	m.junkFrom(2*budget+3<<20, false)
+	if !m.junkNo.Load() || m.junk.Load() != 3<<20 {
+		t.Fatalf("held %v with junk %d bytes, want 3 MiB", m.junkNo.Load(), m.junk.Load())
+	}
+	// Other work let go of most of it.
+	m.junkFrom(budget/4, false)
+	if m.junkNo.Load() || m.junkBy.Load() != -1 {
+		t.Fatalf("held %v beside %d, want no hold", m.junkNo.Load(), m.junkBy.Load())
+	}
+
+	// Held, waiting long past now: past the ceiling it still collects.
+	m.junkFrom(2*budget, true)
+	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+	m.junkGC.Store(gcCycles())
+	cycles := gcCycles()
+	m.Junk(budget - budget/32)
+	if got := gcCycles() - cycles; got != 0 {
+		t.Errorf("held, within the ceiling, waiting: collected %d times, want 0", got)
+	}
+	m.junkFrom(2*budget, true)
+	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+	m.junkGC.Store(gcCycles())
+	cycles = gcCycles()
+	m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
+	m.Junk(budget + 1)
+	if got := gcCycles() - cycles; got != 0 {
+		t.Errorf("held past the ceiling, within junkPast of the last collection: collected %d times, want 0", got)
+	}
+	m.junkFrom(2*budget, true)
+	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+	m.junkTo.Store(0)
+	m.junkGC.Store(gcCycles())
+	cycles = gcCycles()
+	m.Junk(budget + 1)
+	if got := gcCycles() - cycles; got == 0 {
+		t.Error("held past the ceiling, junkPast after the last collection: collected nothing")
+	}
+	if to := m.junkTo.Load() - time.Now().UnixNano(); to <= 0 || to > int64(junkPast) {
+		t.Errorf("after a held collection junkTo is %v away, want within %v", time.Duration(to), junkPast)
+	}
 }
 
 // Made counts a value already made: when it takes the count past the
