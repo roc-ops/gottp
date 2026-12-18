@@ -340,12 +340,14 @@
     //    could take a row with fewer words before its first key= (its keys
     //    end the row's, which has more) or a word there holds "=", or such
     //    words are an index on some rows and not on others, in any sample
-    //    or run, or rows under one header line take it in one place and
+    //    or run, or a joined row with a word before its key= has a value
+    //    of several words (it would run to the end of the line), or rows
+    //    under one header line take it in one place and
     //    refuse it in another (eqGroup, eqHeaderless, kvClash: the build
     //    is made again with kvOff). The readings are used only by
     //    heuristicCandidate, where 60's template and the new one both
     //    pass gate 1 on the same samples and the new one's output holds
-    //    no key= word of the samples in a value (else 60's is the
+    //    no key= word of the samples (any EQ_KEY key) in a value (else 60's is the
     //    candidate, byte for byte); heuristicTemplate alone builds 60's. Else the template is that
     //    of 60.
     const GENERATOR_VERSION = 'generate-core/61';
@@ -11053,7 +11055,13 @@
             const shapes = [...sig2].map(x => JSON.parse(x));
             const takes = shapes.some(([pa, ka]) => shapes.some(([pb, kb]) => pb < pa && ends(kb, ka)));
             const eqFlag = rows.some(r => r.eq.prefix.some(t => t.text.includes('=')));
-            if (takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+            // A joined row with words before its key= whose value capture
+            // takes several words runs to the end of the line ("eth0
+            // state=up 1500" as state "up 1500"): positions can't tell
+            // whether the last word is the value's, and an unseen "eth2
+            // state=up 1500 extra" would read silently (review r985e S1).
+            const tail = lines.some(l => l.src.some(r => r.eqOne && r.eq.prefix.length) && l.parts.some(p => p.prefix && (p.type === 'kv' || p.type === 'wide')));
+            if (tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         lines.forEach(l => {
             const parts = l.parts.map(p => Object.assign({}, p, { name: uniqueNameOnce(g, p.name) }));
@@ -14371,13 +14379,17 @@
         return Object.assign(after, { keyValue: 'kept' });
     }
 
-    /** sampleKeys is the set of key names of the samples' key= words (a word starting KEY=). */
-    const KEY_WORD = /^([A-Za-z][\w.-]*)=/;
+    /**
+     * sampleKeys is the set of key names of the samples' key= words (a word
+     * starting KEY=, as EQ_KEY reads a pair: "in/out=" too, review r985e
+     * M1). Samples as heuristicTemplate takes them: a string, or a list of
+     * strings or {name, text} (review r985e S2).
+     */
+    const KEY_WORD = EQ_KEY;
     function sampleKeys(samples) {
         const keys = new Set();
-        for (const s of samples || []) {
-            const text = typeof s === 'string' ? s : (s && s.text) || '';
-            for (const w of text.split(/\s+/)) {
+        for (const s of normalizeSamples(samples)) {
+            for (const w of s.text.split(/\s+/)) {
                 const m = KEY_WORD.exec(w);
                 if (m) keys.add(m[1]);
             }

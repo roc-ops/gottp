@@ -147,7 +147,7 @@ test('#984.2 guard: a header with a word over each word of every row keeps its c
     assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
 }));
 
-test('#984.1 a joined one-pair row whose value is several words is loud, not a void line', withEngine(async (t, bridge) => {
+test('#984.1 a joined one-pair row with no word before its key=, whose value is several words, fails gate 1 by its catch-all line, not a void line', withEngine(async (t, bridge) => {
     // generate-core/60 put 'descr=a b' in a void group: the row was
     // dropped and gate 1 passed. Joined, it is a row of the table; no reading
     // of its words is sound by positions, so gate 1 fails it (catch-all).
@@ -601,10 +601,10 @@ test('#984 the rows in doubt of each build are kept apart: a /60 build of the sa
 // lose the index of the rest).
 const keyWordCount = (r, samples) => {
     const keys = new Set();
-    samples.forEach(s => s.text.split(/\s+/).forEach(w => { const m = /^([A-Za-z][\w.-]*)=/.exec(w); if (m) keys.add(m[1]); }));
+    samples.forEach(s => s.text.split(/\s+/).forEach(w => { const m = /^([A-Za-z][\w./-]*)=/.exec(w); if (m) keys.add(m[1]); }));
     let n = 0;
     const walk = v => {
-        if (typeof v === 'string') v.split(/\s+/).forEach(w => { const m = /^([A-Za-z][\w.-]*)=/.exec(w); if (m && keys.has(m[1])) n++; });
+        if (typeof v === 'string') v.split(/\s+/).forEach(w => { const m = /^([A-Za-z][\w./-]*)=/.exec(w); if (m && keys.has(m[1])) n++; });
         else if (v && typeof v === 'object') Object.values(v).forEach(walk);
     };
     r.samples.forEach(s => walk(s.output));
@@ -612,6 +612,9 @@ const keyWordCount = (r, samples) => {
 };
 for (const [label, rows] of [
     ['a header over rows with word-run values', ['/ip address', ' interface=198.51.100.9/24 name=static address=up', ' interface=core 9 name=sfp1 address=no', '', ' interface=auto address=lab rack 7', ' interface=yes name=sfp1 address=10ms', ' interface=40 name=core 9', ' interface=core address=10 pps']],
+    // Keys with "/" (review r985e M1: the post-check counted no "in/out=" word).
+    ['s3, keys with "/"', ['/ip address', ' in/out=198.51.100.9/24 n/m=static a/b=up', ' in/out=core 9 n/m=sfp1 a/b=no', '', ' in/out=auto a/b=lab rack 7', ' in/out=yes n/m=sfp1 a/b=10ms', ' in/out=40 n/m=core 9', ' in/out=core a/b=10 pps']],
+    ['fuzz984kf seed 232, keys with "/"', ['/ip address', ' n/m=10ms d/c=5d 3h a/b=a b', ' n/m=core 9 d/c=40', ' n/m=192.0.2.7 d/c=100 a/b=edge', '', ' n/m=lab rack 7 d/c=core 9 a/b=core 9', ' n/m=core 9 d/c=core a/b=static']],
     ['a header over flagged and indexed runs', ['/ip address', 'D mtu=40 status=static vlan-id=no', 'R mtu=edge 2 up name=40 status=5d 3h vlan-id=no', 'R mtu=10 pps name=sfp1 vlan-id=wlan', '', '2 X type=lab rack 7 interface=yes mode=sfp1', '3: X type=10ms interface=10ms descr=core 9 mode=auto', '4: D type=5d 3h interface=a b', '5 X type=core 9 interface=ether1 descr=no mode=edge']],
 ]) {
     test(`#984 guard: where the readings capture a key= word of the samples in a value, the candidate is generate-core/60's (${label})`, withEngine(async (t, bridge) => {
@@ -623,3 +626,63 @@ for (const [label, rows] of [
         assert.equal(r.keyValue, 'off');
     }));
 }
+
+// ---- Round 6 (review r985e).
+const plain = samples => gc.heuristicTemplate(samples);
+test('#984 guard: an unseen row of a key with "/" stays as generate-core/60 reads it (fuzz984kf seed 232)', withEngine(async (t, bridge) => {
+    const samples = [{ name: 's0', text: lines(['/ip address', ' n/m=9000', ' n/m=down', ' vlan/id=198.51.100.9/24', ' vlan/id=ether2 n/m=40', '', ' vlan/id=5d 3h n/m=core 9', ' vlan/id=10 pps n/m=10 pps', ' n/m=198.51.100.9/24', ' vlan/id=yes']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+    assert.equal(r.template, plain(samples), r.template);
+    assert.notEqual(r.keyValue, 'kept');
+    const unseen = lines([' 692 vlan/id=edge 2 up', ' vlan/id=5d 3h', ' n/m=core']);
+    const a = await check(bridge, [unseen], plain(samples));
+    const b = await check(bridge, [unseen], r.template);
+    assert.equal(b.gate1.passed, a.gate1.passed);
+    assert.equal(JSON.stringify(b.samples[0].output), JSON.stringify(a.samples[0].output));
+}));
+
+// Review r985e S1: a one-pair row with a word before its key= ("eth0
+// state=up 1500") would be joined with its value running to the end of
+// the line; by positions nothing tells whether "1500" belongs to the
+// value, and an unseen "eth2 state=up 1500 extra" would read silently.
+// The build is generate-core/60's, byte for byte.
+for (const [label, rows, unseen] of [
+    ['f1', ['x descr=lab rack 7', 'y descr=core room 9'], ['z mtu=a b 5', 'w descr=one two 4']],
+    ['f2', ['x descr=a b', 'y descr=c d'], ['z descr=e f']],
+    ['f3', ['ge1 speed=10 full', 'ge2 speed=100 half', 'ge3 speed=1000 full'], ['ge4 speed=10']],
+    ['f4', ['a mode=1 up', 'b mode=2 down'], null],
+    ['f5', ['R descr=lab rack 7', 'R descr=core room 9'], null],
+    ['f6', ['eth0 state=up 1500', 'eth1 state=down 9000'], ['eth2 state=up 1500 extra']],
+    ['f7', ['Reqid=40b30053  -1407954565:1812', 'Reqid=50c41164  -2518065676:2923'], null],
+    ['f8', ['x Reqid=40b30053  -1407954565:1812', 'y Reqid=50c41164  -2518065676:2923'], null],
+    ['t5', ['a mode=1 up', 'b mode=2 down', 'c mode=3 up'], ['d mode=4 up extra', 'e mode=5', 'f state=6 up']],
+]) {
+    test(`#984.1 guard: one-pair rows with a word before key= whose value would run to the end of the line are read as generate-core/60 reads them (${label})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's0', text: lines(rows) }];
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.template, plain(samples), r.template);
+        if (unseen) {
+            const a = await check(bridge, [lines(unseen)], plain(samples));
+            const b = await check(bridge, [lines(unseen)], r.template);
+            assert.equal(b.gate1.passed, a.gate1.passed);
+            assert.equal(JSON.stringify(b.samples[0].output), JSON.stringify(a.samples[0].output));
+        }
+    }));
+}
+
+test('#984 heuristicCandidate reads a string sample, or a list of strings, as it reads {name, text} ones (review r985e S2)', withEngine(async (t, bridge) => {
+    for (const rows of [
+        ['/ip address', ' interface=198.51.100.9/24 name=static address=up', ' interface=core 9 name=sfp1 address=no', '', ' interface=auto address=lab rack 7', ' interface=yes name=sfp1 address=10ms', ' interface=40 name=core 9', ' interface=core address=10 pps'],
+        [' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 vlan-id=373', ' 2 name=ether3 vlan-id=20 mtu=1500'],
+    ]) {
+        const text = lines(rows);
+        const objs = [{ name: 's0', text }];
+        const a = await gc.heuristicCandidate(bridge, { samples: objs }, objs);
+        const b = await gc.heuristicCandidate(bridge, { samples: objs }, text);
+        const c = await gc.heuristicCandidate(bridge, { samples: objs }, [text]);
+        assert.equal(b.keyValue, a.keyValue);
+        assert.equal(b.template, a.template);
+        assert.equal(c.keyValue, a.keyValue);
+        assert.equal(c.template, a.template);
+    }
+}));
