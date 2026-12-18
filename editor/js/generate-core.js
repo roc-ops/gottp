@@ -332,14 +332,19 @@
     //    exact line, the key of such a row of one value word stays literal
     //    text (descr={{ descr }}). None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
-    //    value holding "=" or a quote character (kvOff); nor where a join
+    //    value holding "=" (kvOff); nor where a join
     //    would change the line, names, types or index/flags reading of a
     //    row it does not touch, or leaves a key=value group where a line
     //    could take a row with fewer words before its first key= (its keys
     //    end the row's, which has more) or a word there holds "=", or such
     //    words are an index on some rows and not on others, in any sample
-    //    or run (eqGroup, kvClash: the build is made again with kvOff).
-    //    Else the template is that of 60.
+    //    or run, or rows under one header line take it in one place and
+    //    refuse it in another (eqGroup, eqHeaderless, kvClash: the build
+    //    is made again with kvOff). The readings are used only by
+    //    heuristicCandidate, where 60's template for the same samples
+    //    passes gate 1 (else 60's is the candidate, byte for byte);
+    //    heuristicTemplate alone builds 60's. Else the template is that
+    //    of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -1315,6 +1320,10 @@
     // "/", starting with a letter, glued to "=".
     const EQ_KEY = /^([A-Za-z][\w./-]*)=/;
     // A leading word eqGroup reads as the row's index ("0", "2:", "7.").
+    // For #984 it is a cue of value kind, used fallback-only: where the
+    // words before the first key= are an index on some rows and not on
+    // others, the build is that of generate-core/60 (joinOnePairs,
+    // eqGroup); it never makes a reading other than 60's.
     const EQ_INDEX = /^\d+[:.]?$/;
 
     /**
@@ -1418,8 +1427,19 @@
      */
     function eqHeaderless(rows, H) {
         if (kvOff || !rows.length || !rows.every(r => r.eq)) return false;
-        if (H && H.tokens && rows.every(r => r.tokens.length === H.tokens.length && r.tokens.every((t, k) => t.start === H.tokens[k].start))) return false;
-        return rows.every(r => r.eq.prefix.length <= 1);
+        const out = !(H && H.tokens && rows.every(r => r.tokens.length === H.tokens.length && r.tokens.every((t, k) => t.start === H.tokens[k].start))) &&
+            rows.every(r => r.eq.prefix.length <= 1);
+        // (One decision per header line, in every sample and run: rows
+        // under the same header line that take it in one place and refuse
+        // it in another would leave the rows that take it read without
+        // the doubt that made generate-core/60 loud, #984 review r985c
+        // M2. Then the build is made again as on 60, kvClash.)
+        if (H && H.tokens && H.tokens.length) {
+            const k = H.tokens.map(t => t.text).join(' ');
+            if (!kvHeads.has(k)) kvHeads.set(k, out);
+            else if (kvHeads.get(k) !== out) kvClash = true;
+        }
+        return out;
     }
 
     // ---------------------------------------------------------- structure
@@ -4961,10 +4981,9 @@
     // The build under way (buildHeuristic) holds a lone key=value line
     // with no digit, a line of one pair no key=value table joined, or a
     // kvOff (#984): a sample holds a row of one pair that joins no table,
-    // a lone key=value line, or a value a pair split leaves holding "="
-    // or any quote character ('comment="see x=1"', 'comment="5\" x=1\""':
-    // quotes are cell text, so none is read, counted or paired), or
-    // (kvForce) a join changed the reading of a row it did not touch. Its key=value
+    // a lone key=value line, or a value a pair split leaves holding "=",
+    // or (kvForce) a join changed the reading of a row it did not touch,
+    // or (!kvOn) the readings are not asked for. Its key=value
     // rows are read as on generate-core/60 (no row of one pair joins, no
     // header is refused, eqHeaderless, and a line of rows with no digit
     // is not kept, keyAnchored): on 60 such inputs were often loud only
@@ -4976,6 +4995,14 @@
     // kvClash).
     let kvForce = false;
     let kvClash = false;
+    // kvHeads: per header line (its words), whether the key=value rows
+    // under it refused it (eqHeaderless), for the build under way.
+    let kvHeads = new Map();
+    // kvOn: the #984 readings may be used at all. Only heuristicCandidate
+    // sets it, as it can run gate 1 on generate-core/60's template first
+    // and keep 60's where that fails; heuristicTemplate alone can't tell,
+    // so it reads as 60 (#984 review r985c M1).
+    let kvOn = false;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
     const lineOfKey = (lines, k) => {
@@ -5020,13 +5047,15 @@
         // the reading of generate-core/60: a row of one pair that joins
         // no table, a lone key=value line (no key=value line at its indent
         // just above or below it), or a value a pair split leaves holding
-        // "=" or a quote character.)
+        // "=". No quote test: quotes are cell text, and a value they
+        // or any other mark wrap is left to heuristicCandidate's gate on
+        // 60's template, #984 review r985c M1.)
         const joins = all.flatMap(joinOnePairs);
         const joined = new Set(joins.map(x => x.L));
         const val = p => [p.tok.text.slice(p.key.length + 1)].concat(p.toks.map(t => t.text)).join(' ');
-        const cut = p => /[="']/.test(val(p));
+        const cut = p => /=/.test(val(p));
         const kvL = L => L && L.kind !== 'blank' && L.tokens && L.tokens.length > 0 ? L.eq || eqOf(L.tokens, 1) : null;
-        kvOff = kvForce || all.some(ls => ls.some((L, i) => {
+        kvOff = kvForce || !kvOn || all.some(ls => ls.some((L, i) => {
             const e = kvL(L);
             if (!e) return false;
             const near = M => kvL(M) && M.indent === L.indent;
@@ -11000,7 +11029,9 @@
         // "interface=sfp1"), and no word before a first key= holds "="
         // (flags would take a pair); and those words are all an index or
         // all not one ("* vlan-id=up" with "1 vlan-id=10" would read "1"
-        // as flags).
+        // as flags; EQ_INDEX, a cue of value kind kept fallback-only: it
+        // only ever brings back 60's build; dropped, fuzz984m seed 142
+        // left a silent input with more wrong values, review r985c).
         // Else the build is made again as on generate-core/60
         // (heuristicOnce, kvClash): the check is on the rows that share
         // the group, in every sample and run.
@@ -14235,6 +14266,8 @@
      */
     function heuristicTemplate(samples, opts = {}) {
         const outer = tabReading;
+        const outerKv = kvOn;
+        kvOn = !!opts.keyValue;
         try {
             tabReading = { on: true, set: new Set(), read: new Set(), headed: new Set() };
             const out = heuristicRun(samples, opts);
@@ -14254,7 +14287,47 @@
             return heuristicRun(samples, opts);
         } finally {
             tabReading = outer;
+            kvOn = outerKv;
         }
+    }
+
+    /**
+     * heuristicCandidate builds the heuristic template and checks it
+     * (checkCandidate, generator "heuristic"), with the key=value readings
+     * of #984 only where they can't take away a gate 1 failure: it builds
+     * generate-core/60's template for the same samples (heuristicTemplate)
+     * and, where the readings change it, checks 60's first. If 60's fails
+     * gate 1, or the check gives an error, 60's template is the candidate,
+     * byte for byte; else the one with the readings (#984 review r985c M1:
+     * a failure the readings remove may be the only sign a row reads
+     * wrong, whatever the characters that made it). The check is on the
+     * training samples, the gate checkCandidate runs; heuristicTemplate
+     * alone, with no engine, builds 60's.
+     * @returns {Promise<object>} checkCandidate's result, plus keyValue:
+     *   'same' (the readings change nothing), 'kept' or 'off' (60's kept).
+     */
+    async function heuristicCandidate(engine, source, samples, opts = {}) {
+        const check = opts.check || {};
+        const list = normalizeSamples(samples);
+        const key = doubtKey(list);
+        // (Through the api, so a stand-in heuristicTemplate, as tests set,
+        // is the one checked.)
+        const plain = api.heuristicTemplate(samples, Object.assign({}, opts, { keyValue: false }));
+        const plainDoubts = DOUBTS.get(key);
+        const read = api.heuristicTemplate(samples, Object.assign({}, opts, { keyValue: true }));
+        const readDoubts = DOUBTS.get(key);
+        // (Each template is checked with the rows in doubt of its own
+        // build, positionFailures.)
+        const use = d => { DOUBTS.delete(key); if (d) DOUBTS.set(key, d); };
+        if (read === plain) {
+            use(plainDoubts);
+            return Object.assign(await checkCandidate(engine, source, plain, Object.assign({ generator: 'heuristic' }, check)), { keyValue: 'same' });
+        }
+        use(plainDoubts);
+        const before = await checkCandidate(engine, source, plain, Object.assign({ generator: 'heuristic' }, check));
+        if (before.error || !before.gate1.passed) return Object.assign(before, { keyValue: 'off' });
+        use(readDoubts);
+        return Object.assign(await checkCandidate(engine, source, read, Object.assign({ generator: 'heuristic' }, check)), { keyValue: 'kept' });
     }
 
     /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */
@@ -14307,6 +14380,7 @@
         const copy = m => m && { clash: new Map([...m.clash].map(([b, ks]) => [b, new Map(ks)])), plain: new Set(m.plain), together: new Set(m.together), renamed: new Set(m.renamed), order: m.order };
         const marks = copy(markNames);
         kvClash = false;
+        kvHeads = new Map();
         const out = heuristicBuild(samples, opts);
         if (!kvClash) return out;
         if (marks) markNames = marks;
@@ -14316,6 +14390,7 @@
         } finally {
             kvForce = false;
             kvClash = false;
+            kvHeads = new Map();
         }
     }
 
@@ -15304,6 +15379,7 @@ Total memory : {{ total_memory_mb | DIGIT | to_int }} MB
         FEWSHOT,
         normalizeSamples,
         heuristicTemplate,
+        heuristicCandidate,
         positionDoubts,
         checkCandidate,
         latestAllowlistVersion,

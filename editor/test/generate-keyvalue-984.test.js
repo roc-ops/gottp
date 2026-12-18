@@ -42,6 +42,10 @@ function records(r, i = 0) {
     return lists[0];
 }
 const lines = rows => rows.join('\n') + '\n';
+// The template with the readings of #984 on (heuristicCandidate keeps it
+// only where generate-core/60's passes gate 1; heuristicTemplate alone
+// reads as 60).
+const kvTemplate = (samples, opts = {}) => gc.heuristicTemplate(samples, Object.assign({ keyValue: true }, opts));
 const pick = (rec, keys) => Object.fromEntries(keys.filter(k => k in rec).map(k => [k, String(rec[k])]));
 
 test('#984.1 a one-pair row among rows of several pairs joins the key=value table', withEngine(async (t, bridge) => {
@@ -51,7 +55,7 @@ test('#984.1 a one-pair row among rows of several pairs joins the key=value tabl
         ' 2 name=ether3 vlan-id=20 mtu=1500',
         ' 3 name=ether4 vlan-id=30 mtu=9000',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -66,7 +70,7 @@ test('#984.1 a one-pair row among rows of several pairs joins the key=value tabl
 
 test('#984.1 rows of one pair each are a key=value table, the key naming the field', withEngine(async (t, bridge) => {
     const text = lines([' 0 vlan-id=10', ' 1 vlan-id=373', ' 2 vlan-id=20']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -80,14 +84,14 @@ test('#984.1 guard: a one-pair row after a blank line, or at another indent, doe
         ' 0 name=ether1 vlan-id=10 mtu=1500',
         ' 1 name=ether2 vlan-id=20 mtu=1500',
     ];
-    const plain = gc.heuristicTemplate(lines(rows));
+    const plain = kvTemplate(lines(rows));
     // After a blank line: the table's template is unchanged by it (the
     // row is read as before, by a line of its own outside the table).
-    const blank = gc.heuristicTemplate(lines(rows.concat(['', ' 2 vlan-id=373'])));
+    const blank = kvTemplate(lines(rows.concat(['', ' 2 vlan-id=373'])));
     const entries = tpl => tpl.match(/<group name="entries\*">\n[\s\S]*?\n<\/group>/)[0];
     assert.equal(entries(blank), entries(plain), blank);
     // At another indent: likewise.
-    const deeper = gc.heuristicTemplate(lines(rows.concat(['     2 vlan-id=373'])));
+    const deeper = kvTemplate(lines(rows.concat(['     2 vlan-id=373'])));
     assert.equal(entries(deeper), entries(plain), deeper);
 });
 
@@ -97,7 +101,7 @@ test('#984.2 a line over key=value rows is no header: the keys name the fields',
         'add address=192.0.2.1/30 disabled=no interface=ether2 network=192.0.2.0',
         'add address=192.0.2.5/30 disabled=no interface=ether3 network=192.0.2.4',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -113,7 +117,7 @@ test('#984.2 guard: a header over rows with two words before the first key= keep
         'eth0       up      mtu=1500 vlan=10',
         'eth1       down    mtu=9000 vlan=20',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -128,7 +132,7 @@ test('#984.2 guard: a header with a word over each word of every row keeps its c
         'mtu    x=1',
         'vlan   y=2',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     assert.deepEqual(records(r).map(x => pick(x, ['name', 'value'])), [
@@ -137,7 +141,7 @@ test('#984.2 guard: a header with a word over each word of every row keeps its c
     // A one-word header over rows of one pair: a column, its rows not joined
     // into a key=value table (gate 1 passes, every row read as before).
     const col = lines(['Setting', 'mtu=1500', 'vlan-id=10', 'address=192.0.2.1/30']);
-    const tpl2 = gc.heuristicTemplate(col);
+    const tpl2 = kvTemplate(col);
     assert.doesNotMatch(tpl2, /^mtu=\{\{/m, tpl2);
     const r2 = await check(bridge, [col], tpl2);
     assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
@@ -150,7 +154,7 @@ test('#984.1 a joined one-pair row whose value is several words is loud, not a v
     for (const text of [
         lines(['descr=a b', 'descr=c d']),
     ]) {
-        const tpl = gc.heuristicTemplate(text);
+        const tpl = kvTemplate(text);
         const r = await check(bridge, [text], tpl);
         assert.ok(!r.gate1.passed, tpl);
         assert.ok(r.gate1.failures.some(f => f.rule === 'catch-all'), `${tpl}\n${failures(r)}`);
@@ -162,20 +166,20 @@ test('#984.1 known limit: a one-pair row whose value is several words, among row
     todo: 'joined, the row would retype descr on the rows it does not touch (int to a run of words, review r985b): a join must leave those rows as they read without it, so the build is the one of generate-core/60, which drops the row to a void line',
 }, withEngine(async (t, bridge) => {
     const text = lines(['disabled=ether1 descr=100', 'descr=lab rack', 'disabled=1500 descr=100']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(!r.gate1.passed, tpl);
     assert.doesNotMatch(tpl, /<group void="">\ndescr=/, tpl);
 }));
 
-test('#984 known limit: a quote in a key=value value reads the input as generate-core/60 did', {
-    todo: 'a quote character in any value turns the #984 readings off (review r985b): counting or pairing quotes is a reading of cell text, and escaped ("5\\"") or doubled (""see"") quotes defeat it, so no reading of quoted values is sound by positions and key= tokens',
-}, withEngine(async (t, bridge) => {
+test('#984 a quoted key=value value is read like any other word run', withEngine(async (t, bridge) => {
+    // No quote test: quotes are cell text. Where the reading would lose a
+    // gate 1 failure generate-core/60 has, heuristicCandidate drops it.
     const text = lines([' descr="lab rack" vlan-id=ether2', ' descr=10ms', ' descr="x y" vlan-id=192.0.2.7', ' descr=wlan1 vlan-id=ether2', ' descr=9000']);
-    const tpl = gc.heuristicTemplate(text);
-    const r = await check(bridge, [text], tpl);
-    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
-    assert.equal(records(r).length, 5, tpl);
+    const samples = [{ name: 's0', text }];
+    const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+    assert.ok(r.gate1.passed, `${r.template}\n${failures(r)}`);
+    assert.equal(records(r).length, 5, r.template);
 }));
 
 test('#984.1 a joined one-pair row of one typed word keeps its key as literal text', withEngine(async (t, bridge) => {
@@ -190,7 +194,7 @@ test('#984.1 a joined one-pair row of one typed word keeps its key as literal te
         ' descr=wlan1 vlan-id=ether2',
         ' descr=9000',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -214,7 +218,7 @@ test('#984.3 known limit: a value holding "=" does not run over the next key= of
         '  1 comment="a = b" type=yes as4-capability=down',
         '  2 as4-capability=down comment=lab',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -238,7 +242,7 @@ test('#984.3 known limit: a value holding a key= word ("see x=1") is one value',
         ' 1 disabled=wlan1 descr="c = d = e" vlan-id=9000',
         ' 2 l2mtu=auto descr=192.0.2.7 vlan-id=198.51.100.9/24',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.deepEqual(pick(records(r)[0], ['descr', 'x']), { descr: '"see x=1"' }, tpl);
     const unseen = lines([
@@ -246,7 +250,7 @@ test('#984.3 known limit: a value holding a key= word ("see x=1") is one value',
         '1 comment="x=y z" type=static speed=100',
         '2 comment="c = d = e" type=wlan speed=no',
     ]);
-    const tpl2 = gc.heuristicTemplate(unseen);
+    const tpl2 = kvTemplate(unseen);
     const r2 = await check(bridge, ['5 comment="see x=1" type=up speed=half\n'], tpl2);
     assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
     assert.deepEqual(pick(records(r2)[0], ['comment', 'type']), { comment: '"see x=1"', type: 'up' }, tpl2);
@@ -263,7 +267,7 @@ test('#984.3 guard: an unseen value holding a key= word ("see x=1") still reads,
         '',
         '  uptime=17',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, ['  name=sfp1 type=1500 descr="see x=1"\n'], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     assert.deepEqual(pick(records(r)[0], ['name', 'type', 'descr', 'x']), { name: 'sfp1', type: '1500', descr: '"see x=1"' }, tpl);
@@ -280,7 +284,7 @@ test('#984.1 guard: one-pair rows do not join a row whose only pairs are keys no
         ' owner=100',
         '     uptime=5d',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
 }));
@@ -290,7 +294,7 @@ test('#984.1 guard: a lone key=value line with no digit keeps the input as gener
     // this input; joining the one-pair rows would leave "total=ok" to the
     // void group with gate 1 passing, loud to silent.)
     const text = lines(['  0 rx-rate=no name=up speed=down', '  1 rx-rate=up', '  2 rx-rate=yes name=static speed=full', '  3 speed=auto', '  4 speed=down', '      total=ok']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
 }));
@@ -304,7 +308,7 @@ test('#984 guard: a key=value value holding "=", or a key of a row on no other r
         lines(['/ip address', '0 vlan-id=half comment=half rx-rate=up', '1 vlan-id=edge comment="c = d = e"', '2 vlan-id=auto comment="p, q = 7"', '    total=5d']),
         lines(['R comment=up', 'D comment=10ms mode=wlan1 descr="lab rack" owner=10ms', 'X descr="see x=1"', 'R descr="lab rack"', 'D descr=ether1']),
     ]) {
-        const tpl = gc.heuristicTemplate(text);
+        const tpl = kvTemplate(text);
         const r = await check(bridge, [text], tpl);
         assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
     }
@@ -319,7 +323,7 @@ test('#984.4 digit-free key=value rows are rows, not void lines', withEngine(asy
         'type=ether disabled=no',
         'type=auto disabled=yes',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -339,7 +343,7 @@ test('#984.5 known limit: a key with a character EQ_KEY does not allow ("k1:x=")
         ' 1 name=ether2 k1:x=down mtu=1500',
         ' 2 name=ether3 k1:x=up mtu=9000',
     ]);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     const recs = records(r);
     assert.equal(String(recs[0].name), 'ether1', tpl);
@@ -353,7 +357,7 @@ test('#984.1 guard: a one-pair row with a word before its key= that is no index 
     // join never touched.)
     for (const last of [' R vlan-id=373', ' * vlan-id=99', ' ;;; uplink vlan-id=99']) {
         const text = lines([' 0 X name=ether1 vlan-id=10 mtu=1500', ' 1   name=ether2 vlan-id=20 mtu=1500', ' 2 X name=ether3 vlan-id=30 mtu=1500', last]);
-        const tpl = gc.heuristicTemplate(text);
+        const tpl = kvTemplate(text);
         const r = await check(bridge, [text], tpl);
         const top = [].concat(r.samples[0].output)[0] || {};
         const recs = Object.values(top).find(Array.isArray) || [];
@@ -368,7 +372,7 @@ test('#984.2 guard: a header keeps its columns the same way whatever the kind of
     // keep the header, as generate-core/60 read them.)
     for (const [a, b] of [['1', '2'], ['A', 'B']]) {
         const text = lines(['Port  Name   Options', `${a}     eth0   mtu=1500 vlan=10`, `${b}     eth1   mtu=9000 vlan=20`]);
-        const tpl = gc.heuristicTemplate(text);
+        const tpl = kvTemplate(text);
         const r = await check(bridge, [text], tpl);
         assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
         const recs = records(r);
@@ -384,7 +388,7 @@ test('#984 guard: a one-pair row that joins no table, or a value a pair split cu
         lines(['Interface settings', 'disabled=9000 proto=down', 'proto=edge speed=198.51.100.9/24', 'speed=10ms', 'proto=wlan speed=core', 'disabled=wlan comment=198.51.100.9/24 speed=ether1']),
         lines(['Current values', '  name=9000 type=100 vlan-id=wlan1', '  name=ether1', '  name=edge type=192.0.2.7 vlan-id=198.51.100.9/24 comment="see x=1"', '  name=9000 type=ether2 vlan-id=down', '  name=down type=ether1 comment="see x=1"', '      total=2']),
     ]) {
-        const tpl = gc.heuristicTemplate(text);
+        const tpl = kvTemplate(text);
         const r = await check(bridge, [text], tpl);
         assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
     }
@@ -394,13 +398,13 @@ test('#984 a lone key=value line is no table: its keys name no fields, as genera
     // (Lead decision 2026-12-17: a run of one key=value line, whatever its
     // pairs, is not a table; a run of two or more lines at one indent is.)
     const text = lines(['Id Name   Mode', '1  uplink B', '2  trunk  A', '', 'MODE Legend:', 'B=Basic, A=Advance, Man=ManLag, Dyn=DynLag']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     assert.doesNotMatch(tpl, /B=\{\{|entries/, tpl);
 });
 
 test('#984.1 one-pair lines after a blank line, two or more at one indent, are still a table of their own', withEngine(async (t, bridge) => {
     const text = lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 vlan-id=373', ' 2 name=ether3 vlan-id=20 mtu=1500', '', 'total=ok', 'state=done']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
@@ -425,7 +429,7 @@ test('#984.1 guard: a join in another sample or run leaves the index of rows it 
         [lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 name=ether2 vlan-id=20 mtu=1500', ' 2 vlan-id=30', ' 3 mtu=9000']),
             lines([' 0 name=ether5 vlan-id=11 mtu=1500', ' 1 name=ether6 vlan-id=21 mtu=1500', '', ' R vlan-id=40', ' D vlan-id=50'])],
     ]) {
-        const tpl = gc.heuristicTemplate(samples);
+        const tpl = kvTemplate(samples);
         const r = await check(bridge, samples, tpl);
         assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
         const ethers = kvRecords(r).flat().filter(x => /^ether/.test(x.name));
@@ -438,7 +442,7 @@ test('#984.1 guard: one-pair rows in two samples, an index in one and flags in t
     // (Joined, "1" would read as flags and vlan_id as text, gate 1
     // passing, r985b b4.)
     const samples = [lines([' 1 vlan-id=10', ' 2 vlan-id=20']), lines([' * vlan-id=up', ' * vlan-id=down'])];
-    const tpl = gc.heuristicTemplate(samples);
+    const tpl = kvTemplate(samples);
     const r = await check(bridge, samples, tpl);
     assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples.map(s => s.output))}`);
 }));
@@ -447,7 +451,7 @@ test('#984.1 guard: a join leaves the types of the rows it does not touch', with
     // (Joining " 100: vlan-id=30" and " 7. mtu=9000" would type index as
     // text on every row, r985b a8.)
     const text = lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 10 name=ether2 vlan-id=20 mtu=1500', ' 100: vlan-id=30', ' 7. mtu=9000']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const ethers = kvRecords(r)[0].filter(x => /^ether/.test(x.name));
@@ -455,14 +459,17 @@ test('#984.1 guard: a join leaves the types of the rows it does not touch', with
 }));
 
 test('#984 guard: a quote in any key=value value, escaped or doubled, keeps the input loud as generate-core/60 read it', withEngine(async (t, bridge) => {
-    // (Escaped and doubled quotes keep their count even: the build read
-    // comment as '"5\"' and x as '1\""', gate 1 passing, r985b g1e, g1d.)
+    // (Read, comment is '"5\\"' and x is '1\\""', gate 1 passing, r985b g1e,
+    // g1d. generate-core/60's template fails gate 1 on these samples, so
+    // heuristicCandidate gives that template, with no quote test of its own.)
     for (const comment of ['"5\\" x=1\\""', '""see x=1""']) {
         const text = lines(['Current values', '  name=9000 type=100 vlan-id=wlan1', '  name=ether1',
             `  name=edge type=192.0.2.7 vlan-id=198.51.100.9/24 comment=${comment}`, '  name=9000 type=ether2 vlan-id=down', `  name=down type=ether1 comment=${comment}`]);
-        const tpl = gc.heuristicTemplate(text);
-        const r = await check(bridge, [text], tpl);
-        assert.ok(!r.gate1.passed, `${comment}\n${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+        const samples = [{ name: 's0', text }];
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.gate1.passed, false, `${comment}\n${r.template}`);
+        assert.equal(r.keyValue, 'off');
+        assert.equal(r.template, gc.heuristicTemplate(samples));
     }
 }));
 
@@ -472,11 +479,56 @@ test('#984.1 guard: a joined row leaves rows with fewer words before their first
     // "interface=sfp1"; fuzz984m.)
     const text = lines([' 2 interface=edge speed=down', ' 3. interface=100 speed=40', ' 4. speed=192.0.2.7', ' 5: interface=wlan speed=100', '',
         ' interface=sfp1 speed=static', ' interface=40 speed=no', ' interface=ether1 speed=edge']);
-    const tpl = gc.heuristicTemplate(text);
+    const tpl = kvTemplate(text);
     const r = await check(bridge, [text], tpl);
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const top = [].concat(r.samples[0].output)[0] || {};
     const plain = Object.values(top).filter(Array.isArray).flat().filter(x => ['sfp1', '40', 'ether1'].includes(String(x.interface)));
     assert.equal(plain.length, 3, `${tpl}\n${JSON.stringify(r.samples[0].output)}`);
     plain.forEach(x => assert.ok(!('index' in x), `${JSON.stringify(x)}\n${tpl}`));
+}));
+
+// ---- Round 4 (review r985c): the readings never take away a gate 1
+// failure generate-core/60's template has (heuristicCandidate), and a
+// header line is taken or refused once for every sample and run.
+const g1Rows = value => lines([
+    'Current values',
+    '  name=9000 type=100 vlan-id=wlan1',
+    '  name=ether1',
+    `  name=edge type=192.0.2.7 vlan-id=198.51.100.9/24 comment=${value}`,
+    '  name=9000 type=ether2 vlan-id=down',
+    `  name=down type=ether1 comment=${value}`,
+]);
+for (const [label, value] of [['g1p, parentheses', '(see x=1)'], ['g1b, brackets', '[see x=1]'], ['g1n, no marks at all', 'see x=1']]) {
+    test(`#984 guard: a value holding a key= word (${label}) stays loud as generate-core/60 read it`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's0', text: g1Rows(value) }];
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.gate1.passed, false, r.template);
+        assert.equal(r.keyValue, 'off');
+        assert.equal(r.template, gc.heuristicTemplate(samples));
+    }));
+}
+
+const e2Runs = [
+    lines(['/ip address', '1 X vlan-id=100 mtu=edge mode=9000', '2 R vlan-id=yes mtu=1500 mode=down']),
+    lines(['/ip address', '3 vlan-id=no mtu=no mode=40', '4 vlan-id=core mtu=1400 mode=100']),
+];
+for (const [label, samples] of [
+    ['e2, two samples', [{ name: 's0', text: e2Runs[0] }, { name: 's1', text: e2Runs[1] }]],
+    ['e3, two runs of one sample', [{ name: 's0', text: e2Runs[0] + '\n' + e2Runs[1] }]],
+]) {
+    test(`#984.2 guard: rows under one header line that would take it in one place and refuse it in another read as generate-core/60 (${label})`, withEngine(async (t, bridge) => {
+        assert.equal(kvTemplate(samples), gc.heuristicTemplate(samples));
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.gate1.passed, false, r.template);
+    }));
+}
+
+test('#984 heuristicCandidate keeps the readings where generate-core/60 passes gate 1', withEngine(async (t, bridge) => {
+    const samples = [{ name: 's0', text: lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 vlan-id=373', ' 2 name=ether3 vlan-id=20 mtu=1500']) }];
+    const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+    assert.equal(r.keyValue, 'kept');
+    assert.equal(r.gate1.passed, true, failures(r));
+    assert.equal(r.template, kvTemplate(samples));
+    assert.deepEqual(records(r).map(x => pick(x, ['index', 'vlan_id'])), [{ index: '0', vlan_id: '10' }, { index: '1', vlan_id: '373' }, { index: '2', vlan_id: '20' }]);
 }));

@@ -986,8 +986,10 @@
         } catch (err) {
             allowlistVersion = undefined;
         }
-        const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain, allowlistVersion });
-        const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
+        // (The key=value readings of #984 only where generate-core/60's
+        // template passes gate 1: heuristicCandidate.)
+        const heuristic = withMeta(await GC.heuristicCandidate(a.engine, a.source, a.samples, { explain: !!a.explain, allowlistVersion }), { label: 'heuristic' });
+        const heuristicTemplate = heuristic.template;
         const out = [heuristic];
         let blocked = null;
         const stale = a.runner ? await refreshRunner(a.runner, step) : '';
