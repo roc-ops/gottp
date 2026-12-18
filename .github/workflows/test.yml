@@ -46,8 +46,10 @@ jobs:
       # The Sandbox's budget tests (TestJSMem*, internal/macro) run in
       # the sandbox job below: next to ./test here they took internal/macro
       # to 535-600 s of its 10 m (#952 r13b).
+      # ./test itself took 440-490 s here, so the step has 20 m too (#952
+      # review r952r S1).
       - name: go test
-        run: go test -count=1 -skip '^TestJSMem' ./...
+        run: go test -count=1 -timeout 20m -skip '^TestJSMem' ./...
 
       - name: Build WASM editor target
         run: GOOS=js GOARCH=wasm go build ./...

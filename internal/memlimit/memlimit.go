@@ -17,7 +17,14 @@
 //     the live heap leaves no room. Nothing else counts, so the budget
 //     is of what such built-ins make; other parses, and other work in
 //     the process, count only when the budget has run out and the
-//     process's live heap is near it.
+//     process's live heap is near it. One thing more is measured but
+//     not counted (Junk): what the process's heap allocated while a
+//     JavaScript join converted objects with the macro's own code (a
+//     toString), at most 4 KiB an object on the whole. It makes the
+//     Meter collect sooner, and when the live heap then fits in the
+//     budget the count starts from it, but it never fails a parse: some
+//     of it may be other work's, which can make a parse collect more
+//     often, never fail.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
 //     watches the process's Go heap. It collects the heap when it
 //     starts, so its base is what was live then; every Tick it reads
@@ -128,11 +135,13 @@ const Small = 1 << 16
 // Meter is one parse's memory limits; see the package comment. Its
 // methods are safe for concurrent use, and a nil Meter limits nothing.
 type Meter struct {
-	alloc int64        // ParseAlloc; 0 for none
-	used  atomic.Int64 // what Check has counted against alloc
-	floor atomic.Int64 // used as the last rebase left it; 0 for none
-	live  atomic.Int64 // the live heap the last rebase found; 0 for none
-	churn atomic.Bool  // the last rebase found the live heap no bigger
+	alloc  int64         // ParseAlloc; 0 for none
+	used   atomic.Int64  // what Check has counted against alloc
+	floor  atomic.Int64  // used as the last rebase left it; 0 for none
+	live   atomic.Int64  // the live heap the last rebase found; 0 for none
+	churn  atomic.Bool   // the last rebase found the live heap no bigger
+	junk   atomic.Int64  // garbage Junk has measured since the last collection
+	junkGC atomic.Uint64 // the runtime's count of collections at Junk's last call
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -441,6 +450,52 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 		if m.used.CompareAndSwap(old, live+extra) {
 			m.floor.Store(live + extra)
 			return true
+		}
+	}
+}
+
+// Junk is for n bytes of garbage measured, not estimated: what the
+// process's heap allocated while the parse ran code no estimate bounds
+// (a join's items' own toString), past what the parse counted. Some of
+// it may be other work's, which must not fail the parse or slow it much
+// (#952 review r952r M1), so it is kept apart from the count and never
+// fails: once it and the count are past the ceiling, the Meter collects
+// the heap, starts it again from 0, and, when the process's live heap
+// is under the count and fits in the budget, counts from that (as a
+// rebase would). When the live heap doesn't fit, the count stays as it
+// was: only the parse's own Check, Made and Fits fail. A collection
+// the runtime ran meanwhile starts the garbage from 0 too, so other
+// work's garbage, which makes the runtime collect often, makes the Meter
+// collect little more.
+func (m *Meter) Junk(n int64) {
+	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
+		return
+	}
+	if c := gcCycles(); m.junkGC.Swap(c) != c {
+		// A collection has ended since the last call: what was measured
+		// before it is gone.
+		m.junk.Store(0)
+	}
+	if m.used.Load()+m.junk.Add(n) <= m.ceiling() {
+		return
+	}
+	m.junk.Store(0)
+	c := collect()
+	m.junkGC.Store(c.cycles)
+	live := int64(min(c.live, uint64(m.alloc)+1))
+	if live > m.alloc {
+		return
+	}
+	last := m.live.Swap(live)
+	m.churn.Store(last > 0 && live <= last+m.alloc/16)
+	for {
+		old := m.used.Load()
+		if old <= live {
+			return
+		}
+		if m.used.CompareAndSwap(old, live) {
+			m.floor.Store(live)
+			return
 		}
 	}
 }

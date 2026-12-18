@@ -30,7 +30,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -756,16 +756,22 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// a 64 MiB budget (#952 review r952q M2). So once a join converts an
 	// object, the heap's allocations (allocs: Go's, the process's) are
 	// read every jmeas objects, and what was allocated past what the
-	// prelude counted (spent + gacc) since the first is counted as
-	// garbage. Garbage counted only makes the Meter collect sooner: what
-	// fails is the live heap. jd is how deep joins are; mA is -1 until
-	// the outermost converts an object.
-	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 16;
-	function meas(what) {
-		var a = allocs(), u;
-		if (mA < 0) { mA = a; mS = spent + gacc; return; }
-		u = a - mA - (spent + gacc - mS);
-		if (u > 0) { var e = est(u); mS -= u - e; garb(e, what); }
+	// prelude counted (spent + gacc) goes to the Meter's Junk, which
+	// collects the heap sooner but never fails the parse: some of it may
+	// be other work's (#952 review r952r M1). jcap an object converted
+	// bounds it, on the whole: a window may take what earlier ones left
+	// (jcr), since a level's end can leave tens of KB in one, so at most
+	// jcap an object of other work's can make the parse collect. jd is
+	// how deep joins are; mA is -1 until the outermost converts an object.
+	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 16, jcap = 4096, jcr = 0;
+	function meas() {
+		var a = allocs(), s = spent + gacc, u;
+		if (mA >= 0) {
+			jcr += mK * jcap;
+			u = Math.min(a - mA - (s - mS), jcr);
+			if (u > 0) { jcr -= u; junk(est(u)); }
+		} else jcr = 0;
+		mA = a; mS = s; mK = 0;
 	}
 	function joinItems(o, l, sep, conv, what) {
 		var cr = -1, ch = 0, s0, chunks, parts, n, nc = 0, seen, w, w0, c = 0, cg = 0, sym = conv === Str;
@@ -855,7 +861,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				apply(arrForEach, o, [function (v, k) {
 					if (k !== last + 1) holes(k - last - 1);
 					last = k;
-					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (mA < 0 || ++mK >= jmeas) { mK = 0; meas(what); } }
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (++mK >= jmeas || mA < 0) meas(); }
 					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
@@ -868,7 +874,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				cr = enter(1);
 				for (i = 0; i < l; i++) {
 					var v = o[i];
-					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (mA < 0 || ++mK >= jmeas) { mK = 0; meas(what); } }
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (++mK >= jmeas || mA < 0) meas(); }
 					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
@@ -1914,6 +1920,12 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		vm.ToValue(func(goja.FunctionCall) goja.Value {
 			metrics.Read(heapAllocs)
 			return vm.ToValue(float64(heapAllocs[0].Value.Uint64()))
+		}),
+		// junk: garbage measured (see meas), which never fails the parse.
+		vm.ToValue(func(n float64) {
+			if n >= 1 && n < 1<<62 {
+				m.Junk(int64(n))
+			}
 		}))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {

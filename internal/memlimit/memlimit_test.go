@@ -218,6 +218,52 @@ func TestMeterRebase(t *testing.T) {
 	}
 }
 
+// Junk never fails a parse, and doesn't count toward a failure: with
+// other work holding more than the budget, all the garbage measured only
+// collects the heap, and the parse's own small values still fit (#952
+// review r952r M1). When the live heap fits, it starts the count from
+// there, as a rebase does.
+func TestMeterJunk(t *testing.T) {
+	const budget = 16 << 20
+	other := make([][]byte, 2*budget>>20)
+	for i := range other {
+		other[i] = make([]byte, 1<<20)
+	}
+	m := Start(budget, 0, nil)
+	cycles := gcCycles()
+	for i := 0; i < 200; i++ {
+		m.Junk(1 << 20)
+	}
+	if got := gcCycles() - cycles; got == 0 {
+		t.Error("200 MiB of garbage measured collected nothing")
+	}
+	if used := m.Counted(); used != 0 {
+		t.Errorf("counted %d bytes, want 0: measured garbage counts toward no failure", used)
+	}
+	if err := m.Check(Small, what("64 KiB")); err != nil {
+		t.Fatalf("a small value of the parse's own: %v", err)
+	}
+	if err := m.Err(); err != nil {
+		t.Fatal(err)
+	}
+	m.Stop()
+	runtime.KeepAlive(other)
+	other = nil
+	runtime.GC()
+
+	// Garbage counted, then measured: the collection finds the heap
+	// nearly empty, and the count starts from it.
+	m = Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(budget-Small, what("fill")); err != nil {
+		t.Fatal(err)
+	}
+	m.Junk(budget / 4)
+	if used := m.Counted(); used > budget/2 {
+		t.Errorf("counted %d MiB after a collection of garbage, want the live heap", used>>20)
+	}
+}
+
 // Made counts a value already made: when it takes the count past the
 // budget, the live heap it counts from holds the value, so the value
 // isn't counted twice. Check of the same value, asked after it is made,

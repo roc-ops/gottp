@@ -29,6 +29,13 @@ func jsMacro(body string) string {
 	return "<macro language=\"js\">\nfunction m(data) { " + body + " return data; }\n</macro>"
 }
 
+// forcedGCs is how many collections the process has forced (runtime.GC).
+func forcedGCs() uint64 {
+	s := []metrics.Sample{{Name: "/gc/cycles/forced:gc-cycles"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
+}
+
 func heapObjects() uint64 {
 	s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	metrics.Read(s)
@@ -322,9 +329,12 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"toString giving repeat(10), 128 MiB", 128 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false},
 		{"toString giving repeat(100), 256 MiB", 256 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false},
 		{"toString giving repeat(100)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false},
-		{"toString giving a slice", 64 << 20, "var big = 'y'.repeat(1000); " + self(16384, "{toString: function () { return big.slice(0, 100); }}"), false},
+		// The slice and join rows run at smaller budgets: at 64 MiB they
+		// took 9 and 28 s, which the CI's test package can't spare (#952
+		// review r952r S1).
+		{"toString giving a slice, 32 MiB", 32 << 20, "var big = 'y'.repeat(1000); " + self(16384, "{toString: function () { return big.slice(0, 100); }}"), false},
 		{"toString giving padStart", 64 << 20, self(16384, "{toString: function () { return ''.padStart(100, 'x'); }}"), false},
-		{"toString giving a join", 64 << 20, "var b = ['p', 'q']; " + self(16384, "{toString: function () { return b.slice(0, 1).join(''); }}"), false},
+		{"toString giving a join, 16 MiB", 16 << 20, "var b = ['p', 'q']; " + self(16384, "{toString: function () { return b.slice(0, 1).join(''); }}"), false},
 		{"short strings, 128 MiB", 128 << 20, self(30000, "'x'"), false},
 		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
 		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
@@ -344,6 +354,84 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 			if max := tc.budget + tc.budget/8; grew > max {
 				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
 			}
+		})
+	}
+}
+
+// Other work in the process doesn't fail a join of objects, or slow it
+// much: what the heap allocated while the join converted its objects is
+// measured, and some of it is other goroutines', which only makes the
+// parse collect sooner (#952 review r952r M1: a join of 100,000 objects
+// failed a 64 MiB budget while another goroutine held 60 MiB and made
+// garbage, and took 1.5 to 2.9 s beside three making garbage).
+func TestParseAllocJoinOtherWork(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	ct := compileT(t, jsMacro("var e = {toString: function () { return 'ab'; }}, a = []; for (var i = 0; i < 100000; i++) a.push(e); data.n = a.join('').length;")+
+		"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", nil)
+	limits := &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{ParseAlloc: budget, Timeout: -1, ParseTimeout: time.Minute}}
+	var sink atomic.Pointer[[]byte]
+	for _, tc := range []struct {
+		name  string
+		hold  int // MiB one goroutine keeps
+		makes int // goroutines making garbage
+	}{
+		{"one keeps the budget and makes garbage", budget>>20 + budget>>21, 1},
+		{"three make garbage", 0, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stop := make(chan struct{})
+			var wg sync.WaitGroup
+			kept := make([][]byte, tc.hold)
+			for i := range kept {
+				kept[i] = make([]byte, 1<<20)
+				kept[i][0] = 1
+			}
+			for g := 0; g < tc.makes; g++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for {
+						select {
+						case <-stop:
+							return
+						default:
+						}
+						b := make([]byte, 1<<20)
+						b[0] = 1
+						sink.Store(&b)
+						time.Sleep(100 * time.Microsecond)
+					}
+				}()
+			}
+			defer func() { close(stop); wg.Wait() }()
+			time.Sleep(100 * time.Millisecond)
+			for r := 0; r < 3; r++ {
+				start, forced0 := time.Now(), forcedGCs()
+				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, limits)
+				took, forced := time.Since(start), forcedGCs()-forced0
+				t.Logf("join %d took %v, %d forced collections", r, took, forced)
+				if err != nil {
+					t.Fatalf("join %d: %v", r, err)
+				}
+				if !strings.Contains(fmt.Sprint(res), "200000") {
+					t.Fatalf("join %d: result %v, want n 200000", r, res)
+				}
+				if took > 20*time.Second {
+					t.Errorf("join %d took %v", r, took)
+				}
+				// What is measured is at most 4 KiB an object on the whole,
+				// and the runtime's own collections start it again: 19 to 21
+				// collections with one keeping, at about the time of the join
+				// alone, and 1 with three making garbage (65 to 77 when all
+				// the others made was counted).
+				if forced > 40 {
+					t.Errorf("join %d forced %d collections, want at most 40", r, forced)
+				}
+			}
+			runtime.KeepAlive(kept)
 		})
 	}
 }
