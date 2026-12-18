@@ -332,7 +332,10 @@
     //    exact line, the key of such a row of one value word stays literal
     //    text (descr={{ descr }}); a joined row whose exact line would
     //    capture its key= word in a value (descr=lab rack 7) keeps the
-    //    joined line too. None of these where a sample holds a
+    //    joined line too. On a line that joins rows of one pair, the
+    //    flags take as many words as those rows hold there (eqLayout), so
+    //    an unseen row with one more is unmatched, as on 60; a line of
+    //    rows of several pairs keeps open flags. None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
     //    value holding "=" (kvOff); nor where a join
     //    would change the line, names, types or index/flags reading of a
@@ -11157,6 +11160,16 @@
             parts.forEach(p => {
                 if (!p.opt) delete p.opt;
                 if (!p.prefix) delete p.prefix;
+                // On a line that joins one-pair rows (review r985g M1) the
+                // flags take as many words as its rows hold there, no more:
+                // an unseen row with another word before the key stays
+                // unmatched, as on generate-core/60, rather than folding
+                // that word into flags. A line of multi-pair rows only
+                // keeps its flags open, as on /60.
+                if (p.name === 'flags' && sh.src.some(r => r.eqOne)) {
+                    const c = sh.src.map(r => r.eq.prefix.length - (index ? 1 : 0));
+                    p.words = [Math.min(...c), Math.max(...c)];
+                }
                 if (p.keyName && fewest.get(p.name) >= 2 && literalKeyText(p.prefix.slice(0, -1))) {
                     delete p.keyName;
                     exact = true;

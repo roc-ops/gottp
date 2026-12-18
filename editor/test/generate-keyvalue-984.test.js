@@ -713,3 +713,24 @@ for (const [label, rows, unseen] of [
         assert.equal(JSON.stringify(b.samples[0].output), JSON.stringify(a.samples[0].output));
     }));
 }
+
+// ---- Round 8 (review r985g): a joined one-pair row's words before the
+// key are flags; on its line the flags capture takes as many words as the
+// rows of that line hold there, no more. An unseen row with one more word
+// before the key stays unmatched (loud), as on generate-core/60: by
+// positions the extra word may be a flag or a column of its own.
+for (const [label, rows, unseen] of [
+    ['q2', ['1 eth0 state=up', '2 eth1 state=down'], ['3 eth0 x state=up']],
+    ['q16', ['/interface', ' 0 R name=ether1 mtu=1500', ' 1 X name=ether2 mtu=9000', ' 2 R name=ether3', ' 3 X name=ether5'], ['/interface', ' 4 R lab name=ether4']],
+    ['q17', ['eth0 port_1=up', 'eth1 port_1=down'], ['eth2 10G port_1=up']],
+]) {
+    test(`#984.1 guard: an unseen row with one more word before the key than a joined one-pair line holds stays loud, as on generate-core/60 (${label})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's0', text: lines(rows) }];
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.gate1.passed, true, failures(r));
+        const a = await check(bridge, [lines(unseen)], plain(samples));
+        const b = await check(bridge, [lines(unseen)], r.template);
+        assert.equal(a.gate1.passed, false, plain(samples));
+        assert.equal(b.gate1.passed, false, `${r.template}\n${JSON.stringify(b.samples[0].output)}`);
+    }));
+}
