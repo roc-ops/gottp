@@ -2,7 +2,11 @@
 // limits, both in a Meter:
 //
 //   - ParseAlloc (MacroLimits.ParseAlloc, on by default with the Sandbox
-//     option) is a running budget of one parse alone. Neither
+//     option) is a running budget of one parse alone, of MinBudget (16
+//     MiB) at least: gottp refuses a smaller one as a configuration
+//     error, since what a join makes while a collection runs is a few
+//     MiB however small the budget, too much for an eighth of it (Start
+//     itself takes any budget, for tests). Neither
 //     go.starlark.net nor goja counts what a macro allocates, and one
 //     built-in call ("a" * n, ”.join(l), "a".repeat(n), new
 //     ArrayBuffer(n)) can make a huge value before a macro can be
@@ -31,7 +35,10 @@
 //     left below the ceiling), Junk measures from 0 again, so what the
 //     parse makes still makes it collect: within that 16th at most a
 //     fifth of the time, past the ceiling 5 ms after its last
-//     collection at most.
+//     collection at most (less below a budget of 64 MiB, in step with
+//     it: 1.25 ms at 16 MiB). How far a join passes the budget
+//     within the bound depends on the machine's speed; whether it stays
+//     within it doesn't.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
 //     watches the process's Go heap. It collects the heap when it
 //     starts, so its base is what was live then; every Tick it reads
@@ -77,6 +84,17 @@ const MaxRecheck = 64 * Tick
 // ErrLimit is the error (errors.Is) of a parse that went over its memory
 // limit. Such an error also matches sandbox.ErrDisallowed.
 var ErrLimit = errors.New("memory limit")
+
+// MinBudget is the smallest ParseAlloc budget gottp's configuration
+// takes (gottp.MinParseAlloc: a smaller one is an error there, never
+// raised): 16 MiB. A Meter keeps the heap within its budget plus an
+// eighth only with room for what a join makes between two of its
+// measures and while a collection runs, which an eighth of a smaller
+// budget hasn't: beside a heap other work held, a join reached 1.4
+// times an 8 MiB budget and 2.9 times a 4 MiB one (#952 review r952v
+// M1). Start itself
+// takes any budget, for tests.
+const MinBudget = 16 << 20
 
 // NoBudget is the ParseAlloc budget of a Sandbox's parse with
 // ParseAlloc off: none in practice (the Meter adds an eighth to it), but
@@ -504,7 +522,16 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // 32-byte nodes). Collecting at once past the ceiling made a join
 // beside a goroutine keeping 96 MiB and making garbage force 750
 // collections and take 1.4 s, against 26 and 0.2 s with junkPast,
-// since that garbage takes the count past the ceiling within µs.
+// since that garbage takes the count past the ceiling within µs. Below
+// a budget of 64 MiB it waits less (junkWait), in step with the budget:
+// 1.25 ms at 16 MiB (#952 review r952v M1: 5 ms of a toString's garbage
+// was about 10 MiB, which took a join beside a held heap to 1.44 times
+// an 8 MiB budget). A cap in bytes instead, which r952v suggested (no
+// wait once the count is a 16th past the ceiling), can't tell the
+// join's garbage from other work's: a goroutine keeping 96 MiB and
+// making garbage took the count that far every few ms, and a join
+// beside it forced 400 to 2,000 collections and took 1 to 4 s (105 to
+// 141 with an eighth past the ceiling, 43 to 46 with a quarter).
 func (m *Meter) Junk(n int64) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return
@@ -521,8 +548,8 @@ func (m *Meter) Junk(n int64) {
 	// other work's garbage too, which can fill that room every few ms,
 	// so within the last 16th a held Junk collects at most a fifth of
 	// the time: not again until four times as long as its last
-	// collection took has passed. Past the ceiling it waits junkPast
-	// at most (#952 review r952u M1).
+	// collection took has passed. Past the ceiling it waits junkWait
+	// at most (#952 reviews r952u M1, r952v M1).
 	held := m.junkNo.Load()
 	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
 	if t <= ceil-m.alloc/16 {
@@ -536,7 +563,7 @@ func (m *Meter) Junk(n int64) {
 	if held {
 		took := time.Since(start)
 		m.junkAt.Store(start.Add(5 * took).UnixNano())
-		m.junkTo.Store(time.Now().Add(junkPast).UnixNano())
+		m.junkTo.Store(time.Now().Add(m.junkWait()).UnixNano())
 	}
 	m.junkGC.Store(c.cycles)
 	live := int64(min(c.live, 1<<62))
@@ -565,6 +592,16 @@ func (m *Meter) Junk(n int64) {
 // junkPast is the longest a held Junk past the ceiling waits after its
 // last collection ended.
 const junkPast = 5 * time.Millisecond
+
+// junkWait is how long a held Junk past the ceiling waits after its last
+// collection ended: junkPast at a budget of 64 MiB or more, and less in
+// step with a smaller budget (1.25 ms at 16 MiB), so that what a join
+// makes in it is about an eighth of the budget however small: 8 MiB in
+// 5 ms is 1.6 GiB/s, about the rate of the fastest join measured (a
+// toString making and dropping an array literal, on an Apple M4 Pro).
+func (m *Meter) junkWait() time.Duration {
+	return min(time.Duration(float64(junkPast)*float64(m.alloc)/(64<<20)), junkPast)
+}
 
 // junkFrom starts Junk's garbage from a collection that found live
 // bytes live: what of them the count doesn't cover (other work's, or

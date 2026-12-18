@@ -392,17 +392,34 @@ func TestMeterJunkHold(t *testing.T) {
 	if got := gcCycles() - cycles; got != 0 {
 		t.Errorf("held past the ceiling, within junkPast of the last collection: collected %d times, want 0", got)
 	}
+	// Below a budget of 64 MiB the wait is shorter, in step with the
+	// budget: 1.25 ms at 16 MiB (#952 review
+	// r952v M1: 5 ms of a toString's garbage took a join beside a held
+	// heap to 1.44 times an 8 MiB budget).
+	for _, c := range []struct {
+		budget int64
+		want   time.Duration
+	}{{MinBudget, junkPast / 4}, {32 << 20, junkPast / 2}, {64 << 20, junkPast}, {128 << 20, junkPast}, {1 << 30, junkPast}} {
+		if got := (&Meter{alloc: c.budget}).junkWait(); got < c.want-time.Microsecond || got > c.want+time.Microsecond {
+			t.Errorf("junkWait at a %d MiB budget is %v, want %v", c.budget>>20, got, c.want)
+		}
+	}
 	m.junkFrom(2*budget, true)
 	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 	m.junkTo.Store(0)
 	m.junkGC.Store(gcCycles())
 	cycles = gcCycles()
+	// junkTo is junkWait after the collection ended, which is between
+	// these two times however long the runner takes (#952 review r952v
+	// N1: one read after the call could find it past).
+	before := time.Now().UnixNano()
 	m.Junk(budget + 1)
+	after := time.Now().UnixNano()
 	if got := gcCycles() - cycles; got == 0 {
 		t.Error("held past the ceiling, junkPast after the last collection: collected nothing")
 	}
-	if to := m.junkTo.Load() - time.Now().UnixNano(); to <= 0 || to > int64(junkPast) {
-		t.Errorf("after a held collection junkTo is %v away, want within %v", time.Duration(to), junkPast)
+	if wait := int64(m.junkWait()); m.junkTo.Load() < before+wait || m.junkTo.Load() > after+wait {
+		t.Errorf("after a held collection junkTo is %v after the call began and %v after it ended, want junkWait (%v) after the collection", time.Duration(m.junkTo.Load()-before), time.Duration(m.junkTo.Load()-after), m.junkWait())
 	}
 }
 

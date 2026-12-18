@@ -30,7 +30,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk, jwin) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -762,13 +762,20 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// that makes one big value it drops (a 1000-element literal) makes
 	// KBs a call that only this measure sees (#952 review r952s M1). jd
 	// is how deep joins are; mA is -1 until the outermost converts an
-	// object.
-	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 16;
+	// object. The first window reads after every object; then the
+	// objects between reads (jmeas, at most 16) are as many as keep the
+	// last window's garbage an object, times them, under jwin, a 64th of
+	// the budget (no budget: never under 16). Read every 16 objects, a
+	// toString making 1.6 MB of literals a call let 25 MiB pass between
+	// reads, and reached 1.22 times a 64 MiB budget beside a held heap
+	// (#952 review r952v M2); it is now read every object.
+	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 1;
 	function meas() {
 		var a = allocs(), s = spent + gacc, u;
 		if (mA >= 0) {
 			u = a - mA - (s - mS);
 			if (u > 0) junk(est(u));
+			jmeas = u * 16 > jwin * mK ? mmax(1, trunc(jwin * mK / u)) : 16;
 		}
 		mA = a; mS = s; mK = 0;
 	}
@@ -1925,7 +1932,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			if n >= 1 && n < 1<<62 {
 				m.Junk(int64(n))
 			}
-		}))
+		}), vm.ToValue(float64(budget/64)))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
 			// The joins stop it as they start or end a level; a macro's

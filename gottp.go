@@ -2,6 +2,7 @@ package gottp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/roc-ops/gottp/internal/keyorder"
 	"maps"
@@ -45,6 +46,9 @@ func ValidateTemplate(templateStr string) error {
 // for template text from an untrusted source, set options.Sandbox, which
 // refuses those and the template's other side effects (ErrSandbox).
 func ValidateTemplateWithOptions(templateStr string, options *CompileOptions) (warnings []string, err error) {
+	if err := options.check(); err != nil {
+		return nil, err
+	}
 	opts := compilerOptions(options)
 	opts.Quiet = true
 	ct, err := compiler.CompileTextWithOptions(templateStr, opts)
@@ -276,7 +280,12 @@ type MacroLimits struct {
 	// own, which other parses in the process don't spend. The default is
 	// none, and 1 GiB (1 << 30) with the Sandbox option; a negative value
 	// turns it off (with the Sandbox, its JavaScript checks still run,
-	// with no budget, so its limits on recursion still hold). A built-in that would make a value of 64 KiB or more
+	// with no budget, so its limits on recursion still hold). A budget
+	// of 1 byte to under MinParseAlloc (16 MiB) is a configuration error
+	// (ErrInvalidMacroLimits from the compile, validate, load or parse
+	// given it), never raised: under it, what a JavaScript join makes
+	// between gottp's reads of the heap is too much for the eighth past
+	// the budget a join is bounded to. A built-in that would make a value of 64 KiB or more
 	// works out its size first and fails, before it makes the value, when
 	// that is more than is left of the budget; the value then counts.
 	// Nothing is taken off when a value is freed, but once the values
@@ -415,6 +424,30 @@ var ErrMacroLimit = macro.ErrLimit
 // itself fails the parse only when a result holds it.
 var ErrMacroCyclicResult = macro.ErrCyclicResult
 
+// MinParseAlloc is the smallest MacroLimits.ParseAlloc budget: 16 MiB.
+// A smaller one is a configuration error (ErrInvalidMacroLimits), never
+// raised to it. The bound a parse keeps to (its budget plus an eighth)
+// has room for what a macro's join makes between two of gottp's
+// measures of the heap, and for a collection to finish, only at 16 MiB
+// or more: under it, a join beside a heap other work holds passed the
+// bound by a fixed 10 MiB or so, several eighths of a small budget
+// (#952 review r952v M1).
+const MinParseAlloc = memlimit.MinBudget
+
+// ErrInvalidMacroLimits is the error (errors.Is) a compile, load or
+// parse fails with, before any macro runs, when its MacroLimits are not
+// ones gottp can keep to: a ParseAlloc above zero but under
+// MinParseAlloc.
+var ErrInvalidMacroLimits = errors.New("invalid MacroLimits")
+
+// check is l's ErrInvalidMacroLimits, nil for valid limits (or nil l).
+func (l *MacroLimits) check() error {
+	if l != nil && l.ParseAlloc > 0 && l.ParseAlloc < MinParseAlloc {
+		return fmt.Errorf("%w: MacroLimits.ParseAlloc is %d bytes, under the minimum of 16 MiB (MinParseAlloc): under it the budget plus an eighth leaves no room for what a macro's join makes between gottp's measures of the heap; set 16 MiB or more, or a negative value for no budget", ErrInvalidMacroLimits, l.ParseAlloc)
+	}
+	return nil
+}
+
 // internalLimits is l for the runtime; the zero Limits for nil.
 func (l *MacroLimits) internalLimits() macro.Limits {
 	if l == nil {
@@ -442,6 +475,15 @@ var ErrPythonMacro = macro.ErrPythonMacro
 // added yet, or none has the name the input is for. Python TTP logs this
 // and goes on, so a caller that wants TTP's behaviour can ignore it.
 var ErrInputNotBound = python.ErrInputNotBound
+
+// check is options' ErrInvalidMacroLimits (MacroLimits.check); nil for
+// nil options.
+func (options *CompileOptions) check() error {
+	if options == nil {
+		return nil
+	}
+	return options.MacroLimits.check()
+}
 
 // compilerOptions returns the internal compile options of options.
 func compilerOptions(options *CompileOptions) compiler.Options {
@@ -514,6 +556,9 @@ func customFunctions(fns *Functions) func(scope compiler.Scope, name string) boo
 //		},
 //	})
 func CompileTemplateWithOptions(templateText string, options *CompileOptions) (*CompiledTemplate, error) {
+	if err := options.check(); err != nil {
+		return nil, err
+	}
 	ct, err := compiler.CompileTextWithOptions(templateText, compilerOptions(options))
 	if err != nil {
 		return nil, err
@@ -1447,6 +1492,9 @@ func shapeResults(structure string, children bool, targets []parseTarget, datas 
 func internalParseOptions(options *ParseOptions, validate bool) (*compiled.ParseOptions, error) {
 	if options == nil {
 		return &compiled.ParseOptions{Shared: compiled.NewParseShared()}, nil
+	}
+	if err := options.MacroLimits.check(); err != nil {
+		return nil, err
 	}
 	opts := &compiled.ParseOptions{
 		KeyOrder:        options.KeyOrder.table(),
@@ -2432,6 +2480,9 @@ func LoadCompiledTemplateFromBytes(data []byte, format SerializationFormat) (*Co
 // defaults for every parse, but chain() and re() don't see them, since
 // they were read when the template was compiled.
 func LoadCompiledTemplateWithOptions(data []byte, format SerializationFormat, options *CompileOptions) (*CompiledTemplate, error) {
+	if err := options.check(); err != nil {
+		return nil, err
+	}
 	ct, err := compiler.LoadCompiledTemplateFromBytes(data, format)
 	if err != nil {
 		return nil, err

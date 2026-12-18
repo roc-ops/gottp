@@ -331,49 +331,66 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		return fmt.Sprintf("var keep = 'x'.repeat(48 << 20); var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length + keep.length;", item, n)
 	}
 	rep := "{toString: function () { var t = 'x'.repeat(1e4); return ''; }}"
+	// A toString that makes and drops 100,000 elements of literals,
+	// about 1.6 MB a call: read every 16 objects, the heap let 25 MiB of
+	// it pass between reads, and beside 64 MiB of nodes other work held
+	// the join reached 1.22 times a 64 MiB budget (#952 review r952v
+	// M2). Ten 10,000-element literals keep the script small: compiling
+	// one of 100,000 elements made 75 MiB of garbage before the join.
+	huge := "{toString: function () { var t; for (var k = 0; k < 10; k++) t = [" + strings.Repeat("0, ", 9999) + "0]; return ''; }}"
+	pushed := func(n int, item string) string {
+		return fmt.Sprintf("var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length;", item, n)
+	}
 	for _, tc := range []struct {
 		name   string
 		budget int64
 		body   string
 		fits   bool
+		held   int // MiB of nodes other work holds (holdHeap)
 	}{
-		{"toString objects", 64 << 20, self(4096, "{toString: function () { return ''; }}"), false},
-		{"toString objects, 128 MiB", 128 << 20, self(16384, "{toString: function () { return ''; }}"), false},
-		{"toString objects, 16384", 64 << 20, self(16384, "{toString: function () { return ''; }}"), false},
-		{"toString objects giving ab", 64 << 20, self(16384, "{toString: function () { return 'ab'; }}"), false},
-		{"valueOf objects", 64 << 20, self(16384, "{valueOf: function () { return 1; }, toString: undefined}"), false},
-		{"re-entry through objects", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(16384).fill(e), c = 0; a.push({toString: function () { return c++ < 2000 ? a.join('') : ''; }}); data.n = a.join('').length;", false},
-		{"numbers", 64 << 20, self(16384, "1.5"), false},
+		{"toString objects", 64 << 20, self(4096, "{toString: function () { return ''; }}"), false, 0},
+		{"toString objects, 128 MiB", 128 << 20, self(16384, "{toString: function () { return ''; }}"), false, 0},
+		{"toString objects, 16384", 64 << 20, self(16384, "{toString: function () { return ''; }}"), false, 0},
+		{"toString objects giving ab", 64 << 20, self(16384, "{toString: function () { return 'ab'; }}"), false, 0},
+		{"valueOf objects", 64 << 20, self(16384, "{valueOf: function () { return 1; }, toString: undefined}"), false, 0},
+		{"re-entry through objects", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(16384).fill(e), c = 0; a.push({toString: function () { return c++ < 2000 ? a.join('') : ''; }}); data.n = a.join('').length;", false, 0},
+		{"numbers", 64 << 20, self(16384, "1.5"), false, 0},
 		// toStrings that make a new string each call (#952 review r952q M2):
 		// their garbage is counted as the heap measures it.
-		{"toString giving repeat(10)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false},
-		{"toString giving repeat(10), 128 MiB", 128 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false},
-		{"toString giving repeat(100), 256 MiB", 256 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false},
-		{"toString giving repeat(100)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false},
+		{"toString giving repeat(10)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false, 0},
+		{"toString giving repeat(10), 128 MiB", 128 << 20, self(16384, "{toString: function () { return 'x'.repeat(10); }}"), false, 0},
+		{"toString giving repeat(100), 256 MiB", 256 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false, 0},
+		{"toString giving repeat(100)", 64 << 20, self(16384, "{toString: function () { return 'x'.repeat(100); }}"), false, 0},
 		// The slice and join rows run at smaller budgets: at 64 MiB they
 		// took 9 and 28 s, which the CI's test package can't spare (#952
 		// review r952r S1).
-		{"toString giving a slice, 32 MiB", 32 << 20, "var big = 'y'.repeat(1000); " + self(16384, "{toString: function () { return big.slice(0, 100); }}"), false},
-		{"toString giving padStart", 64 << 20, self(16384, "{toString: function () { return ''.padStart(100, 'x'); }}"), false},
-		{"toString giving a join, 16 MiB", 16 << 20, "var b = ['p', 'q']; " + self(16384, "{toString: function () { return b.slice(0, 1).join(''); }}"), false},
-		{"short strings, 128 MiB", 128 << 20, self(30000, "'x'"), false},
+		{"toString giving a slice, 32 MiB", 32 << 20, "var big = 'y'.repeat(1000); " + self(16384, "{toString: function () { return big.slice(0, 100); }}"), false, 0},
+		{"toString giving padStart", 64 << 20, self(16384, "{toString: function () { return ''.padStart(100, 'x'); }}"), false, 0},
+		{"toString giving a join, 16 MiB", 16 << 20, "var b = ['p', 'q']; " + self(16384, "{toString: function () { return b.slice(0, 1).join(''); }}"), false, 0},
+		{"short strings, 128 MiB", 128 << 20, self(30000, "'x'"), false, 0},
 		// At 64 MiB these took 45 and 68 s, so they run at 16 MiB.
-		{"toString making an array literal, 16 MiB", 16 << 20, self(4096, arr), false},
-		{"toString making an object literal, 16 MiB", 16 << 20, self(4096, obj), false},
+		{"toString making an array literal, 16 MiB", 16 << 20, self(4096, arr), false, 0},
+		{"toString making an object literal, 16 MiB", 16 << 20, self(4096, obj), false, 0},
 		// 65,536 items with 48 MiB kept reached 72 to 73 MiB when the
 		// heap was collected only once past the ceiling.
-		{"toString making an array literal, 48 MiB kept", 64 << 20, keep(65536, arr), true},
-		{"toString making an object literal, 48 MiB kept", 64 << 20, keep(65536, obj), true},
-		{"pushed, toString making an array literal, 48 MiB kept", 64 << 20, keepPush(65536, arr), true},
-		{"pushed, toString making repeat(1e4), 48 MiB kept", 64 << 20, keepPush(65536, rep), true},
-		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
-		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true},
+		{"toString making an array literal, 48 MiB kept", 64 << 20, keep(65536, arr), true, 0},
+		{"toString making an object literal, 48 MiB kept", 64 << 20, keep(65536, obj), true, 0},
+		{"pushed, toString making an array literal, 48 MiB kept", 64 << 20, keepPush(65536, arr), true, 0},
+		{"pushed, toString making repeat(1e4), 48 MiB kept", 64 << 20, keepPush(65536, rep), true, 0},
+		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true, 0},
+		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true, 0},
+		{"toString making ten 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(327, huge), true, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No call Timeout: a row takes 8 to 20 s under load, and one
 			// stopped by time is no test of the budget (#952 review r952q M1).
+			var other any
+			if tc.held > 0 {
+				other = holdHeap("nodes", tc.held)
+			}
 			limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: tc.budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
 			grew, kept, err := parseHeaps(t, jsMacro(tc.body), limit)
+			runtime.KeepAlive(other)
 			t.Logf("the heap grew by %d MiB, kept %d MiB (%v)", grew>>20, kept>>20, err)
 			if !tc.fits && !errors.Is(err, gottp.ErrMemoryLimit) {
 				t.Fatalf("error %v, want ErrMemoryLimit", err)
@@ -986,5 +1003,58 @@ func TestParseAllocKeptCopies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A ParseAlloc budget under 16 MiB is a configuration error, which the
+// compile, the load and the parse given it return before any macro runs
+// (#952 round 24, the owner's decision of 2026-12-18): the Meter's
+// bound of the budget plus an eighth leaves too little room below it for
+// what a join makes between two of its measures. 16 MiB works, and an
+// unset (zero) or negative one keeps its meaning: the default (1 GiB
+// with the Sandbox, none without), or none.
+func TestParseAllocMinimum(t *testing.T) {
+	tmpl := jsMacro("data.n = ['a', 'b'].join('-').length;") + "\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>"
+	small := func(err error) bool {
+		return errors.Is(err, gottp.ErrInvalidMacroLimits) && strings.Contains(err.Error(), "MacroLimits.ParseAlloc") && strings.Contains(err.Error(), "16 MiB")
+	}
+	for _, sandbox := range []bool{true, false} {
+		for _, budget := range []int64{1, 1 << 20, 15 << 20, gottp.MinParseAlloc - 1} {
+			name := fmt.Sprintf("sandbox %v, %d bytes", sandbox, budget)
+			opts := &gottp.CompileOptions{Sandbox: sandbox, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget}}
+			if _, err := gottp.CompileTemplateWithOptions(tmpl, opts); !small(err) {
+				t.Errorf("%s: compile error %v, want ErrInvalidMacroLimits naming MacroLimits.ParseAlloc and 16 MiB", name, err)
+			}
+			if _, err := gottp.ValidateTemplateWithOptions(tmpl, opts); !small(err) {
+				t.Errorf("%s: validate error %v, want ErrInvalidMacroLimits", name, err)
+			}
+			ct := compileT(t, tmpl, &gottp.CompileOptions{Sandbox: sandbox})
+			data, err := gottp.SaveCompiledTemplateToBytes(ct, gottp.FormatJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := gottp.LoadCompiledTemplateWithOptions(data, gottp.FormatJSON, opts); !small(err) {
+				t.Errorf("%s: load error %v, want ErrInvalidMacroLimits", name, err)
+			}
+			popts := &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{ParseAlloc: budget}}
+			if _, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, popts); !small(err) {
+				t.Errorf("%s: parse error %v, want ErrInvalidMacroLimits", name, err)
+			}
+		}
+		for _, budget := range []int64{0, -1, gottp.MinParseAlloc, 64 << 20} {
+			name := fmt.Sprintf("sandbox %v, %d bytes", sandbox, budget)
+			opts := &gottp.CompileOptions{Sandbox: sandbox, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget}}
+			ct, err := gottp.CompileTemplateWithOptions(tmpl, opts)
+			if err != nil {
+				t.Fatalf("%s: compile: %v", name, err)
+			}
+			popts := &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{ParseAlloc: budget}}
+			if res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, popts); err != nil || !strings.Contains(fmt.Sprint(res), "n:3") {
+				t.Errorf("%s: parse = %v, %v, want n 3", name, res, err)
+			}
+		}
+	}
+	if gottp.MinParseAlloc != 16<<20 {
+		t.Errorf("MinParseAlloc = %d, want 16 MiB", gottp.MinParseAlloc)
 	}
 }
