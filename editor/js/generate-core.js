@@ -318,8 +318,8 @@
     // 61: key=value rows (#984): a key= token is layout, not cell text. A
     //    row of one pair joins the key=value table of its run at its
     //    indent where a row of several has its key and each key of those
-    //    rows is on two rows or more, and the index/flags reading of
-    //    every row stays (rows of one pair each, two or more
+    //    rows is on two rows or more, and its words before the first
+    //    key= keep the run's index/flags reading (rows of one pair each, two or more
     //    at one indent, are a table; not under a header with a word over
     //    each word of every row) (joinOnePairs); key=value rows with at
     //    most one word before their first key= take no
@@ -332,8 +332,12 @@
     //    exact line, the key of such a row of one value word stays literal
     //    text (descr={{ descr }}). None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
-    //    value a pair split leaves holding "=" or an odd number of quotes
-    //    (kvOff). Else the template is that of 60.
+    //    value holding "=" or a quote character (kvOff); nor where a join
+    //    would change the line, names, types or index/flags reading of a
+    //    row it does not touch, or leaves a key=value group with words
+    //    before the first key= that are an index on some rows and not on
+    //    others, in any sample or run (eqGroup, kvClash: the build is made
+    //    again with kvOff). Else the template is that of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
     // ------------------------------------------------------------ samples
@@ -1308,6 +1312,8 @@
     // A key=value word (#519): a key of letters, digits, "-", "_", "." or
     // "/", starting with a letter, glued to "=".
     const EQ_KEY = /^([A-Za-z][\w./-]*)=/;
+    // A leading word eqGroup reads as the row's index ("0", "2:", "7.").
+    const EQ_INDEX = /^\d+[:.]?$/;
 
     /**
      * eqOf reads a row of key=value words (#519): up to three words before
@@ -1376,8 +1382,8 @@
                 const twice = [...keys].every(key => rows(key) >= 2);
                 let join = full.size ? twice ? ones.filter(x => full.has(x.L.indent) && keys.has(x.e.pairs[0].key)) : [] :
                     ones.length >= 2 && indents.size === 1 ? ones : [];
-                // A join leaves the index/flags reading of every row as it
-                // was (eqGroup): its words before the first key= are as
+                // In its run, a join leaves the index/flags reading as it
+                // was (eqGroup checks the whole group, kvClash): its words before the first key= are as
                 // many as on a row of several, and the index reading of
                 // the rows of several stays ("R vlan-id=373" would turn
                 // "0 X" into flags); rows of one pair each, a table of
@@ -1386,7 +1392,7 @@
                 // "3" as flags). Else none joins (kvOff).
                 const fulls = runs.filter(x => !x.e).map(x => x.L.eq);
                 const lens = new Set(fulls.map(e => e.prefix.length));
-                const idx = es => es.every(e => e.prefix.length === 0 || /^\d+[:.]?$/.test(e.prefix[0].text));
+                const idx = es => es.every(e => e.prefix.length === 0 || EQ_INDEX.test(e.prefix[0].text));
                 if (fulls.length && (join.some(x => !lens.has(x.e.prefix.length)) || idx(fulls) !== idx(fulls.concat(join.map(x => x.e))))) join = [];
                 if (!fulls.length && (new Set(join.map(x => x.e.prefix.length)).size > 1 ||
                     new Set(join.filter(x => x.e.prefix.length).map(x => idx([x.e]))).size > 1)) join = [];
@@ -4954,13 +4960,20 @@
     // with no digit, a line of one pair no key=value table joined, or a
     // kvOff (#984): a sample holds a row of one pair that joins no table,
     // a lone key=value line, or a value a pair split leaves holding "="
-    // or an odd number of quotes ('comment="see x=1"'). Its key=value
+    // or any quote character ('comment="see x=1"', 'comment="5\" x=1\""':
+    // quotes are cell text, so none is read, counted or paired), or
+    // (kvForce) a join changed the reading of a row it did not touch. Its key=value
     // rows are read as on generate-core/60 (no row of one pair joins, no
     // header is refused, eqHeaderless, and a line of rows with no digit
     // is not kept, keyAnchored): on 60 such inputs were often loud only
     // by a double-match the new readings would remove, leaving them
     // silent; and a lone line is not a table (lead, 2026-12-17).
     let kvOff = false;
+    // kvForce: the build is made again with kvOff (heuristicOnce), as a
+    // join changed the reading of rows it did not touch (eqGroup sets
+    // kvClash).
+    let kvForce = false;
+    let kvClash = false;
     let lastTabReading = 'off';
     const lineKey = L => `${L.sample}\u0000${L.index}`;
     const lineOfKey = (lines, k) => {
@@ -5005,14 +5018,13 @@
         // the reading of generate-core/60: a row of one pair that joins
         // no table, a lone key=value line (no key=value line at its indent
         // just above or below it), or a value a pair split leaves holding
-        // "=" or an odd number of quotes.)
+        // "=" or a quote character.)
         const joins = all.flatMap(joinOnePairs);
         const joined = new Set(joins.map(x => x.L));
         const val = p => [p.tok.text.slice(p.key.length + 1)].concat(p.toks.map(t => t.text)).join(' ');
-        const odd = (v, q) => (v.split(q).length - 1) % 2 === 1;
-        const cut = p => val(p).includes('=') || odd(val(p), '"') || odd(val(p), "'");
+        const cut = p => /[="']/.test(val(p));
         const kvL = L => L && L.kind !== 'blank' && L.tokens && L.tokens.length > 0 ? L.eq || eqOf(L.tokens, 1) : null;
-        kvOff = all.some(ls => ls.some((L, i) => {
+        kvOff = kvForce || all.some(ls => ls.some((L, i) => {
             const e = kvL(L);
             if (!e) return false;
             const near = M => kvL(M) && M.indent === L.indent;
@@ -10976,6 +10988,39 @@
     function eqGroup(ctx, t) {
         const rows = t.instances.flatMap(it => it.rows);
         const g = newGroup(groupName(ctx, 'entries'), true);
+        const lines = eqLayout(rows);
+        // Joined rows of one pair (joinOnePairs, #984) leave every other
+        // row of the group on the line it reads without them, with the
+        // same names, types and index/flags reading; and the words before
+        // the first key= of the group's rows are all an index or all not
+        // one ("* vlan-id=up" with "1 vlan-id=10" would read "1" as flags).
+        // Else the build is made again as on generate-core/60
+        // (heuristicOnce, kvClash): the check is on the rows that share
+        // the group, in every sample and run.
+        if (rows.some(r => r.eqOne)) {
+            const kept = rows.filter(r => !r.eqOne);
+            const sig = ls => new Map(ls.flatMap(l => {
+                const s = JSON.stringify([l.indent, l.parts, l.exact]);
+                return l.src.map(r => [r, s]);
+            }));
+            const now = sig(lines);
+            const before = sig(eqLayout(kept));
+            const kinds = new Set(rows.filter(r => r.eq.prefix.length).map(r => EQ_INDEX.test(r.eq.prefix[0].text)));
+            if (kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+        }
+        lines.forEach(l => {
+            const parts = l.parts.map(p => Object.assign({}, p, { name: uniqueNameOnce(g, p.name) }));
+            g.lines.push(Object.assign({ indent: l.indent, parts, src: l.src }, l.exact ? { exact: true } : {}));
+        });
+        if (g.lines.length > 1) g.lines.forEach(markStart);
+        return g;
+    }
+
+    /**
+     * eqLayout is eqGroup's lines for rows, before the group takes their
+     * names: [{indent, parts, src, exact}], most parts first.
+     */
+    function eqLayout(rows) {
         const used = new Set(['index', 'flags']);
         const names = new Map();
         const nameOf = (key, want) => {
@@ -10987,7 +11032,7 @@
             if (!vals.has(n)) vals.set(n, []);
             vals.get(n).push(toks);
         };
-        const index = rows.every(r => r.eq.prefix.length === 0 || /^\d+[:.]?$/.test(r.eq.prefix[0].text));
+        const index = rows.every(r => r.eq.prefix.length === 0 || EQ_INDEX.test(r.eq.prefix[0].text));
         const shapes = new Map();
         rows.forEach(r => {
             const pre = r.eq.prefix;
@@ -11045,8 +11090,8 @@
         // (literalKeyText): "port_1=" or "ge-0/0/1=" stays captured.
         const fewest = new Map();
         shapes.forEach(sh => sh.parts.forEach(p => p.keyName && fewest.set(p.name, Math.min(fewest.has(p.name) ? fewest.get(p.name) : Infinity, sh.src.length))));
-        [...shapes.values()].sort((a, b) => b.parts.length - a.parts.length).forEach(sh => {
-            const parts = sh.parts.map(p => Object.assign({}, p, types.get(p.name), { name: uniqueNameOnce(g, p.name) }));
+        return [...shapes.values()].sort((a, b) => b.parts.length - a.parts.length).map(sh => {
+            const parts = sh.parts.map(p => Object.assign({}, p, types.get(p.name)));
             let exact = false;
             parts.forEach(p => {
                 if (!p.opt) delete p.opt;
@@ -11056,10 +11101,8 @@
                     exact = true;
                 }
             });
-            g.lines.push(Object.assign({ indent: sh.indent, parts, src: sh.src }, exact ? { exact: true } : {}));
+            return { indent: sh.indent, parts, src: sh.src, exact };
         });
-        if (g.lines.length > 1) g.lines.forEach(markStart);
-        return g;
     }
 
     // literalKeyText: gate 1 accepts the key's digits as literal text
@@ -11915,7 +11958,7 @@
                 // A line of joined rows of one key=value pair (joinOnePairs,
                 // #984) that exactLines would leave in part to the void group
                 // stays as it is: its rows are rows, none is dropped, and gate
-                // 1 fails the line by its catch-all rule ('descr="lab rack"':
+                // 1 fails the line by its catch-all rule ('descr=a b':
                 // no reading of the words is sound). Where exactLines types
                 // every row ("Reqid=40b30053  -1407954565:1812", "descr=10ms"
                 // read as descr={{ descr }}), its lines are used, as for any
@@ -14245,6 +14288,25 @@
     }
 
     function heuristicOnce(samples, opts) {
+        // (A join of rows of one key=value pair that changed the reading
+        // of rows it did not touch, kvClash in eqGroup: the build again,
+        // as on generate-core/60, #984; the names it marked are undone.)
+        const copy = m => m && { clash: new Map([...m.clash].map(([b, ks]) => [b, new Map(ks)])), plain: new Set(m.plain), together: new Set(m.together), renamed: new Set(m.renamed), order: m.order };
+        const marks = copy(markNames);
+        kvClash = false;
+        const out = heuristicBuild(samples, opts);
+        if (!kvClash) return out;
+        if (marks) markNames = marks;
+        kvForce = true;
+        try {
+            return heuristicBuild(samples, opts);
+        } finally {
+            kvForce = false;
+            kvClash = false;
+        }
+    }
+
+    function heuristicBuild(samples, opts) {
         const list = normalizeSamples(samples);
         let built;
         budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };

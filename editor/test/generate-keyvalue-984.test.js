@@ -144,12 +144,11 @@ test('#984.2 guard: a header with a word over each word of every row keeps its c
 }));
 
 test('#984.1 a joined one-pair row whose value is several words is loud, not a void line', withEngine(async (t, bridge) => {
-    // generate-core/60 put 'descr="lab rack"' in a void group: the row was
+    // generate-core/60 put 'descr=a b' in a void group: the row was
     // dropped and gate 1 passed. Joined, it is a row of the table; no reading
     // of its words is sound by positions, so gate 1 fails it (catch-all).
     for (const text of [
-        lines(['disabled=ether1 descr=100', 'descr="lab rack"', 'disabled=1500 descr=100']),
-        lines(['descr="a b"', 'descr="c d"']),
+        lines(['descr=a b', 'descr=c d']),
     ]) {
         const tpl = gc.heuristicTemplate(text);
         const r = await check(bridge, [text], tpl);
@@ -159,15 +158,35 @@ test('#984.1 a joined one-pair row whose value is several words is loud, not a v
     }
 }));
 
+test('#984.1 known limit: a one-pair row whose value is several words, among rows where that key holds one word, is read as on generate-core/60', {
+    todo: 'joined, the row would retype descr on the rows it does not touch (int to a run of words, review r985b): a join must leave those rows as they read without it, so the build is the one of generate-core/60, which drops the row to a void line',
+}, withEngine(async (t, bridge) => {
+    const text = lines(['disabled=ether1 descr=100', 'descr=lab rack', 'disabled=1500 descr=100']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(!r.gate1.passed, tpl);
+    assert.doesNotMatch(tpl, /<group void="">\ndescr=/, tpl);
+}));
+
+test('#984 known limit: a quote in a key=value value reads the input as generate-core/60 did', {
+    todo: 'a quote character in any value turns the #984 readings off (review r985b): counting or pairing quotes is a reading of cell text, and escaped ("5\\"") or doubled (""see"") quotes defeat it, so no reading of quoted values is sound by positions and key= tokens',
+}, withEngine(async (t, bridge) => {
+    const text = lines([' descr="lab rack" vlan-id=ether2', ' descr=10ms', ' descr="x y" vlan-id=192.0.2.7', ' descr=wlan1 vlan-id=ether2', ' descr=9000']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    assert.equal(records(r).length, 5, tpl);
+}));
+
 test('#984.1 a joined one-pair row of one typed word keeps its key as literal text', withEngine(async (t, bridge) => {
     // The table's line for a lone descr= reads a run of words (catch-all), so
     // its rows are read by exact lines; the key stays glued to the value's
     // capture: the value is the word after "descr=", and a line of one word
     // that is not "descr=…" is no row of it.
     const text = lines([
-        ' descr="lab rack" vlan-id=ether2',
+        ' descr=lab rack vlan-id=ether2',
         ' descr=10ms',
-        ' descr="x y" vlan-id=192.0.2.7',
+        ' descr=x y vlan-id=192.0.2.7',
         ' descr=wlan1 vlan-id=ether2',
         ' descr=9000',
     ]);
@@ -386,4 +405,63 @@ test('#984.1 one-pair lines after a blank line, two or more at one indent, are s
     assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
     const recs = records(r);
     assert.deepEqual(recs.slice(-2).map(x => pick(x, ['total', 'state'])), [{ total: 'ok' }, { state: 'done' }], tpl);
+}));
+
+// Round 3 (review r985b).
+
+// recordsOf: each sample's records with an index or flags (the key=value
+// rows), as read through gate 1.
+const kvRecords = r => r.samples.map(s => {
+    const top = [].concat(s.output)[0] || {};
+    return Object.values(top).filter(Array.isArray).flat().filter(x => x && typeof x === 'object' && ('index' in x || 'flags' in x));
+});
+
+test('#984.1 guard: a join in another sample or run leaves the index of rows it does not touch', withEngine(async (t, bridge) => {
+    // (Joining " * vlan-id=40" in s1, or " R vlan-id=40" in a second run
+    // of s1, would read every index of the group as flags: right to
+    // silent-wrong on rows the join never touched, r985b a3b and a2b.)
+    for (const samples of [
+        [lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 name=ether2 vlan-id=20 mtu=1500']), lines([' * vlan-id=40', ' * vlan-id=50'])],
+        [lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 1 name=ether2 vlan-id=20 mtu=1500', ' 2 vlan-id=30', ' 3 mtu=9000']),
+            lines([' 0 name=ether5 vlan-id=11 mtu=1500', ' 1 name=ether6 vlan-id=21 mtu=1500', '', ' R vlan-id=40', ' D vlan-id=50'])],
+    ]) {
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+        const ethers = kvRecords(r).flat().filter(x => /^ether/.test(x.name));
+        assert.equal(ethers.length, samples.length === 2 && samples[1].includes('ether5') ? 4 : 2, tpl);
+        ethers.forEach(x => assert.ok(!('flags' in x) && typeof x.index === 'number', `${JSON.stringify(x)}\n${tpl}`));
+    }
+}));
+
+test('#984.1 guard: one-pair rows in two samples, an index in one and flags in the other, stay loud as generate-core/60 read them', withEngine(async (t, bridge) => {
+    // (Joined, "1" would read as flags and vlan_id as text, gate 1
+    // passing, r985b b4.)
+    const samples = [lines([' 1 vlan-id=10', ' 2 vlan-id=20']), lines([' * vlan-id=up', ' * vlan-id=down'])];
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await check(bridge, samples, tpl);
+    assert.ok(!r.gate1.passed, `${tpl}\n${JSON.stringify(r.samples.map(s => s.output))}`);
+}));
+
+test('#984.1 guard: a join leaves the types of the rows it does not touch', withEngine(async (t, bridge) => {
+    // (Joining " 100: vlan-id=30" and " 7. mtu=9000" would type index as
+    // text on every row, r985b a8.)
+    const text = lines([' 0 name=ether1 vlan-id=10 mtu=1500', ' 10 name=ether2 vlan-id=20 mtu=1500', ' 100: vlan-id=30', ' 7. mtu=9000']);
+    const tpl = gc.heuristicTemplate(text);
+    const r = await check(bridge, [text], tpl);
+    assert.ok(r.gate1.passed, `${tpl}\n${failures(r)}`);
+    const ethers = kvRecords(r)[0].filter(x => /^ether/.test(x.name));
+    assert.deepEqual(ethers.map(x => [x.index, x.vlan_id, x.mtu]), [[0, 10, 1500], [10, 20, 1500]], tpl);
+}));
+
+test('#984 guard: a quote in any key=value value, escaped or doubled, keeps the input loud as generate-core/60 read it', withEngine(async (t, bridge) => {
+    // (Escaped and doubled quotes keep their count even: the build read
+    // comment as '"5\"' and x as '1\""', gate 1 passing, r985b g1e, g1d.)
+    for (const comment of ['"5\\" x=1\\""', '""see x=1""']) {
+        const text = lines(['Current values', '  name=9000 type=100 vlan-id=wlan1', '  name=ether1',
+            `  name=edge type=192.0.2.7 vlan-id=198.51.100.9/24 comment=${comment}`, '  name=9000 type=ether2 vlan-id=down', `  name=down type=ether1 comment=${comment}`]);
+        const tpl = gc.heuristicTemplate(text);
+        const r = await check(bridge, [text], tpl);
+        assert.ok(!r.gate1.passed, `${comment}\n${tpl}\n${JSON.stringify(r.samples[0].output)}`);
+    }
 }));
