@@ -340,8 +340,9 @@
     //    could take a row with fewer words before its first key= (its keys
     //    end the row's, which has more) or a word there holds "=", or such
     //    words are an index on some rows and not on others, in any sample
-    //    or run, or a joined row with a word before its key= has a value
-    //    of several words (it would run to the end of the line), or rows
+    //    or run, or a joined row with a word before its key=, or a key
+    //    captured as <name>_key, has a value capture of several words on
+    //    its line (it would run to the end of the line), or rows
     //    under one header line take it in one place and
     //    refuse it in another (eqGroup, eqHeaderless, kvClash: the build
     //    is made again with kvOff). The readings are used only by
@@ -11060,7 +11061,12 @@
             // state=up 1500" as state "up 1500"): positions can't tell
             // whether the last word is the value's, and an unseen "eth2
             // state=up 1500 extra" would read silently (review r985e S1).
-            const tail = lines.some(l => l.src.some(r => r.eqOne && r.eq.prefix.length) && l.parts.some(p => p.prefix && (p.type === 'kv' || p.type === 'wide')));
+            // So does one with no word before a key captured as
+            // <name>_key ("port_1=up 1500"): the typed key capture anchors
+            // the line, so gate 1's catch-all rule never fails it (review
+            // r985f M1). (A capture of several words takes every row of
+            // its line's key, so the line's type is the test.)
+            const tail = lines.some(l => l.parts.some(p => p.prefix && (p.type === 'kv' || p.type === 'wide') && l.src.some(r => r.eqOne && (r.eq.prefix.length || p.keyName))));
             if (tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         lines.forEach(l => {

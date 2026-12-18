@@ -147,7 +147,7 @@ test('#984.2 guard: a header with a word over each word of every row keeps its c
     assert.ok(r2.gate1.passed, `${tpl2}\n${failures(r2)}`);
 }));
 
-test('#984.1 a joined one-pair row with no word before its key=, whose value is several words, fails gate 1 by its catch-all line, not a void line', withEngine(async (t, bridge) => {
+test('#984.1 a joined one-pair row with no word before its key=, its key literal text, whose value is several words, fails gate 1 by its catch-all line, not a void line', withEngine(async (t, bridge) => {
     // generate-core/60 put 'descr=a b' in a void group: the row was
     // dropped and gate 1 passed. Joined, it is a row of the table; no reading
     // of its words is sound by positions, so gate 1 fails it (catch-all).
@@ -689,3 +689,27 @@ test('#984 heuristicCandidate reads a string sample, or a list of strings, as it
         assert.equal(c.template, a.template);
     }
 }));
+
+// ---- Round 7 (review r985f): a key gate 1 won't take as literal text
+// ("port_1", "ge-0/0/1") is captured as <name>_key, a typed capture that
+// anchors the line, so gate 1's catch-all rule never fails a joined row of
+// such a key whose value runs to the end of the line. Those rows read as
+// generate-core/60 reads them, with no word before the key too.
+for (const [label, rows, unseen] of [
+    ['n6', ['port_1=lab rack', 'port_1=core link'], ['port_1=core link 7']],
+    ['n7', ['port_1=up 1500', 'port_1=down 9000'], ['port_1=up 1500 x']],
+    ['n11', [' rx_1=up 1500', ' rx_1=down 9000', ' rx_1=up 1400'], [' rx_1=up 1500 extra']],
+    ['n12', ['ge-0/0/1=up 1500', 'ge-0/0/1=down 9000'], ['ge-0/0/1=up 1500 extra']],
+    ['n13', ['slot/1=up 1500', 'slot/1=down 9000'], ['slot/1=up 1500 extra']],
+    ['n14', ['Reqid_1=40b30053  -1407954565:1812', 'Reqid_1=50c41164  -2518065676:2923'], ['Reqid_1=50c41164  -2518065676:2923  9']],
+]) {
+    test(`#984.1 guard: one-pair rows of a key captured as <name>_key whose value would run to the end of the line are read as generate-core/60 reads them (${label})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's0', text: lines(rows) }];
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.template, plain(samples), r.template);
+        const a = await check(bridge, [lines(unseen)], plain(samples));
+        const b = await check(bridge, [lines(unseen)], r.template);
+        assert.equal(b.gate1.passed, a.gate1.passed);
+        assert.equal(JSON.stringify(b.samples[0].output), JSON.stringify(a.samples[0].output));
+    }));
+}
