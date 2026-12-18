@@ -333,9 +333,10 @@
     //    text (descr={{ descr }}); a joined row whose exact line would
     //    capture its key= word in a value (descr=lab rack 7) keeps the
     //    joined line too. On a line that joins rows of one pair, the
-    //    flags take as many words as those rows hold there (eqLayout), so
-    //    an unseen row with one more is unmatched, as on 60; a line of
-    //    rows of several pairs keeps open flags. None of these where a sample holds a
+    //    flags take exactly the one word count those rows hold there
+    //    (eqLayout), so an unseen row with one more is unmatched, as on
+    //    60; where they hold different counts, the build is 60's (kvClash);
+    //    a line of rows of several pairs keeps open flags. None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
     //    value holding "=" (kvOff); nor where a join
     //    would change the line, names, types or index/flags reading of a
@@ -11070,7 +11071,12 @@
             // r985f M1). (A capture of several words takes every row of
             // its line's key, so the line's type is the test.)
             const tail = lines.some(l => l.parts.some(p => p.prefix && (p.type === 'kv' || p.type === 'wide') && l.src.some(r => r.eqOne && (r.eq.prefix.length || p.keyName))));
-            if (tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+            // A line joining one-pair rows whose rows hold different word
+            // counts before the key (review r985h M1: "I XS mtu=ok" with
+            // "eth0 mtu=9000"): positions can't tell an unseen row's extra
+            // word from a flag, so the build is 60's, which leaves it loud.
+            const spread = lines.some(l => l.src.some(r => r.eqOne) && l.parts.some(p => p.name === 'flags' && p.words && p.words[0] !== p.words[1]));
+            if (spread || tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         lines.forEach(l => {
             const parts = l.parts.map(p => Object.assign({}, p, { name: uniqueNameOnce(g, p.name) }));
@@ -11161,7 +11167,8 @@
                 if (!p.opt) delete p.opt;
                 if (!p.prefix) delete p.prefix;
                 // On a line that joins one-pair rows (review r985g M1) the
-                // flags take as many words as its rows hold there, no more:
+                // flags take the word counts its rows hold there (one count,
+                // or eqGroup falls back to 60's build), no more:
                 // an unseen row with another word before the key stays
                 // unmatched, as on generate-core/60, rather than folding
                 // that word into flags. A line of multi-pair rows only

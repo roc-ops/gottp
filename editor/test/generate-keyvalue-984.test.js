@@ -734,3 +734,23 @@ for (const [label, rows, unseen] of [
         assert.equal(b.gate1.passed, false, `${r.template}\n${JSON.stringify(b.samples[0].output)}`);
     }));
 }
+
+// ---- Round 9 (review r985h): where the joined one-pair rows of a line hold
+// different word counts before the key (1 and 2), positions can't tell a
+// flag word from a column of its own, so the build is generate-core/60's:
+// an unseen row with one more word before the key stays loud.
+for (const [label, samples, unseen] of [
+    ['m1', [['I XS mtu=ok ', 'D X mtu=down ', 'X R mtu=down ', '', 'eth0 mtu=198.51.100.9/24 ', 'eth1 mtu=9000 ', 'eth2 mtu=auto ', 'eth3 mtu=1500 ']], ['eth4 7 mtu=wlan ']],
+    ['m2', [['/interface', '  I a/b=yes', '  XS a/b=40', '', '  XS X a/b=no', '  XS R a/b=no'], ['/interface', '  a/b=static', '  a/b=edge', '  a/b=ether1']], ['/interface', '  D 10G a/b=no']],
+    ['m3', [['/interface', ' 3 D D q.len=edge', ' 4 I I q.len=ether2', ' 5 XS D q.len=core', '', ' 3 XS q.len=no', ' 4 D q.len=core a.b=static', ' 5 * a.b=1500', ' 6 I q.len=up']], ['/interface', ' 3 R q.len=no', ' 4 X x1 q.len=100']],
+]) {
+    test(`#984.1 guard: joined one-pair rows with different word counts before the key are read as generate-core/60 reads them, and an unseen row with one more word stays loud (${label})`, withEngine(async (t, bridge) => {
+        const S = samples.map((rows, i) => ({ name: 's' + i, text: lines(rows) }));
+        const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+        assert.equal(r.template, plain(S));
+        const a = await check(bridge, [lines(unseen)], plain(S));
+        const b = await check(bridge, [lines(unseen)], r.template);
+        assert.equal(a.gate1.passed, false, plain(S));
+        assert.equal(b.gate1.passed, false, `${r.template}\n${JSON.stringify(b.samples[0].output)}`);
+    }));
+}
