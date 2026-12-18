@@ -344,8 +344,9 @@
     //    refuse it in another (eqGroup, eqHeaderless, kvClash: the build
     //    is made again with kvOff). The readings are used only by
     //    heuristicCandidate, where 60's template and the new one both
-    //    pass gate 1 on the same samples (else 60's is the candidate, byte
-    //    for byte); heuristicTemplate alone builds 60's. Else the template is that
+    //    pass gate 1 on the same samples and the new one's output holds
+    //    no key= word of the samples in a value (else 60's is the
+    //    candidate, byte for byte); heuristicTemplate alone builds 60's. Else the template is that
     //    of 60.
     const GENERATOR_VERSION = 'generate-core/61';
 
@@ -14341,7 +14342,9 @@
      * on the training samples, the gate checkCandidate runs;
      * heuristicTemplate alone, with no engine, builds 60's. Each template
      * is checked with the rows in doubt of its own build (positionDoubts,
-     * opts.keyValue).
+     * opts.keyValue). And 60's where the output with the readings holds
+     * any of the samples' key= words in a captured value (review r985d
+     * M1: a key= word is never a value).
      * @returns {Promise<object>} checkCandidate's result, plus keyValue:
      *   'same' (the readings change nothing), 'kept' or 'off' (60's kept).
      *   A later check of a 'kept' template passes keyValue: true.
@@ -14358,7 +14361,45 @@
         if (before.error || !before.gate1.passed) return Object.assign(before, { keyValue: 'off' });
         const after = await run(read, true);
         if (after.error || !after.gate1.passed) return Object.assign(before, { keyValue: 'off' });
+        // (Review r985d M1: a key= word is layout, never a value. Where the
+        // readings' output on the samples holds any of the samples' key=
+        // words in a captured value, as key=value rows under a header the
+        // readings drop read as word columns (interface=core), 60's is
+        // kept, even where 60's holds more: fewer such words is no sign the
+        // other values read right.)
+        if (keyWords(after, sampleKeys(samples)) > 0) return Object.assign(before, { keyValue: 'off' });
         return Object.assign(after, { keyValue: 'kept' });
+    }
+
+    /** sampleKeys is the set of key names of the samples' key= words (a word starting KEY=). */
+    const KEY_WORD = /^([A-Za-z][\w.-]*)=/;
+    function sampleKeys(samples) {
+        const keys = new Set();
+        for (const s of samples || []) {
+            const text = typeof s === 'string' ? s : (s && s.text) || '';
+            for (const w of text.split(/\s+/)) {
+                const m = KEY_WORD.exec(w);
+                if (m) keys.add(m[1]);
+            }
+        }
+        return keys;
+    }
+
+    /** keyWords counts the words of a check result's captured values that start with a key of keys and "=" (a key= word read as a value). */
+    function keyWords(result, keys) {
+        let n = 0;
+        const walk = v => {
+            if (typeof v === 'string') {
+                for (const w of v.split(/\s+/)) {
+                    const m = KEY_WORD.exec(w);
+                    if (m && keys.has(m[1])) n++;
+                }
+            } else if (v && typeof v === 'object') {
+                Object.values(v).forEach(walk);
+            }
+        };
+        for (const s of result.samples || []) walk(s.output);
+        return n;
     }
 
     /** heuristicBefore builds the template with the tab reading of #925 off, as heuristicTemplate falls back to (for tests, #963 review r963f). */

@@ -590,3 +590,36 @@ test('#984 the rows in doubt of each build are kept apart: a /60 build of the sa
     const late = await gc.checkCandidate(bridge, { samples }, r.template, { generator: 'heuristic', keyValue: true });
     assert.equal(JSON.stringify(late.gate1), JSON.stringify(r.gate1));
 }));
+
+// Review r985d M1, the S>S+ cases of fuzz984u's w mode that the join guard
+// does not reach: key=value rows under a header line the readings drop,
+// read as word columns (interface=core as a value). heuristicCandidate
+// keeps 60's template where the readings' output on the samples holds any
+// of the samples' key= words in a captured value, even where 60's holds
+// more (the second: 60 reads the flagged rows unsplit, the readings split
+// them right but read "4: D type=5d 3h interface=a b" as word columns and
+// lose the index of the rest).
+const keyWordCount = (r, samples) => {
+    const keys = new Set();
+    samples.forEach(s => s.text.split(/\s+/).forEach(w => { const m = /^([A-Za-z][\w.-]*)=/.exec(w); if (m) keys.add(m[1]); }));
+    let n = 0;
+    const walk = v => {
+        if (typeof v === 'string') v.split(/\s+/).forEach(w => { const m = /^([A-Za-z][\w.-]*)=/.exec(w); if (m && keys.has(m[1])) n++; });
+        else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    r.samples.forEach(s => walk(s.output));
+    return n;
+};
+for (const [label, rows] of [
+    ['a header over rows with word-run values', ['/ip address', ' interface=198.51.100.9/24 name=static address=up', ' interface=core 9 name=sfp1 address=no', '', ' interface=auto address=lab rack 7', ' interface=yes name=sfp1 address=10ms', ' interface=40 name=core 9', ' interface=core address=10 pps']],
+    ['a header over flagged and indexed runs', ['/ip address', 'D mtu=40 status=static vlan-id=no', 'R mtu=edge 2 up name=40 status=5d 3h vlan-id=no', 'R mtu=10 pps name=sfp1 vlan-id=wlan', '', '2 X type=lab rack 7 interface=yes mode=sfp1', '3: X type=10ms interface=10ms descr=core 9 mode=auto', '4: D type=5d 3h interface=a b', '5 X type=core 9 interface=ether1 descr=no mode=edge']],
+]) {
+    test(`#984 guard: where the readings capture a key= word of the samples in a value, the candidate is generate-core/60's (${label})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's0', text: lines(rows) }];
+        const read = await check(bridge, [lines(rows)], kvTemplate(samples));
+        assert.ok(read.gate1.passed && keyWordCount(read, samples) > 0, `${kvTemplate(samples)}\n${JSON.stringify(read.samples[0].output)}`);
+        const r = await gc.heuristicCandidate(bridge, { samples }, samples);
+        assert.equal(r.template, gc.heuristicTemplate(samples));
+        assert.equal(r.keyValue, 'off');
+    }));
+}
