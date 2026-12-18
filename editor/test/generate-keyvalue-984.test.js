@@ -623,9 +623,10 @@ for (const [label, rows] of [
         assert.ok(read.gate1.passed && keyWordCount(read, samples) > 0, `${kvTemplate(samples)}\n${JSON.stringify(read.samples[0].output)}`);
         const r = await gc.heuristicCandidate(bridge, { samples }, samples);
         assert.equal(r.template, gc.heuristicTemplate(samples));
-        // 'off' (the key= word check), or 'same' where the build is
-        // already 60's (mixed index kinds in a group, kvClash).
-        assert.notEqual(r.keyValue, 'kept');
+        // 'off' (the key= word check); 'same' for the header over flagged
+        // and indexed runs, whose build is already 60's (mixed index kinds
+        // in the group, kvClash) before that check.
+        assert.equal(r.keyValue, /flagged and indexed/.test(label) ? 'same' : 'off');
     }));
 }
 
@@ -809,3 +810,34 @@ test('#984 guard: rows the readings add to a key=value group leave the index of 
     const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
     assert.equal(r.template, plain(S));
 }));
+
+// ---- Round 11 (review r985j): a join of one-pair rows and a line of
+// multi-pair rows with open flags in one build. The join reads (or
+// widens the type of) an unseen row 60 leaves unmatched, so the input
+// passes gate 1 where 60 is loud, while the open flags read another
+// unseen row's extra word before the keys as a flag, as 60 does: loud to
+// silent. Where both are in the build, it is 60's (kvOpen, kvJoin).
+for (const [label, samples, unseen] of [
+    ['l414, kmp seed 414', [['eth0 dn n/m=edge rx/tx=yes', 'eth1 up n/m=no', 'eth2 dn n/m=9000 rx/tx=no', 'eth3 up n/m=static', '', 'R XS n/m=198.51.100.9/24', 'D I n/m=ok', 'I * rx/tx=yes']],
+        ['XS XS lab n/m=1500 rx/tx=no', 'D * n/m=100 rx/tx=9000', 'XS n/m=down rx/tx=down']],
+    ['l424, ktp seed 424: the join widens state to untyped', [['/ip address', ' 1  state=down name=edge type=ether1', ' 2\tcomment=198.51.100.9/24 state=down name=up', ' 3 comment=40', ' 4 state=edge type=198.51.100.9/24', '',
+        ' 1  D comment=static\tstate=40\tname=9000  type=1500', ' 2  D comment=static\tstate=sfp1  name=198.51.100.9/24 type=no', ' 3\tR  state=40\tname=no  type=ok']],
+        ['/ip address', ' 0 R A\tcomment=sfp1\tstate=edge name=static\ttype=sfp1']],
+    ['f1, kip seed 434', [[' eth0 X d/c=up a/b=ether1', ' eth1 X d/c=9000', ' eth2 X d/c=wlan a/b=no', ' eth3 dn d/c=ok a/b=192.0.2.7']],
+        [' eth4 dn A d/c=no a/b=ether2', ' eth5 X d/c=ether2', ' eth6 dn d/c=yes a/b=yes', ' eth7 dn d/c=down']],
+    ['r2, kmp seed 441', [['0 * D a/b=wlan rx/tx=down d/c=no', '1 D I a/b=1500', '2 R * a/b=9000', '3 I X a/b=198.51.100.9/24 rx/tx=100 d/c=up'], ['1 D a/b=192.0.2.7 rx/tx=wlan', '2 R a/b=40 rx/tx=100']],
+        ['3 X D a/b=edge', '4 X * 7 a/b=192.0.2.7 rx/tx=static d/c=40', '5 D D a/b=ok rx/tx=9000 d/c=ether2']],
+    ['r5, kx seed 444', [['Interfaces:', ' eth0 a.b=down if.x=100 st.up=static', ' eth1 a.b=10ms if.x=9000 st.up=down', ' eth2 a.b=100 if.x=198.51.100.9/24 st.up=yes', '', ' eth3 a.b=static', ' eth4 a.b=192.0.2.7']],
+        ['Interfaces:', ' eth5 7 a.b=ether1 if.x=sfp1 st.up=40', ' eth6 a.b=1500', ' eth7 a.b=up']],
+    ['h5b, review r985h', [[' 0 R name=a mtu=1500', ' 1 X name=b mtu=9000', ' 2 R name=c', ' 3 X name=d']], [' 4 name=e mtu=1500']],
+]) {
+    test(`#984.1 guard: a join of one-pair rows and a line of multi-pair rows with open flags in one build read as generate-core/60 reads them (${label})`, withEngine(async (t, bridge) => {
+        const S = samples.map((rows, i) => ({ name: 's' + i, text: lines(rows) }));
+        const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+        assert.equal(r.template, plain(S));
+        const a = await check(bridge, [lines(unseen)], plain(S));
+        const b = await check(bridge, [lines(unseen)], r.template);
+        assert.equal(b.gate1.passed, a.gate1.passed);
+        assert.deepEqual(b.samples[0].output, a.samples[0].output);
+    }));
+}

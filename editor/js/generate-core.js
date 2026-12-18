@@ -338,7 +338,9 @@
     //    60; where rows of one key at one indent hold different counts,
     //    in one line or across lines, groups or samples, the build is
     //    60's (kvClash, kvCounts);
-    //    a line of rows of several pairs keeps open flags. None of these where a sample holds a
+    //    a line of rows of several pairs keeps open flags (where a join and
+    //    such a line are both in the build, in any group or sample, it is
+    //    60's: kvOpen, kvJoin, kvClash). None of these where a sample holds a
     //    row of one pair that joins no table, a lone key=value line, or a
     //    value holding "=" (kvOff); nor where a join
     //    would change the line, names, types or index/flags reading of a
@@ -5015,6 +5017,9 @@
     // one-pair rows, the word counts before the key its rows hold, across
     // every line and group of the build.
     let kvCounts = new Map();
+    // kvOpen / kvJoin (review r985j): a line of multi-pair rows with open
+    // flags, and a join of one-pair rows, anywhere in the build.
+    let kvOpen = false, kvJoin = false;
     // kvOn: the #984 readings may be used at all. Only heuristicCandidate
     // sets it, as it can run gate 1 on generate-core/60's template first
     // and keep 60's where that fails; heuristicTemplate alone can't tell,
@@ -11105,6 +11110,18 @@
             });
             if (across || spread || tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
+        // A join reads, or widens the type of, an unseen row 60 leaves
+        // unmatched, so the input passes gate 1 where 60 is loud; a line
+        // of multi-pair rows reads another unseen row's extra word before
+        // its keys as a flag, as 60 does (review r985j: "XS XS lab n/m=1500"
+        // as flags "XS XS lab"): loud to silent. Closing those flags would
+        // turn a real extra flag right to loud, so where both are in the
+        // build, in any group or sample, it is 60's (kvClash).
+        if (!kvOff) {
+            if (lines.some(l => !l.src.some(r => r.eqOne) && l.parts.some(p => p.name === 'flags'))) kvOpen = true;
+            if (rows.some(r => r.eqOne)) kvJoin = true;
+            if (kvOpen && kvJoin) kvClash = true;
+        }
         lines.forEach(l => {
             const parts = l.parts.map(p => Object.assign({}, p, { name: uniqueNameOnce(g, p.name) }));
             g.lines.push(Object.assign({ indent: l.indent, parts, src: l.src }, l.exact ? { exact: true } : {}));
@@ -14519,6 +14536,7 @@
         kvClash = false;
         kvHeads = new Map();
         kvCounts = new Map();
+        kvOpen = false; kvJoin = false;
         const out = heuristicBuild(samples, opts);
         if (!kvClash) return out;
         if (marks) markNames = marks;
@@ -14530,6 +14548,7 @@
             kvClash = false;
             kvHeads = new Map();
             kvCounts = new Map();
+            kvOpen = false; kvJoin = false;
         }
     }
 
