@@ -337,7 +337,10 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 	// the join reached 1.22 times a 64 MiB budget (#952 review r952v
 	// M2). Ten 10,000-element literals keep the script small: compiling
 	// one of 100,000 elements made 75 MiB of garbage before the join.
-	huge := "{toString: function () { var t; for (var k = 0; k < 10; k++) t = [" + strings.Repeat("0, ", 9999) + "0]; return ''; }}"
+	lits := func(k int) string {
+		return fmt.Sprintf("{toString: function () { var t; for (var k = 0; k < %d; k++) t = [%s0]; return ''; }}", k, strings.Repeat("0, ", 9999))
+	}
+	huge := lits(10)
 	pushed := func(n int, item string) string {
 		return fmt.Sprintf("var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length;", item, n)
 	}
@@ -380,6 +383,18 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true, 0},
 		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true, 0},
 		{"toString making ten 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(327, huge), true, 64},
+		// One call's garbage no read of the heap can split: the peak was
+		// about the ceiling plus a call's garbage, 1.16, 1.26 and 2.05
+		// times a 16 MiB budget for 10, 40 and 100 literals a call (1.6,
+		// 6.4 and 16 MB), and 1.25 times a 64 MiB one for 100 (#952
+		// review r952w M1). The Meter now collects before a call that
+		// would take the heap past the ceiling. A hundred a call at 16
+		// MiB is TestParseAllocJoinNoWorseThanACall: one call alone
+		// passes that budget.
+		{"toString making ten 10,000-element literals, 16 MiB, 64 MiB of nodes held", 16 << 20, pushed(200, lits(10)), true, 64},
+		{"toString making 40 10,000-element literals, 16 MiB, 64 MiB of nodes held", 16 << 20, pushed(200, lits(40)), true, 64},
+		{"toString making 40 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(200, lits(40)), true, 64},
+		{"toString making 100 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(200, lits(100)), true, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No call Timeout: a row takes 8 to 20 s under load, and one
@@ -402,6 +417,35 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
 			}
 		})
+	}
+}
+
+// TestParseAllocJoinNoWorseThanACall: a toString making a hundred
+// 10,000-element literals makes about 16 MB a call, so one call alone,
+// beside 64 MiB other work holds (no collection of the runtime's own
+// within it), takes the heap past a 16 MiB budget; no measure between
+// calls can split one. A join of 200 such objects must peak no higher
+// than one call does, plus a quarter of the budget (one call's own peak
+// varies by 3 MiB run to run): collecting only once the count passed
+// the ceiling, it reached 32 MiB against 22 to 25 for one call (#952
+// review r952w M1: 2.05 times the budget); collecting ahead, 23 MiB.
+func TestParseAllocJoinNoWorseThanACall(t *testing.T) {
+	const budget = 16 << 20
+	item := fmt.Sprintf("{toString: function () { var t; for (var k = 0; k < 100; k++) t = [%s0]; return ''; }}", strings.Repeat("0, ", 9999))
+	limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
+	other := holdHeap("nodes", 64)
+	var grew [2]int64
+	for i, n := range []int{1, 200} {
+		g, _, err := parseHeaps(t, jsMacro(fmt.Sprintf("var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length;", item, n)), limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grew[i] = g
+		t.Logf("%d objects: the heap grew by %d MiB", n, g>>20)
+	}
+	runtime.KeepAlive(other)
+	if max := grew[0] + budget/4; grew[1] > max {
+		t.Errorf("a join of 200 grew the heap by %d MiB, past one call's %d MiB and a quarter of the budget", grew[1]>>20, grew[0]>>20)
 	}
 }
 

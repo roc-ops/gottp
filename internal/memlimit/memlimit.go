@@ -36,7 +36,12 @@
 //     parse makes still makes it collect: within that 16th at most a
 //     fifth of the time, past the ceiling 5 ms after its last
 //     collection at most (less below a budget of 64 MiB, in step with
-//     it: 1.25 ms at 16 MiB). How far a join passes the budget
+//     it: 1.25 ms at 16 MiB). It also collects before a call whose
+//     garbage (more than a 64th of the budget, at the last call's
+//     rate) would take the heap past the ceiling, since nothing can
+//     measure within a call, without waiting its fifth of the time (it
+//     still waits the 5 ms, or less, after its last collection); a
+//     call that alone makes more than the budget still passes it. How far a join passes the budget
 //     within the bound depends on the machine's speed; whether it stays
 //     within it doesn't.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
@@ -532,9 +537,26 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // making garbage took the count that far every few ms, and a join
 // beside it forced 400 to 2,000 collections and took 1 to 4 s (105 to
 // 141 with an eighth past the ceiling, 43 to 46 with a quarter).
-func (m *Meter) Junk(n int64) {
+//
+// next is the garbage the caller expects to make before it measures
+// again (a toString's call, at the rate of the last). Junk collects
+// when the count and next would pass the ceiling: one call's garbage
+// no measure can split, so collecting only once the count passed the
+// ceiling let a join peak at about the ceiling plus a call's garbage
+// (1.16 to 2.05 times a 16 MiB budget for 1.6 to 16 MB a call, #952
+// review r952w M1). When next is more than a 64th of the budget, it
+// counts as made already: a hold doesn't wait its fifth of the time for
+// it, but does wait junkWait after its last collection, as past the
+// ceiling, since what is measured is other work's garbage too (without
+// that wait, a join beside a goroutine making garbage collected up to
+// 10,637 times in TestParseAllocJoinOtherWork); and the caller measures
+// again from after a collection Junk made, which it reports. A join of
+// big calls collects before each (200 forced collections for 200 calls
+// of 16 MB). A call whose garbage alone passes the budget still takes
+// the heap past it, by as much as that call does by itself.
+func (m *Meter) Junk(n, next int64) (collected bool) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
-		return
+		return false
 	}
 	if c, live := heapMarked(); m.junkGC.Swap(c) != c {
 		// A collection has ended since the last call: what was measured
@@ -552,11 +574,21 @@ func (m *Meter) Junk(n int64) {
 	// at most (#952 reviews r952u M1, r952v M1).
 	held := m.junkNo.Load()
 	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
+	// One call's garbage, more than a 64th of the budget, no measure can
+	// split: it counts as made already, so the heap is collected before
+	// the call that would take it past the ceiling (#952 review r952w
+	// M1). It still waits junkWait after a held collection, as the
+	// count past the ceiling does: what is measured includes other
+	// work's garbage, which made a join beside it collect thousands of
+	// times without that wait.
+	if next > m.alloc/64 {
+		t += next
+	}
 	if t <= ceil-m.alloc/16 {
-		return
+		return false
 	}
 	if now := time.Now().UnixNano(); held && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
-		return
+		return false
 	}
 	start := time.Now()
 	c := collect()
@@ -587,6 +619,7 @@ func (m *Meter) Junk(n int64) {
 		}
 	}
 	m.junkFrom(live, true)
+	return true
 }
 
 // junkPast is the longest a held Junk past the ceiling waits after its

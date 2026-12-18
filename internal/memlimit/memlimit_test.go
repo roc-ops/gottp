@@ -235,7 +235,7 @@ func TestMeterJunk(t *testing.T) {
 	m := Start(budget, 0, nil)
 	cycles := gcCycles()
 	for i := 0; i < 200; i++ {
-		m.Junk(1 << 20)
+		m.Junk(1<<20, 0)
 	}
 	// A held Junk collects once what it measured since the hold began
 	// passes the ceiling (at most junkPast after its last collection),
@@ -273,7 +273,7 @@ func TestMeterJunk(t *testing.T) {
 	for i := 0; i < 2*budget>>20; i++ {
 		sink = make([]byte, 1<<20)
 		sink[0] = 1
-		m.Junk(1 << 20)
+		m.Junk(1<<20, 0)
 	}
 	_ = sink
 	if gcCycles() == cycles {
@@ -297,7 +297,7 @@ func TestMeterJunk(t *testing.T) {
 	for i := 0; i < 4*budget>>20; i++ {
 		sink = make([]byte, 1<<20)
 		sink[0] = 1
-		m.Junk(1 << 20)
+		m.Junk(1<<20, 0)
 		time.Sleep(time.Millisecond)
 	}
 	if got := gcCycles() - cycles; got < 3 {
@@ -327,7 +327,7 @@ func TestMeterJunk(t *testing.T) {
 	for i := 0; i < 4*budget>>20; i++ {
 		sink = make([]byte, 1<<20)
 		sink[0] = 1
-		m.Junk(1 << 20)
+		m.Junk(1<<20, 0)
 		time.Sleep(time.Millisecond)
 	}
 	if got := gcCycles() - cycles; got > 8 {
@@ -379,7 +379,7 @@ func TestMeterJunkHold(t *testing.T) {
 	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 	m.junkGC.Store(gcCycles())
 	cycles := gcCycles()
-	m.Junk(budget - budget/32)
+	m.Junk(budget-budget/32, 0)
 	if got := gcCycles() - cycles; got != 0 {
 		t.Errorf("held, within the ceiling, waiting: collected %d times, want 0", got)
 	}
@@ -388,7 +388,7 @@ func TestMeterJunkHold(t *testing.T) {
 	m.junkGC.Store(gcCycles())
 	cycles = gcCycles()
 	m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
-	m.Junk(budget + 1)
+	m.Junk(budget+1, 0)
 	if got := gcCycles() - cycles; got != 0 {
 		t.Errorf("held past the ceiling, within junkPast of the last collection: collected %d times, want 0", got)
 	}
@@ -413,13 +413,55 @@ func TestMeterJunkHold(t *testing.T) {
 	// these two times however long the runner takes (#952 review r952v
 	// N1: one read after the call could find it past).
 	before := time.Now().UnixNano()
-	m.Junk(budget + 1)
+	m.Junk(budget+1, 0)
 	after := time.Now().UnixNano()
 	if got := gcCycles() - cycles; got == 0 {
 		t.Error("held past the ceiling, junkPast after the last collection: collected nothing")
 	}
 	if wait := int64(m.junkWait()); m.junkTo.Load() < before+wait || m.junkTo.Load() > after+wait {
 		t.Errorf("after a held collection junkTo is %v after the call began and %v after it ended, want junkWait (%v) after the collection", time.Duration(m.junkTo.Load()-before), time.Duration(m.junkTo.Load()-after), m.junkWait())
+	}
+}
+
+// TestMeterJunkAhead: a held Junk within the ceiling, waiting its fifth
+// of the time, collects all the same when what the next measure would
+// find (one call's garbage, more than a 64th of the budget) would take
+// it past the ceiling, since no measure can split that call (#952
+// review r952w M1: a join peaked at the ceiling plus a call's garbage,
+// 2.05 times a 16 MiB budget at 16 MB a call). It still waits junkWait
+// after its last collection, as past the ceiling: what is measured is
+// other work's garbage too, and collecting ahead without that wait made
+// a join beside a goroutine making garbage collect up to 10,637 times
+// (TestParseAllocJoinOtherWork). Small next garbage changes nothing.
+func TestMeterJunkAhead(t *testing.T) {
+	const budget = 16 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	for _, c := range []struct {
+		name    string
+		n, next int64
+		recent  bool // within junkWait of the last collection
+		want    bool
+	}{
+		{"a call's garbage past the ceiling", budget / 2, budget, false, true},
+		{"a call's garbage past the ceiling, within junkWait", budget / 2, budget, true, false},
+		{"small next garbage", budget - budget/32, budget / 128, false, false},
+		{"a call's garbage within the ceiling", budget / 32, budget / 32, false, false},
+	} {
+		m.junkFrom(2*budget, true)
+		m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+		m.junkTo.Store(0)
+		if c.recent {
+			m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
+		}
+		m.junkGC.Store(gcCycles())
+		cycles := gcCycles()
+		got := m.Junk(c.n, c.next)
+		if n := gcCycles() - cycles; (n > 0) != c.want || got != c.want {
+			t.Errorf("%s: held and waiting, collected %d times (Junk said %v), want a collection %v", c.name, n, got, c.want)
+		}
 	}
 }
 

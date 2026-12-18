@@ -774,8 +774,16 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		var a = allocs(), s = spent + gacc, u;
 		if (mA >= 0) {
 			u = a - mA - (s - mS);
-			if (u > 0) junk(est(u));
 			jmeas = u * 16 > jwin * mK ? mmax(1, trunc(jwin * mK / u)) : 16;
+			// The second figure is the garbage the next window should
+			// make, at the last window's rate: when it is one call's
+			// (more than jwin), Junk collects ahead of the call, since
+			// no read can split it (#952 review r952w M1). A window
+			// starts after a collection Junk made: what other work
+			// allocated while it ran is no call's garbage, and counted
+			// as the next window's it made a join beside a goroutine
+			// making garbage collect before every object.
+			if (u > 0 && junk(est(u), est(u * jmeas / mK))) a = allocs();
 		}
 		mA = a; mS = s; mK = 0;
 	}
@@ -1928,10 +1936,8 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			return vm.ToValue(float64(heapAllocs[0].Value.Uint64()))
 		}),
 		// junk: garbage measured (see meas), which never fails the parse.
-		vm.ToValue(func(n float64) {
-			if n >= 1 && n < 1<<62 {
-				m.Junk(int64(n))
-			}
+		vm.ToValue(func(n, next float64) bool {
+			return n >= 1 && n < 1<<62 && m.Junk(int64(n), int64(min(max(next, 0), 1<<62)))
 		}), vm.ToValue(float64(budget/64)))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
