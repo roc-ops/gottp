@@ -366,7 +366,7 @@
     //    no key= word of the samples (any EQ_KEY key) in a value (else 60's is the
     //    candidate, byte for byte); heuristicTemplate alone builds 60's. Else the template is that
     //    of 60.
-    const GENERATOR_VERSION = 'generate-core/61';
+    const GENERATOR_VERSION = 'generate-core/62';
 
     // ------------------------------------------------------------ samples
 
@@ -3498,6 +3498,10 @@
             else if (p.type === 'wide' && p.words) cap = reArg(cellRegex(p.words, false, false, false, ' +'));
             // (A word with no digit, #513: narrowKinds' for unseen rows.)
             else if (p.type === 'word' && p.noDigit) cap = reArg('[^\\s\\d]+');
+            // (A column with a leading-zero sample value, #991: its
+            // pattern, with no to_int, so the value keeps its text.)
+            else if (p.zeros && p.type === 'int') cap = ' | DIGIT';
+            else if (p.zeros && p.type === 'sint') cap = reArg('-?\\d+');
             else cap = p.type === 're' ? reArg(p.re) : CAPTURE[p.type];
             // A key with a digit is captured (its digits are then inside a
             // variable for gate 1), glued to its "=" and value (#519).
@@ -13762,6 +13766,62 @@
         ctx.readBefore = null;
     }
 
+    // A leading zero (#991): a value of two digits or more starting with
+    // 0 (a lone 0 is none), signed or not.
+    const LEADING_ZERO = /^-?0\d/;
+
+    /**
+     * keepZeros marks as text (p.zeros: renderLine writes its pattern with
+     * no to_int) every integer capture of a field, in a group, of which a
+     * capture of that group reads a sample value with a leading zero
+     * (#991, owner decision 2026-12-19): to_int would drop the zeros
+     * (`0800` as 800). Only the conversion goes; the pattern, and so what
+     * the line matches, stays. Which sample lines a template line reads
+     * is simulated as selfCheck's checks are (simKeep), with a budget of
+     * its own; past it, only the lines each template line was built from
+     * (tl.src). An unseen value with a leading zero, in a column whose
+     * sample values have none, still loses its zeros (a known limit).
+     */
+    function keepZeros(groups, all) {
+        const typed = [];
+        const walk = gs => gs.forEach(g => {
+            g.lines.forEach(tl => {
+                if (tl.parts.some(p => isVar(p) && !p.opt && (p.type === 'int' || p.type === 'sint'))) typed.push({ g, tl });
+            });
+            walk(g.children || []);
+        });
+        walk(groups);
+        if (!typed.length) return;
+        const marked = new Map(); // group → Set(field name)
+        const look = (e, raw) => {
+            const caps = simKeep(e.tl, raw);
+            if (!caps) return;
+            e.tl.parts.filter(isVar).forEach((p, i) => {
+                if ((p.type === 'int' || p.type === 'sint') && !p.opt && typeof caps[i] === 'string' && LEADING_ZERO.test(caps[i])) {
+                    if (!marked.has(e.g)) marked.set(e.g, new Set());
+                    marked.get(e.g).add(p.name);
+                }
+            });
+        };
+        const outer = budget;
+        budget = { steps: 0, limit: SIM_BUDGET, cache: new Map(), out: false };
+        try {
+            const lines = (all || []).flat().filter(L => L.kind !== 'blank' && L.raw !== undefined);
+            const map = matchMap(typed, lines);
+            map.forEach((es, L) => es.forEach(e => look(e, L.raw)));
+        } catch (err) {
+            if (!(err instanceof BudgetExceeded)) throw err;
+            marked.clear();
+            budget = null;
+            typed.forEach(e => (e.tl.src || []).forEach(L => L && L.raw !== undefined && look(e, L.raw)));
+        } finally {
+            budget = outer;
+        }
+        marked.forEach((names, g) => g.lines.forEach(tl => tl.parts.forEach(p => {
+            if (isVar(p) && names.has(p.name) && (p.type === 'int' || p.type === 'sint')) p.zeros = true;
+        })));
+    }
+
     /**
      * snapshotOf saves groups' lines (copies of them: anchorLines changes
      * their parts in place) and ctx's void lines, and returns a function
@@ -14668,6 +14728,7 @@
             budget = null;
         }
         const { ctx, groups } = built;
+        keepZeros(groups, built.all);
         const kept = new Set();
         const walk = gs => gs.forEach(x => {
             kept.add(x);
