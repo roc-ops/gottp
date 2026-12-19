@@ -337,7 +337,9 @@
     //    (eqLayout), so an unseen row with one more is unmatched, as on
     //    60; where rows of one key hold different counts, at any indent,
     //    in one line or across lines, groups or samples, the build is
-    //    60's (kvClash, kvCounts); an index takes no word holding "=";
+    //    60's (kvClash, kvCounts); so is it where a joined row's words
+    //    before its key would take the first key= word of an unseen row
+    //    with the keys of another row and none of its words;
     //    a line of rows of several pairs keeps open flags (where a join and
     //    such a line are both in the build, in any group or sample, it is
     //    60's: kvOpen, kvJoin, kvClash). None of these where a sample holds a
@@ -11078,6 +11080,13 @@
             const sig2 = new Set(rows.map(r => JSON.stringify([r.eq.prefix.length, keys(r)])));
             const shapes = [...sig2].map(x => JSON.parse(x));
             const takes = shapes.some(([pa, ka]) => shapes.some(([pb, kb]) => pb < pa && ends(kb, ka)));
+            // A joined row with words before its key, whose key ends the
+            // keys of another row with more ("2 status=no" with "1
+            // vlan-id=no status=up"): an unseen row that drops its words
+            // ("vlan-id=10ms status=ether1") would read its first key=
+            // word as the index (review r985j round 11, fuzz984u seed
+            // 463), where 60 leaves it unmatched.
+            const drops = rows.some(a => a.eqOne && a.eq.prefix.length && rows.some(b => ends(keys(b), keys(a))));
             const eqFlag = rows.some(r => r.eq.prefix.some(t => t.text.includes('=')));
             // A joined row with words before its key= (an index too, "1
             // comment=core link") whose value capture takes several words runs to the end of the line ("eth0
@@ -11111,7 +11120,7 @@
                 l.src.forEach(r => set.add(r.eq.prefix.length));
                 return set.size > 1;
             });
-            if (across || spread || tail || takes || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+            if (across || spread || tail || takes || drops || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         // A join reads, or widens the type of, an unseen row 60 leaves
         // unmatched, so the input passes gate 1 where 60 is loud; a line
@@ -11191,16 +11200,6 @@
             // one: "mtd[readflash]:device=x".)
             if (n === 'flags') return { type: 'cell', opt: false, noEq: vs.every(v => v.every(x => !x.text.includes('='))) };
             if (full.length === 0) return { type: 'word', opt: true };
-            // An index takes no word holding "=" (a key= word is layout):
-            // an unseen row with no index, "vlan-id=10ms status=ether1",
-            // would read "vlan-id=10ms" as the index of a line
-            // "{{ index }} status=" (review r985j round 11, fuzz984u seed
-            // 463), where 60 leaves it unmatched.
-            if (n === 'index') {
-                const t = colType(full.map(v => tokType(v[0].text)));
-                if (t === 'digit') return { type: 're', re: '[^\\s=]*\\d[^\\s=]*', opt: empty };
-                return { type: t, opt: empty };
-            }
             // A value holding "=" itself ('message="Sent = 18"') runs to the
             // next key it can: words with any spaces between them.
             if (full.some(v => v.slice(1).some(x => x.text.includes('=')))) return { type: 'wide', opt: empty };

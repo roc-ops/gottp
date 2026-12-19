@@ -843,8 +843,9 @@ for (const [label, samples, unseen] of [
 }
 
 // ---- Round 11, raw leftovers of the round-11 sweep (loud on
-// generate-core/60, silent on 56c98577). An index takes no word holding
-// "=" (u463: "vlan-id=10ms" read as the index of "{{ index }} status=");
+// generate-core/60, silent on 56c98577). A joined row with words before
+// its key, whose key ends another row's keys, is 60's (u463: an unseen
+// "vlan-id=10ms" read as the index of "{{ index }} status=");
 // one key's one-pair rows with different word counts before it at two
 // indents are 60's (ki462: "  eth2 10G n/m=no" read as flags "eth2 10G").
 test('#984.1 guard: a key=value row with no index stays unmatched where 60 leaves it so, not read with its key= word as the index (fuzz984u seed 463)', withEngine(async (t, bridge) => {
@@ -854,6 +855,7 @@ test('#984.1 guard: a key=value row with no index stays unmatched where 60 leave
     const unseen = lines(['vlan-id=10ms status=ether1', '44 vlan-id=40 status=ether1']);
     const a = await check(bridge, [unseen], plain(S));
     assert.equal(a.gate1.passed, false);
+    assert.equal(r.template, plain(S));
     const b = await check(bridge, [unseen], r.template);
     assert.equal(b.gate1.passed, false);
 }));
