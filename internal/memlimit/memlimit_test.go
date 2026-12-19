@@ -423,16 +423,18 @@ func TestMeterJunkHold(t *testing.T) {
 	}
 }
 
-// TestMeterJunkAhead: a held Junk within the ceiling, waiting its fifth
-// of the time, collects all the same when what the next measure would
-// find (one call's garbage, more than a 64th of the budget) would take
-// it past the ceiling, since no measure can split that call (#952
+// TestMeterJunkAhead: a held Junk, waiting its fifth of the time or
+// junkWait after its last collection, collects all the same when what
+// the next measure would find (one call's garbage, more than a 16th of
+// the budget, which the 16th below the ceiling can't cover) would take
+// it within that 16th, since no measure can split that call (#952
 // review r952w M1: a join peaked at the ceiling plus a call's garbage,
-// 2.05 times a 16 MiB budget at 16 MB a call). It still waits junkWait
-// after its last collection, as past the ceiling: what is measured is
-// other work's garbage too, and collecting ahead without that wait made
-// a join beside a goroutine making garbage collect up to 10,637 times
-// (TestParseAllocJoinOtherWork). Small next garbage changes nothing.
+// 2.05 times a 16 MiB budget at 16 MB a call). Waiting junkWait for it
+// let a join whose calls made nothing and 7.9 MB in turn reach 4.33
+// times a 16 MiB budget (#952 review r952x M1). Next garbage of a 16th
+// or less changes nothing: a goroutine's 1 MiB values, measured as a
+// join's, collected ahead at every refill and made a join beside it
+// force 100 collections (TestParseAllocJoinOtherWork).
 func TestMeterJunkAhead(t *testing.T) {
 	const budget = 16 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
@@ -446,8 +448,12 @@ func TestMeterJunkAhead(t *testing.T) {
 		want    bool
 	}{
 		{"a call's garbage past the ceiling", budget / 2, budget, false, true},
-		{"a call's garbage past the ceiling, within junkWait", budget / 2, budget, true, false},
+		{"a call's garbage past the ceiling, within junkWait", budget / 2, budget, true, true},
+		{"a call's garbage into the last 16th", budget / 2, budget / 2, true, true},
+		{"a call's garbage, the count past the ceiling, within junkWait", budget + 1, budget / 8, true, true},
+		{"a call's garbage short of the last 16th", budget / 4, budget / 2, true, false},
 		{"small next garbage", budget - budget/32, budget / 128, false, false},
+		{"next garbage of a 16th", budget - budget/32, budget / 16, false, false},
 		{"a call's garbage within the ceiling", budget / 32, budget / 32, false, false},
 	} {
 		m.junkFrom(2*budget, true)

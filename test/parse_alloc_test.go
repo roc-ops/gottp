@@ -344,6 +344,20 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 	pushed := func(n int, item string) string {
 		return fmt.Sprintf("var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length;", item, n)
 	}
+	// mixed: object i's toString makes seq[i % len(seq)] 10,000-element
+	// arrays, as literals or (push) built by push, or with grow > 0,
+	// floor(i*grow/1000) of them.
+	mixed := func(n int, seq string, push bool, grow int) string {
+		t := "[" + strings.Repeat("0, ", 9999) + "0]"
+		if push {
+			t = "[]; for (var j = 0; j < 10000; j++) t.push(0)"
+		}
+		r := "seq[i % seq.length]"
+		if grow > 0 {
+			r = fmt.Sprintf("Math.floor(i * %d / 1000)", grow)
+		}
+		return fmt.Sprintf("var seq = [%s]; function mk(r) { return {toString: function () { for (var k = 0; k < r; k++) { var t = %s; } return ''; }}; } var a = []; for (var i = 0; i < %d; i++) a.push(mk(%s)); data.n = a.join('').length;", seq, t, n, r)
+	}
 	for _, tc := range []struct {
 		name   string
 		budget int64
@@ -395,6 +409,16 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"toString making 40 10,000-element literals, 16 MiB, 64 MiB of nodes held", 16 << 20, pushed(200, lits(40)), true, 64},
 		{"toString making 40 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(200, lits(40)), true, 64},
 		{"toString making 100 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(200, lits(100)), true, 64},
+		// Calls of mixed sizes: a cheap call's read set the next window
+		// to 16 objects, and nothing collected ahead of the big calls in
+		// it, so alternating none and four pushed arrays (7.9 MB) reached
+		// 4.33 times a 16 MiB budget, none and 40 literals 3.76 times,
+		// none and 100 literals 2.61 times a 32 MiB one, and arrays
+		// growing from none to three 1.96 times (#952 review r952x M1).
+		{"toString making none or four pushed arrays in turn, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(100, "0, 4", true, 0), true, 64},
+		{"toString making none or 40 literals in turn, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(100, "0, 40", false, 0), true, 64},
+		{"toString making none or 100 literals in turn, 32 MiB, 64 MiB of nodes held", 32 << 20, mixed(100, "0, 100", false, 0), true, 64},
+		{"toString making one more pushed array every 50 calls, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(200, "", true, 20), true, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No call Timeout: a row takes 8 to 20 s under load, and one
@@ -606,7 +630,11 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 				// ceiling, the heap is other work's: Junk measures from 0
 				// again and collects at most a fifth of the time, and past
 				// the ceiling 5 ms after its last collection at most. It
-				// forced 26 with one keeping (196 to 226 ms a join; 16 to 18,
+				// forced 26 to 29 with one keeping (211 to 243 ms a join;
+				// 26 to 37 and 223 to 522 ms when a big next call's estimate
+				// wasn't forgotten on another collection, 35 to 54 when the
+				// join read the heap after every object, about 1,000 when
+				// that estimate was the join's largest, #952 round 26; 16 to 18,
 				// at 179 to 190 ms, when it waited as long past the ceiling,
 				// which let a join beside 400 MiB of small linked objects
 				// reach 7 times its budget; none, at 161 to 165 ms, when it

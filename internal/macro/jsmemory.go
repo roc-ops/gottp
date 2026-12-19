@@ -30,7 +30,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk, jwin) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk, jwin, clock, jq) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -755,37 +755,65 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// gave 'x'.repeat(10) made about 3 KB an item and peaked 1.56 times
 	// a 64 MiB budget (#952 review r952q M2). So once a join converts an
 	// object, the heap's allocations (allocs: Go's, the process's) are
-	// read every jmeas objects, and what was allocated past what the
+	// read as below, and what was allocated past what the
 	// prelude counted (spent + gacc) goes to the Meter's Junk, which
 	// collects the heap sooner but never fails the parse: some of it may
 	// be other work's (#952 review r952r M1). It isn't capped: a toString
 	// that makes one big value it drops (a 1000-element literal) makes
 	// KBs a call that only this measure sees (#952 review r952s M1). jd
 	// is how deep joins are; mA is -1 until the outermost converts an
-	// object. The first window reads after every object; then the
-	// objects between reads (jmeas, at most 16) are as many as keep the
-	// last window's garbage an object, times them, under jwin, a 64th of
-	// the budget (no budget: never under 16). Read every 16 objects, a
-	// toString making 1.6 MB of literals a call let 25 MiB pass between
-	// reads, and reached 1.22 times a 64 MiB budget beside a held heap
-	// (#952 review r952v M2); it is now read every object.
-	var jd = 0, mA = -1, mS = 0, mK = 0, jmeas = 1;
+	// object. The heap is read after an object once jq ns (clock) have
+	// passed since the last read, the time in which a join makes at most
+	// a 64th of the budget at jsJunkRate, and at least every 16 objects.
+	// Read every 16 objects, a toString making 1.6 MB of literals a call
+	// let 25 MiB pass between reads, and reached 1.22 times a 64 MiB
+	// budget beside a held heap (#952 review r952v M2); with the reads
+	// spaced by the last window's garbage, one cheap read spaced them
+	// out again and calls alternating none and four pushed arrays
+	// reached 4.33 times a 16 MiB budget (#952 review r952x M1). The
+	// next call's garbage is taken as the most any window made over the
+	// last 256 reads (mR: 16 blocks of 16 reads, mB the block being
+	// read), not the last window's; over the whole join, a join beside
+	// other work that once saw a big window collected before every call
+	// (about 1,000 forced collections, against 40 allowed, in
+	// TestParseAllocJoinOtherWork). Junk is called once the garbage read
+	// since its last call (mU) is a 64th of jwin, or the next call's
+	// is more than twice jwin, so that it can collect ahead of it. A
+	// collection with such a next is a guess (mQ) that a window of at
+	// least half of it comes next; one that collects again first was
+	// other work's garbage, or the join's own read while it waited to
+	// run: that next is forgotten (mR emptied), and until the guess is
+	// met or forgotten Junk is given no next. Without that, a join
+	// beside three goroutines making garbage nonstop, at 16 MiB and
+	// GOMAXPROCS=2, saw one 15 MiB window and collected after nearly
+	// every read for the next 256 (12,000 collections; it didn't finish
+	// in 5 minutes, against 7 s before); with it, 11 s.
+	var jd = 0, mA = -1, mS = 0, mU = 0, mB = 0, mN = 0, mI = 0, mR = [], mX = 0, mT = 0, mK = 0, mQ = 0;
 	function meas() {
-		var a = allocs(), s = spent + gacc, u;
+		var tn = clock();
+		if (mA >= 0 && tn - mT < jq && ++mK < 16) return;
+		var a = allocs(), s = spent + gacc, u, nx;
+		mK = 0; mT = tn;
 		if (mA >= 0) {
 			u = a - mA - (s - mS);
-			jmeas = u * 16 > jwin * mK ? mmax(1, trunc(jwin * mK / u)) : 16;
-			// The second figure is the garbage the next window should
-			// make, at the last window's rate: when it is one call's
-			// (more than jwin), Junk collects ahead of the call, since
-			// no read can split it (#952 review r952w M1). A window
-			// starts after a collection Junk made: what other work
-			// allocated while it ran is no call's garbage, and counted
-			// as the next window's it made a join beside a goroutine
-			// making garbage collect before every object.
-			if (u > 0 && junk(est(u), est(u * jmeas / mK))) a = allocs();
+			if (u > 0) mU += u;
+			if (u > mB) mB = u;
+			if (u * 2 >= mQ) mQ = 0;
+			if (++mN === 16) {
+				mR[mI] = mB; mI = (mI + 1) & 15; mB = 0; mN = 0; mX = 0;
+				for (var i = 0; i < mR.length; i++) if (mR[i] > mX) mX = mR[i];
+			}
+			nx = mmax(mX, mB);
+			if (mU * 64 >= jwin || nx > jwin * 2) {
+				if (junk(est(mmax(mU, 1)), mQ > 0 ? 0 : est(nx))) {
+					a = allocs(); mT = clock();
+					if (mQ > 0) { mR = []; mB = 0; mX = 0; mN = 0; mQ = 0; }
+					else if (nx > jwin * 2) mQ = nx;
+				}
+				mU = 0;
+			}
 		}
-		mA = a; mS = s; mK = 0;
+		mA = a; mS = s;
 	}
 	function joinItems(o, l, sep, conv, what) {
 		var cr = -1, ch = 0, s0, chunks, parts, n, nc = 0, seen, w, w0, c = 0, cg = 0, sym = conv === Str;
@@ -875,7 +903,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				apply(arrForEach, o, [function (v, k) {
 					if (k !== last + 1) holes(k - last - 1);
 					last = k;
-					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (++mK >= jmeas || mA < 0) meas(); }
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); meas(); }
 					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
@@ -888,7 +916,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				cr = enter(1);
 				for (i = 0; i < l; i++) {
 					var v = o[i];
-					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); if (++mK >= jmeas || mA < 0) meas(); }
+					if (typeof v === "object" ? v !== null : typeof v === "function") { c++; grow(); meas(); }
 					t = v == null ? "" : sym && typeof v === "symbol" ? noSym() : conv(v);
 					parts[parts.length] = t;
 					n += t.length + sl;
@@ -904,7 +932,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			back(r, spent - s0, what, built);
 			return r;
 		} finally {
-			if (--jd === 0) mA = -1;
+			if (--jd === 0) { mA = -1; mK = 0; mQ = 0; mU = 0; mB = 0; mN = 0; mI = 0; mR = []; mX = 0; }
 			unhold(ch);
 			if (cr >= 0) leave(cr);
 		}
@@ -1725,6 +1753,12 @@ var (
 	jsMemErr  error
 )
 
+// jsJunkRate is the most garbage, in bytes a second, a join's items'
+// conversions are taken to make (see meas in jsMemPrelude): about ten
+// times the fastest measured, a toString making and dropping an array
+// literal, at 1.6 GiB/s on an Apple M4 Pro.
+const jsJunkRate = 16 << 30
+
 // jsMemoryChecks wraps vm's built-ins for m (see jsMemPrelude): a
 // built-in over the limit throws, and interrupts vm so that a try can't
 // catch it. Its limits are the Sandbox's (jsMemChecks).
@@ -1848,6 +1882,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	if budget <= 0 {
 		budget = math.MaxInt64
 	}
+	t0, jq := time.Now(), float64(budget/64)/jsJunkRate*1e9
 	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(textWidth(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsonCostUpTo(call.Argument(0), budget)) }),
@@ -1938,7 +1973,12 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		// junk: garbage measured (see meas), which never fails the parse.
 		vm.ToValue(func(n, next float64) bool {
 			return n >= 1 && n < 1<<62 && m.Junk(int64(n), int64(min(max(next, 0), 1<<62)))
-		}), vm.ToValue(float64(budget/64)))
+		}), vm.ToValue(float64(budget/64)),
+		// clock: ns since the VM's checks began; jq: the ns in which a
+		// join makes at most a 64th of the budget at jsJunkRate.
+		vm.ToValue(func(goja.FunctionCall) goja.Value {
+			return vm.ToValue(float64(time.Since(t0)))
+		}), vm.ToValue(jq))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
 			// The joins stop it as they start or end a level; a macro's
