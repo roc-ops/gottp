@@ -683,6 +683,7 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 			}
 			defer func() { close(stop); wg.Wait() }()
 			time.Sleep(100 * time.Millisecond)
+			first := int64(-1)
 			for r := 0; r < 3; r++ {
 				start, forced0 := time.Now(), forcedGCs()
 				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, limits)
@@ -716,8 +717,23 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 				// time, with no wait, 750 at 1.4 s when it collected at once
 				// past the ceiling, and 65 to 77 with three when all was
 				// counted.
-				if forced > 40 {
-					t.Errorf("join %d forced %d collections, want at most 40", r, forced)
+				//
+				// The cap is 100, not the 26 to 38 an idle machine sees: the
+				// held wait is timed, so on a loaded machine (another job's
+				// load average of 20 or more) a slower join passes more of
+				// those waits, and one keep-case run forced 61, 72 and 41
+				// (#952 round 28). What the cap guards is a feedback loop,
+				// where each collection makes the next one sooner: those
+				// forced 750 to 10,637 (round 25), far past 100. A loop also
+				// compounds from join to join, so a later join may not force
+				// more than twice the first and 40 more.
+				if forced > 100 {
+					t.Errorf("join %d forced %d collections, want at most 100", r, forced)
+				}
+				if first < 0 {
+					first = int64(forced)
+				} else if int64(forced) > 2*first+40 {
+					t.Errorf("join %d forced %d collections, more than twice join 0's %d and 40: a runaway", r, forced, first)
 				}
 			}
 			runtime.KeepAlive(kept)
