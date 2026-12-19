@@ -358,6 +358,19 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		}
 		return fmt.Sprintf("var seq = [%s]; function mk(r) { return {toString: function () { for (var k = 0; k < r; k++) { var t = %s; } return ''; }}; } var a = []; for (var i = 0; i < %d; i++) a.push(mk(%s)); data.n = a.join('').length;", seq, t, n, r)
 	}
+	// every: seq of p entries, big then small p-1 times.
+	every := func(p, big, small int) string {
+		seq := []string{fmt.Sprint(big)}
+		for range p - 1 {
+			seq = append(seq, fmt.Sprint(small))
+		}
+		return strings.Join(seq, ", ")
+	}
+	// pushEvery: object i's toString pushes four 10,000-element arrays
+	// every 20th call and one of 6,000 otherwise.
+	pushEvery := func(n int) string {
+		return fmt.Sprintf("function mk(i) { return {toString: function () { var r = i %% 20 === 0 ? 4 : 1, m = i %% 20 === 0 ? 10000 : 6000; for (var k = 0; k < r; k++) { var t = []; for (var j = 0; j <= m; j++) t.push(0); } return ''; }}; } var a = []; for (var i = 0; i < %d; i++) a.push(mk(i)); data.n = a.join('').length;", n)
+	}
 	for _, tc := range []struct {
 		name   string
 		budget int64
@@ -419,6 +432,15 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"toString making none or 40 literals in turn, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(100, "0, 40", false, 0), true, 64},
 		{"toString making none or 100 literals in turn, 32 MiB, 64 MiB of nodes held", 32 << 20, mixed(100, "0, 100", false, 0), true, 64},
 		{"toString making one more pushed array every 50 calls, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(200, "", true, 20), true, 64},
+		// A big call every so many calls: once a collection ahead of one
+		// was a guess not yet met, no further call was collected for, so
+		// the cheap calls between filled the count to the ceiling and the
+		// next big call landed on top: 40 literals every 50th call and two
+		// otherwise reached 1.47 times a 16 MiB budget, four pushed arrays
+		// every 20th call and one of 6,000 otherwise 1.55 times (#952
+		// review r952y M1).
+		{"toString making 40 literals every 50th call and two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, every(50, 40, 2), false, 0), true, 64},
+		{"toString making four pushed arrays every 20th call and a smaller one otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, pushEvery(400), true, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No call Timeout: a row takes 8 to 20 s under load, and one
@@ -470,6 +492,43 @@ func TestParseAllocJoinNoWorseThanACall(t *testing.T) {
 	runtime.KeepAlive(other)
 	if max := grew[0] + budget/4; grew[1] > max {
 		t.Errorf("a join of 200 grew the heap by %d MiB, past one call's %d MiB and a quarter of the budget", grew[1]>>20, grew[0]>>20)
+	}
+}
+
+// TestParseAllocJoinFirstBigCall: the next call's garbage is estimated
+// from the calls measured recently, so a call much bigger than any of
+// them isn't collected for: the cheap calls before it fill the count to
+// the ceiling and it lands on top. That is a documented limit (#952
+// review r952y S3, accepted for v0.5.6): 40 10,000-element literals
+// every 300th call and one otherwise peaked 1.43 times a 16 MiB budget
+// beside 64 MiB of nodes in 300 calls and 1.55 times in 1,200, 0.46 to
+// 0.58 of the budget past what one such call makes alone. This pins
+// that: the join may pass one big call alone by three quarters of the
+// budget, no more. Uniform calls are TestParseAllocJoinNoWorseThanACall.
+func TestParseAllocJoinFirstBigCall(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 16 << 20
+	lit := "[" + strings.Repeat("0, ", 9999) + "0]"
+	// Object i makes 40 literals when (i+off) % 300 is 299, else one.
+	body := func(n, off int) string {
+		return fmt.Sprintf("function mk(i) { return {toString: function () { var r = (i + %d) %% 300 === 299 ? 40 : 1; for (var k = 0; k < r; k++) { var t = %s; } return ''; }}; } var a = []; for (var i = 0; i < %d; i++) a.push(mk(i)); data.n = a.join('').length;", off, lit, n)
+	}
+	limit := &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
+	other := holdHeap("nodes", 64)
+	var grew [2]int64
+	for i, c := range []struct{ n, off int }{{1, 299}, {1200, 0}} {
+		g, _, err := parseHeaps(t, jsMacro(body(c.n, c.off)), limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grew[i] = g
+		t.Logf("%d objects: the heap grew by %d MiB (%.2f times the budget)", c.n, g>>20, float64(g)/budget)
+	}
+	runtime.KeepAlive(other)
+	if max := grew[0] + budget*3/4; grew[1] > max {
+		t.Errorf("a join of 1,200 grew the heap by %d MiB, past one big call's %d MiB and three quarters of the budget", grew[1]>>20, grew[0]>>20)
 	}
 }
 

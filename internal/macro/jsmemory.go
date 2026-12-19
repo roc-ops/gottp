@@ -782,13 +782,22 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// collection with such a next is a guess (mQ) that a window of at
 	// least half of it comes next; one that collects again first was
 	// other work's garbage, or the join's own read while it waited to
-	// run: that next is forgotten (mR emptied), and until the guess is
-	// met or forgotten Junk is given no next. Without that, a join
+	// run: that next is forgotten (mR emptied). Without that, a join
 	// beside three goroutines making garbage nonstop, at 16 MiB and
 	// GOMAXPROCS=2, saw one 15 MiB window and collected after nearly
 	// every read for the next 256 (12,000 collections; it didn't finish
-	// in 5 minutes, against 7 s before); with it, 11 s.
-	var jd = 0, mA = -1, mS = 0, mU = 0, mB = 0, mN = 0, mI = 0, mR = [], mX = 0, mT = 0, mK = 0, mQ = 0;
+	// in 5 minutes, against 7 s before). For the 16 reads after a guess
+	// (mP counts them) Junk is given no next, so a window of other
+	// work's garbage costs one collection, not two at once (740 to 830
+	// collections in three such joins given next throughout, 490 to 790
+	// with this); after them it is given next again, since a big call
+	// that comes back every so many calls is just as unmet in between:
+	// given no next until the guess was met, the cheap calls between
+	// filled the count to the ceiling and the next big call landed on
+	// top (40 literals every 50th call and two otherwise, 1.47 times a
+	// 16 MiB budget; four pushed arrays every 20th call, 1.55 times;
+	// #952 review r952y M1).
+	var jd = 0, mA = -1, mS = 0, mU = 0, mB = 0, mN = 0, mI = 0, mR = [], mX = 0, mT = 0, mK = 0, mQ = 0, mP = 0;
 	function meas() {
 		var tn = clock();
 		if (mA >= 0 && tn - mT < jq && ++mK < 16) return;
@@ -799,16 +808,17 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			if (u > 0) mU += u;
 			if (u > mB) mB = u;
 			if (u * 2 >= mQ) mQ = 0;
+			if (mQ > 0) mP++;
 			if (++mN === 16) {
 				mR[mI] = mB; mI = (mI + 1) & 15; mB = 0; mN = 0; mX = 0;
 				for (var i = 0; i < mR.length; i++) if (mR[i] > mX) mX = mR[i];
 			}
 			nx = mmax(mX, mB);
 			if (mU * 64 >= jwin || nx > jwin * 2) {
-				if (junk(est(mmax(mU, 1)), mQ > 0 ? 0 : est(nx))) {
+				if (junk(est(mmax(mU, 1)), mQ > 0 && mP < 16 ? 0 : est(nx))) {
 					a = allocs(); mT = clock();
 					if (mQ > 0) { mR = []; mB = 0; mX = 0; mN = 0; mQ = 0; }
-					else if (nx > jwin * 2) mQ = nx;
+					else if (nx > jwin * 2) { mQ = nx; mP = 0; }
 				}
 				mU = 0;
 			}
@@ -932,7 +942,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			back(r, spent - s0, what, built);
 			return r;
 		} finally {
-			if (--jd === 0) { mA = -1; mK = 0; mQ = 0; mU = 0; mB = 0; mN = 0; mI = 0; mR = []; mX = 0; }
+			if (--jd === 0) { mA = -1; mK = 0; mQ = 0; mP = 0; mU = 0; mB = 0; mN = 0; mI = 0; mR = []; mX = 0; }
 			unhold(ch);
 			if (cr >= 0) leave(cr);
 		}
@@ -1756,7 +1766,12 @@ var (
 // jsJunkRate is the most garbage, in bytes a second, a join's items'
 // conversions are taken to make (see meas in jsMemPrelude): about ten
 // times the fastest measured, a toString making and dropping an array
-// literal, at 1.6 GiB/s on an Apple M4 Pro.
+// literal, at 1.6 GiB/s on an Apple M4 Pro. The heap is still read at
+// least every 16 objects, so on a machine faster than this a window
+// holds at most 16 calls' garbage more, and the estimate of the next
+// call is the most a window made; on a slower one it only costs reads.
+// Other work's garbage read in a window makes the join collect more
+// often, never count less.
 const jsJunkRate = 16 << 30
 
 // jsMemoryChecks wraps vm's built-ins for m (see jsMemPrelude): a

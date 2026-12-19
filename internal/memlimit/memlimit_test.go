@@ -449,6 +449,10 @@ func TestMeterJunkAhead(t *testing.T) {
 	}{
 		{"a call's garbage past the ceiling", budget / 2, budget, false, true},
 		{"a call's garbage past the ceiling, within junkWait", budget / 2, budget, true, true},
+		// Less than a 16th measured since the last collection: the next
+		// call takes the count past the ceiling by that much at most, so
+		// it isn't collected for again (#952 review r952y M1).
+		{"a call's garbage past the ceiling, a 32nd since the last collection", budget / 32, budget, false, false},
 		{"a call's garbage into the last 16th", budget / 2, budget / 2, true, true},
 		{"a call's garbage, the count past the ceiling, within junkWait", budget + 1, budget / 8, true, true},
 		{"a call's garbage short of the last 16th", budget / 4, budget / 2, true, false},

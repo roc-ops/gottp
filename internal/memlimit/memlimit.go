@@ -41,9 +41,10 @@
 //     calls the caller measured recently) would take the count into
 //     the last 16th below the ceiling, since nothing can measure within
 //     a call, held or not and without waiting either the fifth or the
-//     5 ms; a call that alone makes more than the budget still passes
-//     it, and a call bigger than any measured before it passes the
-//     ceiling by as much as it passes the estimate. How far a join passes the budget
+//     5 ms, once more than a 16th has been measured since its last
+//     collection; a call that alone makes more than the budget still
+//     passes it, and a call bigger than any measured recently passes
+//     the ceiling by as much as it passes the estimate. How far a join passes the budget
 //     within the bound depends on the machine's speed; whether it stays
 //     within it doesn't.
 //   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
@@ -167,17 +168,19 @@ const Small = 1 << 16
 // Meter is one parse's memory limits; see the package comment. Its
 // methods are safe for concurrent use, and a nil Meter limits nothing.
 type Meter struct {
-	alloc  int64         // ParseAlloc; 0 for none
-	used   atomic.Int64  // what Check has counted against alloc
-	floor  atomic.Int64  // used as the last rebase left it; 0 for none
-	live   atomic.Int64  // the live heap the last rebase found; 0 for none
-	churn  atomic.Bool   // the last rebase found the live heap no bigger
-	junk   atomic.Int64  // garbage Junk has measured since the last collection
-	junkGC atomic.Uint64 // the runtime's count of collections at Junk's last call
-	junkNo atomic.Bool   // Junk's last collection found the live heap past the budget
-	junkAt atomic.Int64  // when a held Junk may next collect (UnixNano)
-	junkBy atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
-	junkTo atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
+	alloc   int64         // ParseAlloc; 0 for none
+	used    atomic.Int64  // what Check has counted against alloc
+	floor   atomic.Int64  // used as the last rebase left it; 0 for none
+	live    atomic.Int64  // the live heap the last rebase found; 0 for none
+	churn   atomic.Bool   // the last rebase found the live heap no bigger
+	junk    atomic.Int64  // garbage Junk has measured since the last collection
+	junkGC  atomic.Uint64 // the runtime's count of collections at Junk's last call
+	junkNo  atomic.Bool   // Junk's last collection found the live heap past the budget
+	junkAt  atomic.Int64  // when a held Junk may next collect (UnixNano)
+	junkBy  atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
+	junkTo  atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
+	junkAll atomic.Int64  // all the garbage Junk has been given
+	junkSet atomic.Int64  // junkAll at Junk's last collection
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -557,10 +560,20 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // TestParseAllocJoinOtherWork, against 30. The caller measures again
 // from after a collection Junk made, which it reports. A join of big
 // calls collects before each (200 forced collections for 200 calls of
-// 16 MB). A call bigger than any before it takes the heap past the
-// ceiling by as much as it passes the estimate, and a call whose
-// garbage alone passes the budget still takes the heap past it, by as
-// much as that call does by itself.
+// 16 MB). Nor does Junk collect ahead until more than a 16th has been
+// measured since its last collection: until then the count is within a
+// 16th of where that collection left it, so a call that alone fits
+// below the ceiling takes the heap past it by a 16th at most, and a
+// join beside work making garbage nonstop, given one next that was
+// that work's, collected twice for it, once at once: 3 joins at 16
+// MiB given next throughout made 740 to 830 collections, against 450
+// to 650 without next, and 490 to 790 with this rule and the
+// caller withholding next for 16 reads after a collection made for
+// it (#952 review r952y M1; the range is mostly the machine's load).
+// A call bigger than any measured recently takes the heap past the
+// ceiling by as much as it passes the estimate (a documented limit),
+// and a call whose garbage alone passes the budget still takes the
+// heap past it, by as much as that call does by itself.
 func (m *Meter) Junk(n, next int64) (collected bool) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return false
@@ -581,11 +594,13 @@ func (m *Meter) Junk(n, next int64) (collected bool) {
 	// at most (#952 reviews r952u M1, r952v M1).
 	held := m.junkNo.Load()
 	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
+	all := m.junkAll.Add(n)
 	// One call's garbage, more than the 16th below the ceiling covers,
 	// no measure can split: when it would take the count within that
-	// 16th the heap is collected before the call, held or not (#952
-	// reviews r952w M1, r952x M1).
-	ahead := next > m.alloc/16 && t+next > ceil-m.alloc/16
+	// 16th the heap is collected before the call, held or not, once
+	// more than a 16th has been measured since the last collection
+	// (#952 reviews r952w M1, r952x M1, r952y M1).
+	ahead := next > m.alloc/16 && t+next > ceil-m.alloc/16 && all-m.junkSet.Load() > m.alloc/16
 	if t <= ceil-m.alloc/16 && !ahead {
 		return false
 	}
@@ -621,6 +636,7 @@ func (m *Meter) Junk(n, next int64) (collected bool) {
 		}
 	}
 	m.junkFrom(live, true)
+	m.junkSet.Store(all)
 	return true
 }
 
