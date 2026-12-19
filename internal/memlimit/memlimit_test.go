@@ -1,0 +1,738 @@
+package memlimit
+
+import (
+	"errors"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/roc-ops/gottp/internal/sandbox"
+)
+
+var keep [][]byte
+
+// A heap that grows past the limit with live data fails the meter.
+func TestMeterLiveGrowth(t *testing.T) {
+	runtime.GC()
+	done := make(chan error, 1)
+	m := Start(0, 8<<20, func(err error) { done <- err })
+	defer m.Stop()
+	keep = nil
+	for i := 0; i < 64; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLimit) || !errors.Is(err, sandbox.ErrDisallowed) {
+			t.Fatalf("err = %v, want ErrLimit and ErrDisallowed", err)
+		}
+		if !strings.Contains(err.Error(), "8 MiB") {
+			t.Errorf("err = %q, want the limit", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no error from 64 MiB of live data under an 8 MiB limit")
+	}
+	if m.Err() == nil {
+		t.Error("Err() = nil after the meter fired")
+	}
+	keep = nil
+}
+
+// What was live at the last collection but is garbage when the Meter
+// starts is not part of its base: the live heap the last collection
+// found is out of date, and a parse that keeps more than the limit
+// fails though the heap never grows past what it was.
+func TestMeterStaleLive(t *testing.T) {
+	keep = nil
+	for i := 0; i < 96; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	runtime.GC() // finds the 96 MiB live
+	keep = nil   // garbage now, which that live count still has
+	done := make(chan error, 1)
+	m := Start(0, 16<<20, func(err error) { done <- err })
+	defer m.Stop()
+	for i := 0; i < 64; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLimit) {
+			t.Fatalf("err = %v, want ErrLimit", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no error from 64 MiB kept under a 16 MiB limit after 96 MiB became garbage")
+	}
+	keep = nil
+}
+
+// A heap that settles over the limit fails the meter, though a
+// collection that ran while it grew could not tell: what was allocated
+// while it marked (another goroutine's garbage, made fast) left what it
+// surely found live under the limit, and the parse then stopped growing,
+// so the heap never again passed the trigger that collection set (#952
+// round 17: CI's TestMeterStaleLive and TestMeterLiveGrowth under -race).
+func TestMeterSettlesOver(t *testing.T) {
+	runtime.GC()
+	var calls atomic.Int32
+	collectNow = func() collection {
+		c := collect()
+		if calls.Add(1) == 1 {
+			c.lower = 0 // all it marked was allocated while it marked
+		}
+		return c
+	}
+	defer func() { collectNow = collect }()
+	done := make(chan error, 1)
+	m := Start(0, 16<<20, func(err error) { done <- err })
+	defer m.Stop()
+	m.mu.Lock() // no tick while the heap grows; the next one sees it all
+	keep = nil
+	for i := 0; i < 48; i++ {
+		keep = append(keep, make([]byte, 1<<20))
+	}
+	m.mu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLimit) {
+			t.Fatalf("err = %v, want ErrLimit", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no error from 48 MiB kept under a 16 MiB limit once it stopped growing (%d collections)", calls.Load())
+	}
+	keep = nil
+}
+
+// Garbage alone doesn't fail the meter.
+func TestMeterGarbage(t *testing.T) {
+	runtime.GC()
+	m := Start(0, 8<<20, func(err error) { t.Errorf("onExceed(%v) for garbage", err) })
+	defer m.Stop()
+	deadline := time.Now().Add(200 * time.Millisecond)
+	var sink []byte
+	for time.Now().Before(deadline) {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+	}
+	_ = sink
+	if err := m.Poll(); err != nil {
+		t.Fatalf("Poll() = %v for garbage", err)
+	}
+}
+
+func what(s string) func() string { return func() string { return s } }
+
+// Check against a ParseMemory compares with the heap as it is.
+func TestMeterCheck(t *testing.T) {
+	m := Start(0, 1<<20, func(error) {})
+	defer m.Stop()
+	if err := m.Check(1000, what("small")); err != nil {
+		t.Fatalf("Check(1000) = %v", err)
+	}
+	err := m.Check(2<<20, what(`"a" * 2097152 would make 2 MiB`))
+	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "would make 2 MiB") || !strings.Contains(err.Error(), "ParseMemory") {
+		t.Fatalf("Check(2 MiB) = %v", err)
+	}
+	var nilMeter *Meter
+	if err := nilMeter.Check(1<<40, what("x")); err != nil || nilMeter.Err() != nil || nilMeter.Poll() != nil {
+		t.Fatal("a nil Meter limits something")
+	}
+	nilMeter.Stop()
+	if Start(0, 0, nil) != nil || Start(-1, -1, nil) != nil {
+		t.Fatal("Start with no limit is not nil")
+	}
+}
+
+// Check against a ParseMemory sees a value made and kept since the last
+// tick: it reads the heap now.
+func TestMeterCheckCurrentHeap(t *testing.T) {
+	runtime.GC()
+	m := Start(0, 32<<20, func(error) {})
+	defer m.Stop()
+	m.Pause() // no tick: only Check reads the heap
+	m.Resume()
+	keep = [][]byte{make([]byte, 24<<20)}
+	if err := m.Check(16<<20, what("16 MiB more")); !errors.Is(err, ErrLimit) {
+		t.Fatalf("Check(16 MiB) with 24 MiB kept under 32 MiB = %v", err)
+	}
+	keep = nil
+	runtime.GC()
+	if err := m.Check(16<<20, what("16 MiB more")); err != nil {
+		t.Fatalf("Check(16 MiB) after the 24 MiB is freed = %v", err)
+	}
+}
+
+// The ParseAlloc budget counts what Check is asked for, of this Meter
+// alone, with no watcher; values the parse holds fail it once they are
+// more than the budget.
+func TestMeterAlloc(t *testing.T) {
+	m := Start(64<<20, 0, nil)
+	defer m.Stop()
+	if m.done != nil {
+		t.Fatal("a ParseAlloc-only Meter watches the heap")
+	}
+	other := Start(64<<20, 0, nil) // another parse's
+	var held [][]byte
+	for i := 0; i < 3; i++ {
+		if err := m.Check(20<<20, what("20 MiB")); err != nil {
+			t.Fatalf("Check %d of 20 MiB = %v", i, err)
+		}
+		held = append(held, make([]byte, 20<<20))
+	}
+	err := m.Check(20<<20, what("the fourth 20 MiB"))
+	if !errors.Is(err, ErrLimit) || !errors.Is(err, sandbox.ErrDisallowed) || !strings.Contains(err.Error(), "the fourth 20 MiB") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+		t.Fatalf("fourth Check = %v", err)
+	}
+	if err := m.Check(Small-1, what("small")); err != nil {
+		t.Fatalf("a small value counts: %v", err)
+	}
+	if err := other.Check(20<<20, what("20 MiB")); err != nil {
+		t.Fatalf("another parse's Meter counts this one's: %v", err)
+	}
+	if err := m.Check(100<<10, what("100 KiB")); err != nil {
+		t.Fatalf("Check(100 KiB) with 4 MiB left = %v", err)
+	}
+	runtime.KeepAlive(held)
+}
+
+// When the count would go over the budget but the values counted have
+// been freed (s = s + line in a loop), the count starts again from the
+// live heap, and the parse goes on.
+func TestMeterRebase(t *testing.T) {
+	m := Start(64<<20, 0, nil)
+	defer m.Stop()
+	var sink []byte
+	for i := 0; i < 20; i++ {
+		if err := m.Check(20<<20, what("20 MiB")); err != nil {
+			t.Fatalf("Check %d of 20 MiB, none kept = %v", i, err)
+		}
+		sink = make([]byte, 20<<20)
+		sink[0] = 1
+	}
+	_ = sink
+	if err := m.Check(65<<20, what("65 MiB")); err == nil {
+		t.Fatal("a value over the whole budget fits")
+	}
+}
+
+// Junk never fails a parse, and doesn't count toward a failure: with
+// other work holding more than the budget, the garbage measured
+// collects nothing (collecting can't help), and the parse's own small
+// values still fit (#952 reviews r952r M1, r952s M1). When the heap
+// passes the ceiling with garbage and the live heap fits, it collects
+// and starts the count from there, as a rebase does.
+func TestMeterJunk(t *testing.T) {
+	const budget = 16 << 20
+	other := make([][]byte, 2*budget>>20)
+	for i := range other {
+		other[i] = make([]byte, 1<<20)
+	}
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	cycles := gcCycles()
+	for i := 0; i < 200; i++ {
+		m.Junk(1<<20, 0)
+	}
+	// A held Junk collects once what it measured since the hold began
+	// passes the ceiling (at most junkPast after its last collection),
+	// and no sooner: these calls take far less than a collection, so
+	// the wait keeps it from collecting in the last 16th below the
+	// ceiling.
+	if got := gcCycles() - cycles; got > 200/(budget>>20)+2 {
+		t.Errorf("200 MiB of garbage measured beside other work holding twice the budget collected %d times, want at most %d (one a budget of it)", got, 200/(budget>>20)+2)
+	}
+	if used := m.Counted(); used != 0 {
+		t.Errorf("counted %d bytes, want 0: measured garbage counts toward no failure", used)
+	}
+	if err := m.Check(Small, what("64 KiB")); err != nil {
+		t.Fatalf("a small value of the parse's own: %v", err)
+	}
+	if err := m.Err(); err != nil {
+		t.Fatal(err)
+	}
+	m.Stop()
+	runtime.KeepAlive(other)
+	other = nil
+	runtime.GC()
+
+	// Garbage counted, then garbage measured, with the runtime not
+	// collecting: once the heap passes the ceiling, the collection finds
+	// it nearly empty, and the count starts from it.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	m = Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(budget-Small, what("fill")); err != nil {
+		t.Fatal(err)
+	}
+	cycles = gcCycles()
+	var sink []byte
+	for i := 0; i < 2*budget>>20; i++ {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+		m.Junk(1<<20, 0)
+	}
+	_ = sink
+	if gcCycles() == cycles {
+		t.Error("twice the budget of garbage measured collected nothing")
+	}
+	if used := m.Counted(); used > budget/2 {
+		t.Errorf("counted %d MiB after a collection of garbage, want the live heap", used>>20)
+	}
+	m.Stop()
+
+	// Other work holding twice the budget, the runtime not collecting:
+	// Junk still collects the parse's garbage each time about a budget
+	// of it is measured, so it doesn't grow with what other work holds
+	// (#952 review r952t M-b).
+	other = make([][]byte, 2*budget>>20)
+	for i := range other {
+		other[i] = make([]byte, 1<<20)
+	}
+	m = Start(budget, 0, nil)
+	cycles = gcCycles()
+	for i := 0; i < 4*budget>>20; i++ {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+		m.Junk(1<<20, 0)
+		time.Sleep(time.Millisecond)
+	}
+	if got := gcCycles() - cycles; got < 3 {
+		t.Errorf("four budgets of garbage measured beside other work holding twice the budget collected %d times, want at least 3", got)
+	}
+	if used := m.Counted(); used != 0 {
+		t.Errorf("counted %d bytes, want 0", used)
+	}
+	m.Stop()
+	runtime.KeepAlive(other)
+	other = nil
+
+	// Other work holding just under the budget: a held collection
+	// doesn't rebase the count on what other work holds, which would
+	// end the hold and collect every few MiB of garbage (12 collections
+	// here where 4 do; 68 where 16 do beside 60 MiB held at a 64 MiB
+	// budget).
+	runtime.GC()
+	_, base := heap()
+	other = make([][]byte, (budget*15/16-int64(base))>>20)
+	for i := range other {
+		other[i] = make([]byte, 1<<20)
+	}
+	runtime.GC()
+	m = Start(budget, 0, nil)
+	cycles = gcCycles()
+	for i := 0; i < 4*budget>>20; i++ {
+		sink = make([]byte, 1<<20)
+		sink[0] = 1
+		m.Junk(1<<20, 0)
+		time.Sleep(time.Millisecond)
+	}
+	if got := gcCycles() - cycles; got > 8 {
+		t.Errorf("four budgets of garbage measured beside other work holding nearly the budget collected %d times, want at most 8 (one a budget of it)", got)
+	}
+	runtime.KeepAlive(other)
+}
+
+// A hold's bound doesn't wait on how long its collections take (#952
+// review r952u M1: beside a pointer-dense heap, one took 20-120 ms, and
+// waiting four times that let a join reach 1.7 to 7.1 times the
+// budget), and what the runtime's own collection marked while a join
+// made garbage counts as the join's garbage, not other work's (beside
+// 48 MiB of nodes at 64 MiB, it reached 1.16 times the budget).
+func TestMeterJunkHold(t *testing.T) {
+	const budget = 16 << 20
+	// Only the collections Junk forces: one the runtime ends between
+	// the setup below and Junk's call would start Junk from the real
+	// heap instead (it did under -race).
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+
+	// Entered from the runtime's own collection, nothing tells other
+	// work's heap from what was made while it marked: all is junk.
+	m.junkFrom(2*budget, false)
+	if !m.junkNo.Load() || m.junk.Load() != 2*budget {
+		t.Fatalf("held %v with junk %d MiB, want held with all 32 MiB", m.junkNo.Load(), m.junk.Load()>>20)
+	}
+	// A collection the caller waited for finds what other work holds.
+	m.junkFrom(2*budget, true)
+	if !m.junkNo.Load() || m.junk.Load() != 0 || m.junkBy.Load() != 2*budget {
+		t.Fatalf("held %v with junk %d, other work %d MiB, want held from 0 beside 32 MiB", m.junkNo.Load(), m.junk.Load(), m.junkBy.Load()>>20)
+	}
+	// The runtime's next collection: past that is junk.
+	m.junkFrom(2*budget+3<<20, false)
+	if !m.junkNo.Load() || m.junk.Load() != 3<<20 {
+		t.Fatalf("held %v with junk %d bytes, want 3 MiB", m.junkNo.Load(), m.junk.Load())
+	}
+	// Other work let go of most of it.
+	m.junkFrom(budget/4, false)
+	if m.junkNo.Load() || m.junkBy.Load() != -1 {
+		t.Fatalf("held %v beside %d, want no hold", m.junkNo.Load(), m.junkBy.Load())
+	}
+
+	// Held, waiting long past now: past the ceiling it still collects.
+	m.junkFrom(2*budget, true)
+	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+	m.junkGC.Store(gcCycles())
+	cycles := gcCycles()
+	m.Junk(budget-budget/32, 0)
+	if got := gcCycles() - cycles; got != 0 {
+		t.Errorf("held, within the ceiling, waiting: collected %d times, want 0", got)
+	}
+	m.junkFrom(2*budget, true)
+	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+	m.junkGC.Store(gcCycles())
+	cycles = gcCycles()
+	m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
+	m.Junk(budget+1, 0)
+	if got := gcCycles() - cycles; got != 0 {
+		t.Errorf("held past the ceiling, within junkPast of the last collection: collected %d times, want 0", got)
+	}
+	// Below a budget of 64 MiB the wait is shorter, in step with the
+	// budget: 1.25 ms at 16 MiB (#952 review
+	// r952v M1: 5 ms of a toString's garbage took a join beside a held
+	// heap to 1.44 times an 8 MiB budget).
+	for _, c := range []struct {
+		budget int64
+		want   time.Duration
+	}{{MinBudget, junkPast / 4}, {32 << 20, junkPast / 2}, {64 << 20, junkPast}, {128 << 20, junkPast}, {1 << 30, junkPast}} {
+		if got := (&Meter{alloc: c.budget}).junkWait(); got < c.want-time.Microsecond || got > c.want+time.Microsecond {
+			t.Errorf("junkWait at a %d MiB budget is %v, want %v", c.budget>>20, got, c.want)
+		}
+	}
+	m.junkFrom(2*budget, true)
+	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+	m.junkTo.Store(0)
+	m.junkGC.Store(gcCycles())
+	cycles = gcCycles()
+	// junkTo is junkWait after the collection ended, which is between
+	// these two times however long the runner takes (#952 review r952v
+	// N1: one read after the call could find it past).
+	before := time.Now().UnixNano()
+	m.Junk(budget+1, 0)
+	after := time.Now().UnixNano()
+	if got := gcCycles() - cycles; got == 0 {
+		t.Error("held past the ceiling, junkPast after the last collection: collected nothing")
+	}
+	if wait := int64(m.junkWait()); m.junkTo.Load() < before+wait || m.junkTo.Load() > after+wait {
+		t.Errorf("after a held collection junkTo is %v after the call began and %v after it ended, want junkWait (%v) after the collection", time.Duration(m.junkTo.Load()-before), time.Duration(m.junkTo.Load()-after), m.junkWait())
+	}
+}
+
+// TestMeterJunkAhead: a held Junk, waiting its fifth of the time or
+// junkWait after its last collection, collects all the same when what
+// the next measure would find (one call's garbage, more than a 16th of
+// the budget, which the 16th below the ceiling can't cover) would take
+// it within that 16th, since no measure can split that call (#952
+// review r952w M1: a join peaked at the ceiling plus a call's garbage,
+// 2.05 times a 16 MiB budget at 16 MB a call). Waiting junkWait for it
+// let a join whose calls made nothing and 7.9 MB in turn reach 4.33
+// times a 16 MiB budget (#952 review r952x M1). Next garbage of a 16th
+// or less changes nothing: a goroutine's 1 MiB values, measured as a
+// join's, collected ahead at every refill and made a join beside it
+// force 100 collections (TestParseAllocJoinOtherWork).
+func TestMeterJunkAhead(t *testing.T) {
+	const budget = 16 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	for _, c := range []struct {
+		name    string
+		n, next int64
+		recent  bool // within junkWait of the last collection
+		want    bool
+	}{
+		{"a call's garbage past the ceiling", budget / 2, budget, false, true},
+		{"a call's garbage past the ceiling, within junkWait", budget / 2, budget, true, true},
+		// Less than a 16th measured since the last collection: the next
+		// call takes the count past the ceiling by that much at most, so
+		// it isn't collected for again (#952 review r952y M1).
+		{"a call's garbage past the ceiling, a 32nd since the last collection", budget / 32, budget, false, false},
+		{"a call's garbage into the last 16th", budget / 2, budget / 2, true, true},
+		{"a call's garbage, the count past the ceiling, within junkWait", budget + 1, budget / 8, true, true},
+		{"a call's garbage short of the last 16th", budget / 4, budget / 2, true, false},
+		{"small next garbage", budget - budget/32, budget / 128, false, false},
+		{"next garbage of a 16th", budget - budget/32, budget / 16, false, false},
+		{"a call's garbage within the ceiling", budget / 32, budget / 32, false, false},
+	} {
+		m.junkFrom(2*budget, true)
+		m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+		m.junkTo.Store(0)
+		if c.recent {
+			m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
+		}
+		m.junkGC.Store(gcCycles())
+		cycles := gcCycles()
+		got := m.Junk(c.n, c.next)
+		if n := gcCycles() - cycles; (n > 0) != c.want || got != c.want {
+			t.Errorf("%s: held and waiting, collected %d times (Junk said %v), want a collection %v", c.name, n, got, c.want)
+		}
+	}
+	// The ceiling Junk counts toward is a junkReserve-th of the budget
+	// lower: a call's garbage that would take the count to within a
+	// 64th of the budget of the meter's last 16th is collected ahead of,
+	// one that stops a 64th short of the reserve isn't (#952 review
+	// r952z M2: calls just under a 16th passed an eighth over the
+	// budget by the parse's own growth).
+	for _, c := range []struct {
+		name string
+		gap  int64 // what the count and next stop short of the meter's last 16th
+		want bool
+	}{
+		{"a call's garbage into the reserve", budget / 64, true},
+		{"a call's garbage short of the reserve", budget/junkReserve + budget/64, false},
+	} {
+		m.junkFrom(2*budget, true)
+		m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+		m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
+		m.junkGC.Store(gcCycles())
+		const next = budget / 8
+		n := m.ceiling() - budget/16 - c.gap - next - m.used.Load()
+		cycles := gcCycles()
+		got := m.Junk(n, next)
+		if k := gcCycles() - cycles; (k > 0) != c.want || got != c.want {
+			t.Errorf("%s: collected %d times (Junk said %v), want a collection %v", c.name, k, got, c.want)
+		}
+	}
+}
+
+// Made counts a value already made: when it takes the count past the
+// budget, the live heap it counts from holds the value, so the value
+// isn't counted twice. Check of the same value, asked after it is made,
+// counts it twice and fails.
+func TestMeterMade(t *testing.T) {
+	const size = 24 << 20
+	runtime.GC()
+	_, live := heap()
+	alloc := int64(live) + size*3/2
+	for _, made := range []bool{true, false} {
+		runtime.GC()
+		m := Start(alloc, 0, nil)
+		if err := m.Check(alloc-1, what("fill")); err != nil {
+			t.Fatal(err)
+		}
+		v := make([]byte, size)
+		v[0] = 1
+		var err error
+		if made {
+			err = m.Made(size, what("24 MiB made"))
+		} else {
+			err = m.Check(size, what("24 MiB made"))
+		}
+		if made && err != nil {
+			t.Errorf("Made of a value in half again its size = %v", err)
+		}
+		if !made && err == nil {
+			t.Errorf("Check of a value already made, in half again its size: no error")
+		}
+		runtime.KeepAlive(v)
+		m.Stop()
+	}
+	// A value made that the budget can't hold fails.
+	runtime.GC()
+	_, live = heap()
+	m := Start(int64(live)+size/2, 0, nil)
+	defer m.Stop()
+	if err := m.Check(int64(live)+size/2-1, what("fill")); err != nil {
+		t.Fatal(err)
+	}
+	v := make([]byte, size)
+	v[0] = 1
+	if err := m.Made(size, what("24 MiB made")); err == nil {
+		t.Error("Made of a value twice the budget left: no error")
+	}
+	runtime.KeepAlive(v)
+}
+
+// When other work holds most of the budget, a loop of garbage (s = s +
+// line) doesn't collect the heap on every value: after a count from the
+// live heap, the next waits for an eighth of the budget more (#952
+// review r952d M3). A value kept still fails, within that eighth.
+func TestMeterRebaseNearFullHeap(t *testing.T) {
+	const budget = 64 << 20
+	runtime.GC()
+	_, live := heap()
+	if live > budget/4 {
+		t.Skipf("the live heap, %d MiB, leaves too little of the budget", live>>20)
+	}
+	// Other work's values: all the budget but the live heap, a 4 MiB
+	// value and 4 MiB less a little, so after a count the next 4 MiB
+	// value doesn't fit (the last is garbage by then).
+	other := make([]*[1024]byte, (budget-8<<20-int(live)+256<<10)/1024)
+	for i := range other {
+		other[i] = new([1024]byte)
+	}
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	c0 := gcCycles()
+	var sink []byte
+	for i := 0; i < 200; i++ {
+		if err := m.Check(4<<20, what("4 MiB")); err != nil {
+			t.Fatalf("Check %d of 4 MiB, none kept = %v", i, err)
+		}
+		sink = make([]byte, 4<<20)
+		sink[0] = 1
+	}
+	// 800 MiB counted, an eighth of the budget (8 MiB) between counts:
+	// 100 collections, and the runtime's own.
+	if n := gcCycles() - c0; n > 140 {
+		t.Errorf("200 values of 4 MiB, none kept, ran %d collections", n)
+	}
+	var held [][]byte
+	for i := 0; ; i++ {
+		if err := m.Check(4<<20, what("4 MiB kept")); err != nil {
+			break
+		}
+		if i*4<<20 > budget/8+8<<20 {
+			t.Fatalf("%d values of 4 MiB kept, more than an eighth of the budget past it, and no error", i+1)
+		}
+		held = append(held, make([]byte, 4<<20))
+	}
+	runtime.KeepAlive(other)
+	runtime.KeepAlive(held)
+	_ = sink
+}
+
+// When the live heap leaves a quarter of the budget, a loop of garbage
+// (whose collections find the live heap no bigger) collects once for
+// that quarter and an eighth more, not once for the quarter (#952 review r952f: a loop over a Map that fills most of the
+// budget ran twice the collections). A value kept still fails within an
+// eighth past the budget.
+func TestMeterRebaseInterval(t *testing.T) {
+	const budget = 64 << 20
+	runtime.GC()
+	_, live := heap()
+	if live > budget/8 {
+		t.Skipf("the live heap, %d MiB, leaves too little of the budget", live>>20)
+	}
+	other := make([]*[1024]byte, (budget*3/4-int(live))/1024)
+	for i := range other {
+		other[i] = new([1024]byte)
+	}
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	s0 := gc.started.Load()
+	var sink []byte
+	for i := 0; i < 200; i++ {
+		if err := m.Check(4<<20, what("4 MiB")); err != nil {
+			t.Fatalf("Check %d of 4 MiB, none kept = %v", i, err)
+		}
+		sink = make([]byte, 4<<20)
+		sink[0] = 1
+	}
+	// 800 MiB counted, about 24 MiB between collections: 34 (and 50
+	// with 16 MiB).
+	if n := gc.started.Load() - s0; n > 40 {
+		t.Errorf("200 values of 4 MiB, none kept, collected %d times", n)
+	}
+	var held [][]byte
+	for i := 0; ; i++ {
+		if err := m.Check(4<<20, what("4 MiB kept")); err != nil {
+			break
+		}
+		if i*4<<20 > budget/4+budget/8+4<<20 {
+			t.Fatalf("%d values of 4 MiB kept, more than an eighth of the budget past it, and no error", i+1)
+		}
+		held = append(held, make([]byte, 4<<20))
+	}
+	runtime.KeepAlive(other)
+	runtime.KeepAlive(held)
+	_ = sink
+}
+
+// Fits tests a value against what is left of the budget without
+// spending it.
+func TestMeterFits(t *testing.T) {
+	m := Start(64<<20, 0, nil)
+	defer m.Stop()
+	for i := 0; i < 10; i++ {
+		if err := m.Fits(50<<20, what("50 MiB")); err != nil {
+			t.Fatalf("Fits %d of 50 MiB = %v", i, err)
+		}
+	}
+	if err := m.Check(50<<20, what("50 MiB")); err != nil {
+		t.Fatalf("Check after Fits = %v", err)
+	}
+	held := make([]byte, 50<<20)
+	err := m.Fits(20<<20, what("20 MiB more"))
+	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "20 MiB more") || !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+		t.Fatalf("Fits over the budget = %v", err)
+	}
+	if err := m.Check(10<<20, what("10 MiB")); err != nil {
+		t.Fatalf("a failed Fits spent the budget: %v", err)
+	}
+	if err := m.Fits(Small-1, what("small")); err != nil {
+		t.Fatalf("a small value is tested: %v", err)
+	}
+	runtime.KeepAlive(held)
+}
+
+// A Fits that rebases counts nothing, and leaves the next rebase where
+// a Check would: at the budget while the live heap is well under it. It
+// set the floor to the live heap and the value it asked about, so the
+// values kept after it went on unchecked (and the old copies of a list
+// grown an item at a time uncollected) an eighth past that (#952 review
+// r952i).
+func TestMeterFitsFloor(t *testing.T) {
+	const budget = 256 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(100<<20, what("100 MiB")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Fits(240<<20, what("240 MiB")); err != nil {
+		t.Fatalf("Fits of 240 MiB, little kept = %v", err)
+	}
+	if c := m.ceiling(); c != budget {
+		t.Fatalf("after a Fits that rebased, the next rebase is at %d MiB, want the budget, %d MiB", c>>20, budget>>20)
+	}
+	var held [][]byte
+	for {
+		if err := m.Check(4<<20, what("4 MiB kept")); err != nil {
+			break
+		}
+		held = append(held, make([]byte, 4<<20))
+		if len(held)*4<<20 > budget+8<<20 {
+			t.Fatalf("%d MiB kept after a Fits, and no error", len(held)*4)
+		}
+	}
+	runtime.KeepAlive(held)
+}
+
+func TestSize(t *testing.T) {
+	for n, want := range map[int64]string{100: "100 bytes", 1 << 30: "1 GiB", 1536: "1.5 KiB", 16 << 20: "16 MiB"} {
+		if got := Size(n); got != want {
+			t.Errorf("Size(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// Meters that tick while others start, pause, resume and stop share no
+// state but under their lock: Start's first tick could run before Start
+// had stored its timer, a nil Reset (PR #952's CI). Run with -race.
+func TestMeterStartStopRace(t *testing.T) {
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				m := Start(1<<30, 1<<30, func(error) {})
+				if i%3 == 0 {
+					time.Sleep(3 * Tick)
+				}
+				m.Pause()
+				m.Resume()
+				_ = m.Poll()
+				m.Stop()
+				m.Stop()
+			}
+		}()
+	}
+	wg.Wait()
+}

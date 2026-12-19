@@ -470,6 +470,12 @@ func pyBoolMethBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starla
 	x, rest := args[0], args[1:]
 	name, _ := starlark.AsString(rest[0])
 	rest = rest[1:]
+	if memMethods[name] {
+		// update and a set's union and kin (#952 review r952d M2).
+		if err := memMethodCheck(thread, x, name, rest, len(kwargs)); err != nil {
+			return nil, err
+		}
+	}
 	if s, ok := x.(*starlark.Set); ok && setMethods[name] && len(kwargs) == 0 {
 		if v, handled, err := setMethod(s, name, rest); handled {
 			return v, err

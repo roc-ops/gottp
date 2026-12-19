@@ -160,7 +160,7 @@ func compileStarlarkSource(source string, predeclared starlark.StringDict) (*sta
 			wrapForIterables(f)
 		}
 		if predeclared.Has(pyIndexName) {
-			if err := rewritePython(f, marks); err != nil {
+			if err := rewritePython(f, marks, predeclared.Has(pyMemMulName)); err != nil {
 				return nil, err
 			}
 			if strings.Contains(source, pyWalrusName) {
@@ -283,6 +283,7 @@ func blockPredeclared(quiet bool) starlark.StringDict {
 	predeclared["_ttp_"] = loadTimeTTP()
 	if quiet {
 		predeclared["print"] = quietPrint
+		memHelpers(predeclared)
 	}
 	return predeclared
 }
@@ -514,6 +515,7 @@ func (r *MacroRegistry) SetSandbox() {
 	r.starlark.mu.Lock()
 	r.starlark.quiet = true
 	r.starlark.predeclared["print"] = quietPrint
+	memHelpers(r.starlark.predeclared)
 	r.starlark.mu.Unlock()
 }
 

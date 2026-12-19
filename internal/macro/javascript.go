@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/roc-ops/gottp/internal/keyorder"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dop251/goja"
@@ -147,30 +148,80 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 
 	// A new VM for each call: nothing is shared between calls or parses.
 	vm := goja.New()
+	// stops is the memory checks' (jsMemChecks): hit is a limit their
+	// joins hit, which fails the call even if the script caught it, and
+	// interrupt stops the call through the joins running.
+	// With no memory checks, stops is nil (jsStops).
+	var stops *jsStops
+	if m := b.Meter(); m != nil {
+		s, err := jsMemChecks(vm, m, name, limits.Sandbox)
+		if err != nil {
+			return nil, nil, err
+		}
+		stops = s
+	}
+	// The call depth is set once the checks are in: their own setup
+	// takes a few calls, and with a MaxDepth under about 10 it overflowed
+	// the stack, a call that failed with no message at all (#952 review
+	// r952o S2).
 	if limits.MaxDepth > 0 {
-		vm.SetMaxCallStackSize(limits.MaxDepth)
+		vm.SetMaxCallStackSize(int(limits.MaxDepth))
 	}
-	if limits.Timeout > 0 {
-		timer := time.AfterFunc(limits.Timeout, func() { vm.Interrupt(timeoutError(limits.Timeout)) })
-		defer timer.Stop()
-	}
+	// With the memory checks, the timers and the context reach the VM
+	// through ref, which the call clears as it ends: a stopped timer
+	// stays in the runtime's timer heap until that is next tidied, and
+	// its function held the VM, so all the call made stayed live through
+	// the next collection, where a later call's ParseAlloc check took it
+	// for its own (#952 round 17). Without them nothing counts what a
+	// finished call leaves, and the timers hold the VM as they did
+	// before, at no cost of their own (#952 review r952p M3).
+	defer stops.done()
 	// The parse's context stops the call too (#363).
 	if err := b.Err(); err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)
 	}
-	if b != nil && b.ctx != nil {
-		stop := context.AfterFunc(b.ctx, func() { vm.Interrupt(b.Err()) })
-		defer stop()
+	if stops == nil {
+		if limits.Timeout > 0 {
+			timer := time.AfterFunc(limits.Timeout, func() { vm.Interrupt(timeoutError(limits.Timeout)) })
+			defer timer.Stop()
+		}
+		if b.live() {
+			stop := context.AfterFunc(b.ctx, func() { vm.Interrupt(b.Err()) })
+			defer stop()
+		}
+	} else {
+		ref := &atomic.Pointer[jsCallRef]{}
+		ref.Store(&jsCallRef{vm, stops})
+		defer ref.Store(nil)
+		if limits.Timeout > 0 {
+			timer := time.AfterFunc(limits.Timeout, func() { jsInterrupt(ref, timeoutError(limits.Timeout)) })
+			defer timer.Stop()
+		}
+		if b.live() {
+			stop := context.AfterFunc(b.ctx, func() { jsInterrupt(ref, b.Err()) })
+			defer stop()
+		}
 	}
 	limitErr := func(err error) error {
 		var so *goja.StackOverflowError
 		if errors.As(err, &so) {
-			return depthError(limits.MaxDepth)
+			return limits.callLimits().depthError()
 		}
 		var ie *goja.InterruptedError
 		if errors.As(err, &ie) {
 			if le, ok := ie.Value().(error); ok {
 				return le
+			}
+		}
+		var ex *goja.Exception
+		if errors.As(err, &ex) {
+			var me *memLimitError
+			if errors.As(ex.Unwrap(), &me) {
+				return me
+			}
+			var ce *capError
+			if errors.As(ex.Unwrap(), &ce) {
+				return ce
 			}
 		}
 		return err
@@ -182,6 +233,9 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	for _, source := range sources {
 		if _, err := vm.RunString(source); err != nil {
 			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", limitErr(err))
+		}
+		if err := stops.err(); err != nil {
+			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
 		}
 	}
 
@@ -213,6 +267,9 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 
 	// Call the function
 	res, err := fn(goja.Undefined(), dataVal)
+	if err == nil {
+		err = stops.err()
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, limitErr(err))
 	}
