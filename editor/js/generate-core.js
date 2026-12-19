@@ -7522,7 +7522,6 @@
      * or 'other' (the default).
      */
     function addVoid(ctx, L, sep, why = 'other') {
-        if (kvVoided && L.tokens && (L.eq || eqOf(L.tokens, 1))) kvVoided.add(L.sample + '\u0000' + L.index);
         ctx.voidWhy = ctx.voidWhy || new Map();
         const was = ctx.voidWhy.get(L);
         if (!was || VOID_WHY.indexOf(why) < VOID_WHY.indexOf(was)) ctx.voidWhy.set(L, why);
@@ -14576,12 +14575,20 @@
         // 60's build reads (review r985k M2: a join brought "rx/tx=10 pps
         // status=1500" into a table whose spaced values on two keys then
         // voided every row of it, gate 1 passing on what was left): 60's
-        // build is made, and where it leaves fewer such rows void, it is
-        // the build.
+        // build is made, and where the readings leave void a row 60's
+        // build reads, it is the build. Kept, the readings keep their own
+        // rows in doubt, pins and tab reading: 60's build, made after,
+        // does not stand in for them (review r985l S1).
         if (!kvClash && !kvOff && voided.size) {
+            const key = doubtKey(normalizeSamples(samples));
+            const doubts = DOUBTS.get(key);
+            const tab = tabReading && tabReading.on ? { set: tabReading.set, read: tabReading.read, headed: tabReading.headed } : null;
             const reads = heuristicOnce60(samples, opts, copy(marks));
             if ([...voided].some(k => !reads.voided.has(k))) return reads.out;
             markNames = reads.keep;
+            DOUBTS.delete(key);
+            if (doubts) DOUBTS.set(key, doubts);
+            if (tab) Object.assign(tabReading, tab);
             return out;
         }
         if (!kvClash) return out;
@@ -14688,6 +14695,15 @@
             notVars.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
             noNumber.forEach((re, name) => out.push(`${name} = ${JSON.stringify(re)}`));
             out.push('</vars>');
+        }
+        // (The key=value rows the build leaves void, from its final void
+        // group: not a discarded attempt's, nor a void later undone,
+        // review r985l S2.)
+        if (kvVoided) {
+            kvVoided.clear();
+            ctx.voidLines.forEach(L => {
+                if (L.tokens && (L.eq || eqOf(L.tokens, 1)) && ctx.voidTextOf && ctx.voids.has(ctx.voidTextOf.get(L))) kvVoided.add(L.sample + '\u0000' + L.index);
+            });
         }
         if (ctx.voids.size > 0) {
             out.push('<group void="">', ...ctx.voids.keys(), '</group>');
