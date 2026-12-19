@@ -71,12 +71,17 @@ func TestExportTTPVarsNotRun(t *testing.T) {
 	// No chain(): a warning on the statement's line.
 	plain := "<vars>\n" + loop + "</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
 	_, ws := exportTTP(t, plain)
+	if !hasKind(ws, parser.TTPExportPythonCode) {
+		t.Fatalf("no python-code warning: %+v", ws)
+	}
+	ws = withoutHost(ws)
 	if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInVars || ws[0].Line != 3 || !strings.Contains(ws[0].Message, "doesn't run the <vars> statement") {
 		t.Fatalf("warnings %+v", ws)
 	}
-	// A statement gottp doesn't run with no column in it: no warning.
+	// A statement gottp doesn't run with no column in it: no column
+	// warning, only that Python TTP runs it as code (#930).
 	quiet := "<vars>\nk = 1\nfor i in [1]:\n    k = 2\n</vars>\n<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
-	if _, ws := exportTTP(t, quiet); len(ws) != 0 {
+	if _, ws := exportTTP(t, quiet); len(withoutHost(ws)) != 0 || !hasKind(ws, parser.TTPExportPythonCode) {
 		t.Fatalf("warnings %+v, want none", ws)
 	}
 }

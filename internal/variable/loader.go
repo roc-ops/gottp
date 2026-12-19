@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"github.com/roc-ops/gottp/internal/pyjson"
 )
 
@@ -47,6 +48,11 @@ type Loader struct {
 	// top is the written order of the loaded data's top-level keys (see
 	// TopKeyOrder).
 	top []string
+
+	// Mem, when set, bounds the memory the compile may take (#929): a +
+	// or += in a python body that would go over it, or a body whose
+	// loaded data does, fails Load with its *memlimit.Error.
+	Mem *memlimit.Meter
 }
 
 // testHookLine, when set (by a test), runs before LoadPython reads each
@@ -67,6 +73,14 @@ func NewLoader() *Loader {
 
 // Load loads variables based on format
 func (l *Loader) Load(data string, format string) (map[string]interface{}, error) {
+	v, err := l.load(data, format)
+	if merr := l.Mem.Poll(); merr != nil {
+		return nil, merr
+	}
+	return v, err
+}
+
+func (l *Loader) load(data string, format string) (map[string]interface{}, error) {
 	l.order, l.pathOrder, l.top = nil, nil, nil
 	switch strings.ToLower(format) {
 	case "python":

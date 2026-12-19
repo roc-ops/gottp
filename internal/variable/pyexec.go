@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/memlimit"
 )
 
 // A python <vars> body is run by Python TTP's load_python_exec with exec.
@@ -75,10 +77,61 @@ type pyInterp struct {
 	// so += and a skipped statement find them in time linear in them.
 	pos              map[string]int
 	holders, sharers map[int]map[string]bool
-	// cur is the statement running; lines, the line of the statement
-	// that last set each name (#907).
+	// memErr is set when a + or += would take the compile past its
+	// memory limit (Loader.Mem, #929); the run stops with it.
+	memErr error
+	// cur is the statement running, which a memory error names; lines,
+	// the line of the statement that last set each name (#907).
 	cur   *pyStmt
 	lines map[string]int
+}
+
+// memCheck reports whether the + or += of statement st may make a and b's
+// sum, a value of their sizes together, under the compile's memory
+// limit; when it may not, it sets in.memErr. For a list a extended in
+// place (inplace), b's items and the arrays the list grows out of count
+// (memlimit.Meter.Grow); else all of the sum counts, as it may be kept
+// beside a and b. In s = s + t, where it isn't, the budget, once spent,
+// is re-based on the live heap (memlimit.Meter.Check), so that a value
+// grown a little at a time doesn't run out of it.
+func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt, inplace bool) bool {
+	if in.l == nil || in.l.Mem == nil || in.memErr != nil {
+		return in.memErr == nil
+	}
+	sa, sb := pySize(a.v), pySize(b.v)
+	what := "a + or +="
+	if st == nil {
+		st = in.cur
+	}
+	if st != nil {
+		what = fmt.Sprintf("line %q", shorten(in.text(st), 60))
+	}
+	desc := func(n int64) string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }
+	var err error
+	if inplace {
+		err = in.l.Mem.Grow(3*sb, sa+sb, desc)
+	} else {
+		err = in.l.Mem.Check(sa+sb, func() string { return desc(sa + sb) })
+	}
+	if err != nil {
+		in.memErr = err
+		return false
+	}
+	return true
+}
+
+// pySize is the bytes a string's or list's sum takes: a string's
+// length, 16 for each item of a list or tuple; 0 for anything else.
+func pySize(v interface{}) int64 {
+	switch x := v.(type) {
+	case string:
+		return int64(len(x))
+	case []interface{}:
+		return int64(len(x)) * 16
+	case pyTuple:
+		return int64(len(x)) * 16
+	}
+	return 0
 }
 
 func (in *pyInterp) set(name string, v pyVal) {
@@ -230,6 +283,9 @@ func (in *pyInterp) block(stmts []*pyStmt) error {
 		if err := in.stmt(st); err != nil {
 			return err
 		}
+		if in.memErr != nil {
+			return in.memErr
+		}
 	}
 	return nil
 }
@@ -356,6 +412,9 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 	if a.kind == pyList && (v.kind == pyList || v.kind == pyTupleKind) {
 		// list += iterable extends the list in place: every name holding
 		// it sees it.
+		if !in.memCheck(a, v, st, true) {
+			return nil
+		}
 		// Every name holding the list holds its items: appending to them
 		// in place (amortized, as Python's list does) changes no other
 		// value.
@@ -377,6 +436,9 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 				in.warnUnsure(other, text, unsure)
 			}
 		}
+		return nil
+	}
+	if !in.memCheck(a, v, st, false) {
 		return nil
 	}
 	sum, err := pyAdd(a, v)
@@ -727,6 +789,9 @@ func (in *pyInterp) evalRes(n *pyNode) (pyRes, error) {
 		}
 		if b.err != nil {
 			return b, nil
+		}
+		if !in.memCheck(a.pyVal, b.pyVal, nil, false) {
+			return pyRes{err: errPyEval}, nil
 		}
 		s, err := pyAdd(a.pyVal, b.pyVal)
 		if err != nil {

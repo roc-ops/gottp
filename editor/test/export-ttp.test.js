@@ -56,7 +56,7 @@ test('a template that does not compile is an error, not an export', withEngine(a
     await assert.rejects(bridge.exportTTP('<group name="x">\n{{ y | column("A") }}\n'), Error);
 }));
 
-test('a template with side effects is exported without running them; an <extend> is kept with a warning', withEngine(async (t, bridge) => {
+test('a template with side effects is exported without running them; an <extend> and the returner are kept with a warning', withEngine(async (t, bridge) => {
     const tmpl = [
         '<extend template="base.ttp"/>',
         '<group name="t">',
@@ -69,7 +69,9 @@ test('a template with side effects is exported without running them; an <extend>
     assert.equal(res.template, tmpl.replace(' | column("A")', ''));
     assert.deepEqual(res.warnings.map(w => [w.line, w.kind]), [
         [1, 'extend'],
+        [1, 'reads-file'],
         [3, 'column'],
+        [5, 'returner'],
     ]);
 }));
 

@@ -284,8 +284,10 @@ func readElements(text string) *elementTree {
 	// One template at the top of the text, with every group in it, is the
 	// top template, whose child templates are numbered 1, 2, ...;
 	// otherwise each is a child template of the text's implicit top
-	// template.
-	wrapper := rootTemplates == 1
+	// template. gottp's compiler (internal/parser parseRoot) reads the
+	// text as its own top template only when it starts with the template
+	// tag: one after a <vars> or a <macro> is a child template.
+	wrapper := rootTemplates == 1 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "<template")
 	for _, g := range tops {
 		wrapper = wrapper && g.rootTmpl == 1
 	}
