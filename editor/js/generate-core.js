@@ -339,7 +339,11 @@
     //    in one line or across lines, groups or samples, the build is
     //    60's (kvClash, kvCounts); so is it where a joined row's words
     //    before its key would take the first key= word of an unseen row
-    //    with the keys of another row and none of its words;
+    //    with the keys of another row and none of its words, or where a
+    //    joined line's index is not typed an integer ("3." with "4.": an
+    //    unseen row's first key= word could read as it); and wherever the
+    //    readings leave to the void group a key=value row 60's build reads,
+    //    the build is 60's (kvVoided, heuristicOnce);
     //    a line of rows of several pairs keeps open flags (where a join and
     //    such a line are both in the build, in any group or sample, it is
     //    60's: kvOpen, kvJoin, kvClash). None of these where a sample holds a
@@ -5022,6 +5026,9 @@
     // kvOpen / kvJoin (review r985j): a line of multi-pair rows with open
     // flags, and a join of one-pair rows, anywhere in the build.
     let kvOpen = false, kvJoin = false;
+    // kvVoided (review r985k M2): the key=value rows (sample, line) a build
+    // leaves to the void group, while heuristicOnce tracks them.
+    let kvVoided = null;
     // kvOn: the #984 readings may be used at all. Only heuristicCandidate
     // sets it, as it can run gate 1 on generate-core/60's template first
     // and keep 60's where that fails; heuristicTemplate alone can't tell,
@@ -7515,6 +7522,7 @@
      * or 'other' (the default).
      */
     function addVoid(ctx, L, sep, why = 'other') {
+        if (kvVoided && L.tokens && (L.eq || eqOf(L.tokens, 1))) kvVoided.add(L.sample + '\u0000' + L.index);
         ctx.voidWhy = ctx.voidWhy || new Map();
         const was = ctx.voidWhy.get(L);
         if (!was || VOID_WHY.indexOf(why) < VOID_WHY.indexOf(was)) ctx.voidWhy.set(L, why);
@@ -11087,6 +11095,13 @@
             // word as the index (review r985j round 11, fuzz984u seed
             // 463), where 60 leaves it unmatched.
             const drops = rows.some(a => a.eqOne && a.eq.prefix.length && rows.some(b => ends(keys(b), keys(a))));
+            // A joined line whose index is not typed an integer ("3." with
+            // "4." reads re("\S*\d\S*")) takes an unseen row's first key=
+            // word with a digit as its index wherever its keys sit in
+            // another row's ("vlan-id=10ms status=ether1" against "2
+            // status=no" and "1 vlan-id=no status=up mtu=1500"), where 60
+            // leaves the row unmatched (review r985k M1, fixk).
+            const loose = lines.some(l => l.src.some(r => r.eqOne) && l.parts.some(p => p.name === 'index' && p.type !== 'int' && p.type !== 'sint'));
             const eqFlag = rows.some(r => r.eq.prefix.some(t => t.text.includes('=')));
             // A joined row with words before its key= (an index too, "1
             // comment=core link") whose value capture takes several words runs to the end of the line ("eth0
@@ -11120,7 +11135,7 @@
                 l.src.forEach(r => set.add(r.eq.prefix.length));
                 return set.size > 1;
             });
-            if (across || spread || tail || takes || drops || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
+            if (loose || across || spread || tail || takes || drops || eqFlag || kinds.size > 1 || kept.some(r => now.get(r) !== before.get(r))) kvClash = true;
         }
         // A join reads, or widens the type of, an unseen row 60 leaves
         // unmatched, so the input passes gate 1 where 60 is loud; a line
@@ -14549,7 +14564,26 @@
         kvHeads = new Map();
         kvCounts = new Map();
         kvOpen = false; kvJoin = false;
-        const out = heuristicBuild(samples, opts);
+        kvVoided = new Set();
+        let out, voided;
+        try {
+            out = heuristicBuild(samples, opts);
+        } finally {
+            voided = kvVoided;
+            kvVoided = null;
+        }
+        // The readings must not leave to the void group a key=value row
+        // 60's build reads (review r985k M2: a join brought "rx/tx=10 pps
+        // status=1500" into a table whose spaced values on two keys then
+        // voided every row of it, gate 1 passing on what was left): 60's
+        // build is made, and where it leaves fewer such rows void, it is
+        // the build.
+        if (!kvClash && !kvOff && voided.size) {
+            const reads = heuristicOnce60(samples, opts, copy(marks));
+            if ([...voided].some(k => !reads.voided.has(k))) return reads.out;
+            markNames = reads.keep;
+            return out;
+        }
         if (!kvClash) return out;
         if (marks) markNames = marks;
         kvForce = true;
@@ -14557,6 +14591,26 @@
             return heuristicBuild(samples, opts);
         } finally {
             kvForce = false;
+            kvClash = false;
+            kvHeads = new Map();
+            kvCounts = new Map();
+            kvOpen = false; kvJoin = false;
+        }
+    }
+
+    // heuristicOnce60: 60's build (kvForce), with the key=value rows it
+    // leaves void; markNames is set to marks (a copy) first, as for kvClash.
+    function heuristicOnce60(samples, opts, marks) {
+        const keep = markNames;
+        if (marks) markNames = marks;
+        kvForce = true;
+        kvVoided = new Set();
+        try {
+            const out = heuristicBuild(samples, opts);
+            return { out, voided: kvVoided, keep };
+        } finally {
+            kvForce = false;
+            kvVoided = null;
             kvClash = false;
             kvHeads = new Map();
             kvCounts = new Map();

@@ -625,8 +625,10 @@ for (const [label, rows] of [
         assert.equal(r.template, gc.heuristicTemplate(samples));
         // 'off' (the key= word check); 'same' for the header over flagged
         // and indexed runs, whose build is already 60's (mixed index kinds
-        // in the group, kvClash) before that check.
-        assert.equal(r.keyValue, /flagged and indexed/.test(label) ? 'same' : 'off');
+        // in the group, kvClash) before that check, and for the two whose
+        // readings leave key=value rows 60 reads to the void group (review
+        // r985k M2: 60's build is taken in heuristicOnce).
+        assert.equal(r.keyValue, /flagged and indexed|word-run values|^s3/.test(label) ? 'same' : 'off');
     }));
 }
 
@@ -870,3 +872,43 @@ test('#984.1 guard: one key\'s one-pair rows with different word counts before i
     assert.equal(b.gate1.passed, a.gate1.passed);
     assert.deepEqual(b.samples[0].output, a.samples[0].output);
 }));
+
+// ---- Round 12 (review r985k). M1: a joined line whose index is not typed
+// an integer ("3." with "4.") takes an unseen row's first key= word as its
+// index wherever the joined key sits in another row's keys, where 60
+// leaves the row loud; such a build is 60's. M2: the readings must not
+// leave to the void group a key=value row 60's build reads.
+for (const [label, rows, unseen] of [
+    ['d1m, review r985k', ['1 vlan-id=no status=198.51.100.9/24 mtu=1500', '2 status=no', '3. vlan-id=9000 status=up mtu=9000', '4. status=core', '5 vlan-id=core status=yes mtu=40'],
+        ['vlan-id=10ms status=ether1', '6 vlan-id=40 status=ether1 mtu=1500']],
+    ['d2, review r985k', ['Interfaces:', '1 status=no vlan-id=198.51.100.9/24', '2 status=no', '3. status=up vlan-id=9000', '4. status=wlan', '', '0 status=wlan vlan-id=10ms', '1. status=yes vlan-id=198.51.100.9/24', '3 status=core'],
+        ['mtu=10ms status=ether1', '44 status=ether1 vlan-id=40']],
+    ['p1, review r985k', ['1 vlan-id=no status=198.51.100.9/24 mtu=1500', '2 status=no', '3. vlan-id=9000 status=up mtu=9000', '4. status=core', '5 vlan-id=core status=yes mtu=40'],
+        ['7. status=edge', 'name=x1 vlan-id=10ms status=up mtu=1500']],
+]) {
+    test(`#984.1 guard: joined rows with an index not typed an integer read as generate-core/60, an unseen key= word not taken as the index (${label})`, withEngine(async (t, bridge) => {
+        const S = [{ name: 's0', text: lines(rows) }];
+        const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+        const a = await check(bridge, [lines(unseen)], plain(S));
+        assert.equal(a.gate1.passed, false);
+        assert.equal(r.template, plain(S));
+        const b = await check(bridge, [lines(unseen)], r.template);
+        assert.equal(b.gate1.passed, false);
+        assert.deepEqual(b.samples[0].output, a.samples[0].output);
+    }));
+}
+
+for (const [label, rows] of [
+    ['s1b, review r985k', ['/ip address', ' rx/tx=10 pps status=1500', ' status=198.51.100.9/24', ' rx/tx=no status=down', ' rx/tx=ether1 status=ok', ' rx/tx=static status=a b']],
+    ['fuzz984kf seed 472', ['/ip address', ' rx/tx=10 pps status=1500', ' status=198.51.100.9/24', ' rx/tx=no status=down', '', ' rx/tx=ether1 status=ok', ' rx/tx=static status=a b']],
+]) {
+    test(`#984.1 guard: key=value rows generate-core/60 reads are not left to the void group by the readings (${label})`, withEngine(async (t, bridge) => {
+        const S = [{ name: 's0', text: lines(rows) }];
+        const r = await gc.heuristicCandidate(bridge, { samples: S }, S);
+        assert.equal(r.template, plain(S));
+        const a = await check(bridge, [lines(rows)], plain(S));
+        const b = await check(bridge, [lines(rows)], r.template);
+        assert.ok(JSON.stringify(a.samples[0].output).includes('ether1'));
+        assert.deepEqual(b.samples[0].output, a.samples[0].output);
+    }));
+}
