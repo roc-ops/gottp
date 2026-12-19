@@ -782,7 +782,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// collection with such a next is a guess (mQ) that a window of at
 	// least half of it comes next; one that collects again first was
 	// other work's garbage, or the join's own read while it waited to
-	// run: that next is forgotten (mR emptied). Without that, a join
+	// run, while next is still withheld (below): that next is
+	// forgotten (mR emptied). Without that, a join
 	// beside three goroutines making garbage nonstop, at 16 MiB and
 	// GOMAXPROCS=2, saw one 15 MiB window and collected after nearly
 	// every read for the next 256 (12,000 collections; it didn't finish
@@ -796,7 +797,12 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// filled the count to the ceiling and the next big call landed on
 	// top (40 literals every 50th call and two otherwise, 1.47 times a
 	// 16 MiB budget; four pushed arrays every 20th call, 1.55 times;
-	// #952 review r952y M1).
+	// #952 review r952y M1). A collection after those 16 reads is one
+	// made for that next again, and sets a new guess rather than
+	// forgetting it: forgetting it there left the next big call no
+	// estimate, so it started near the ceiling (40 literals every 80th
+	// call and two otherwise, 1.51 times; every 150th and one
+	// otherwise, 1.42 times; #952 review r952z M1).
 	var jd = 0, mA = -1, mS = 0, mU = 0, mB = 0, mN = 0, mI = 0, mR = [], mX = 0, mT = 0, mK = 0, mQ = 0, mP = 0;
 	function meas() {
 		var tn = clock();
@@ -817,7 +823,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			if (mU * 64 >= jwin || nx > jwin * 2) {
 				if (junk(est(mmax(mU, 1)), mQ > 0 && mP < 16 ? 0 : est(nx))) {
 					a = allocs(); mT = clock();
-					if (mQ > 0) { mR = []; mB = 0; mX = 0; mN = 0; mQ = 0; }
+					if (mQ > 0 && mP < 16) { mR = []; mB = 0; mX = 0; mN = 0; mQ = 0; }
 					else if (nx > jwin * 2) { mQ = nx; mP = 0; }
 				}
 				mU = 0;

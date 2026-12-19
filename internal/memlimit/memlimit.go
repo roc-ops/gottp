@@ -594,6 +594,8 @@ func (m *Meter) Junk(n, next int64) (collected bool) {
 	// at most (#952 reviews r952u M1, r952v M1).
 	held := m.junkNo.Load()
 	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
+	// The ceiling here is a 32nd lower than the meter's (junkReserve).
+	ceil -= m.alloc / junkReserve
 	all := m.junkAll.Add(n)
 	// One call's garbage, more than the 16th below the ceiling covers,
 	// no measure can split: when it would take the count within that
@@ -639,6 +641,19 @@ func (m *Meter) Junk(n, next int64) (collected bool) {
 	m.junkSet.Store(all)
 	return true
 }
+
+// junkReserve: Junk counts toward a ceiling a junkReserve-th of the
+// budget lower than the meter's, room for what the parse grows that no
+// caller measures as garbage (the objects it makes and keeps, read by
+// the meter only after the next collection). Without it, calls just
+// under a 16th of a 16 MiB budget (three 10,000-element literals) grew
+// the heap 18.95 to 18.96 MB in 10 of 10 runs, past an eighth over
+// the budget (18.87 MB), with 2.5 to 2.9 MB of that parse growth
+// (#952 review r952z M2). A 32nd brought them to 17.98 to 18.47 MB in
+// 10 runs, with TestParseAllocJoinOtherWork forcing 26 to 34
+// collections in 30 runs (30 to 32 without); 1 MiB of reserve at 16
+// MiB was lower still but forced up to 40.
+const junkReserve = 32
 
 // junkPast is the longest a held Junk past the ceiling waits after its
 // last collection ended.

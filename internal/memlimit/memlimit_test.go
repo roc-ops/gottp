@@ -473,6 +473,32 @@ func TestMeterJunkAhead(t *testing.T) {
 			t.Errorf("%s: held and waiting, collected %d times (Junk said %v), want a collection %v", c.name, n, got, c.want)
 		}
 	}
+	// The ceiling Junk counts toward is a junkReserve-th of the budget
+	// lower: a call's garbage that would take the count to within a
+	// 64th of the budget of the meter's last 16th is collected ahead of,
+	// one that stops a 64th short of the reserve isn't (#952 review
+	// r952z M2: calls just under a 16th passed an eighth over the
+	// budget by the parse's own growth).
+	for _, c := range []struct {
+		name string
+		gap  int64 // what the count and next stop short of the meter's last 16th
+		want bool
+	}{
+		{"a call's garbage into the reserve", budget / 64, true},
+		{"a call's garbage short of the reserve", budget/junkReserve + budget/64, false},
+	} {
+		m.junkFrom(2*budget, true)
+		m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
+		m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
+		m.junkGC.Store(gcCycles())
+		const next = budget / 8
+		n := m.ceiling() - budget/16 - c.gap - next - m.used.Load()
+		cycles := gcCycles()
+		got := m.Junk(n, next)
+		if k := gcCycles() - cycles; (k > 0) != c.want || got != c.want {
+			t.Errorf("%s: collected %d times (Junk said %v), want a collection %v", c.name, k, got, c.want)
+		}
+	}
 }
 
 // Made counts a value already made: when it takes the count past the
