@@ -366,6 +366,30 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		}
 		return strings.Join(seq, ", ")
 	}
+	// after: seq of p entries, big, then mid k times, then small.
+	after := func(p, big, k, mid, small int) string {
+		seq := []string{fmt.Sprint(big)}
+		for i := 1; i < p; i++ {
+			n := small
+			if i <= k {
+				n = mid
+			}
+			seq = append(seq, fmt.Sprint(n))
+		}
+		return strings.Join(seq, ", ")
+	}
+	// alt: seq of p entries, big, then mid and small in turn.
+	alt := func(p, big, mid, small int) string {
+		seq := []string{fmt.Sprint(big)}
+		for i := 1; i < p; i++ {
+			n := small
+			if i%2 == 1 {
+				n = mid
+			}
+			seq = append(seq, fmt.Sprint(n))
+		}
+		return strings.Join(seq, ", ")
+	}
 	// pushEvery: object i's toString pushes four 10,000-element arrays
 	// every 20th call and one of 6,000 otherwise.
 	pushEvery := func(n int) string {
@@ -456,6 +480,24 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"toString making 40 literals every 80th call and two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, every(80, 40, 2), false, 0), true, 64},
 		{"toString making 40 literals every 150th call and one otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, every(150, 40, 1), false, 0), true, 64},
 		{"toString making 40 literals every 157th call and one otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, every(157, 40, 1), false, 0), true, 64},
+		// Medium calls after a big one: a guess not met was renewed by
+		// each collection after its 16 reads, so next was withheld most
+		// of the time, and a call of more than a 16th of the budget (but
+		// under half the big one) came with no collection ahead. 40
+		// literals every 80th call, then eight calls of 14 and two
+		// otherwise, reached 1.22 times a 16 MiB budget; eight of 18,
+		// 1.18 times; of 19, 1.24 times; 15 of ten, 1.26 times; 30 of 14,
+		// 1.26 times; 80 then eight of 30 at 32 MiB, 1.15 times; ten
+		// every other call, 1.43 times; 14 every other call, 1.20 times
+		// (#952 review r952aa M1).
+		{"toString making 40 literals every 80th call, then eight of 14, two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, after(80, 40, 8, 14, 2), false, 0), true, 64},
+		{"toString making 40 literals every 80th call, then eight of 18, two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, after(80, 40, 8, 18, 2), false, 0), true, 64},
+		{"toString making 40 literals every 80th call, then eight of 19, two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, after(80, 40, 8, 19, 2), false, 0), true, 64},
+		{"toString making 40 literals every 80th call, then 15 of ten, two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, after(80, 40, 15, 10, 2), false, 0), true, 64},
+		{"toString making 40 literals every 80th call, then 30 of 14, two otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, after(80, 40, 30, 14, 2), false, 0), true, 64},
+		{"toString making 80 literals every 80th call, then eight of 30, two otherwise, 32 MiB, 64 MiB of nodes held", 32 << 20, mixed(400, after(80, 80, 8, 30, 2), false, 0), true, 64},
+		{"toString making 40 literals every 80th call, ten and two in turn otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, alt(80, 40, 10, 2), false, 0), true, 64},
+		{"toString making 40 literals every 80th call, 14 and two in turn otherwise, 16 MiB, 64 MiB of nodes held", 16 << 20, mixed(400, alt(80, 40, 14, 2), false, 0), true, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No call Timeout: a row takes 8 to 20 s under load, and one
@@ -519,10 +561,12 @@ func TestParseAllocJoinNoWorseThanACall(t *testing.T) {
 // beside 64 MiB of nodes in 300 calls and 1.55 times in 1,200, 0.46 to
 // 0.58 of the budget past what one such call makes alone. This pins
 // that: the join may pass one big call alone (oneCall: 0.97 to 0.99
-// times the budget measured in a test binary of its own) by three
-// quarters of the budget, no more. The bound is fixed, not measured
-// here, because a join of one measured after other tests grew 0.85
-// times (#952 review r952z). Uniform calls are
+// times the budget measured in a test binary of its own) by 7/16 of
+// the budget, no more: 1.44 times, against 1.34 to 1.37 measured, and
+// under the 1.47 to 1.50 of a41968c7, which three quarters let pass
+// (#952 review r952aa N2). The bound is fixed, not measured here,
+// because a join of one measured after other tests grew 0.85 times
+// (#952 review r952z). Uniform calls are
 // TestParseAllocJoinNoWorseThanACall.
 func TestParseAllocJoinFirstBigCall(t *testing.T) {
 	if raceEnabled {
@@ -541,8 +585,8 @@ func TestParseAllocJoinFirstBigCall(t *testing.T) {
 	}
 	runtime.KeepAlive(other)
 	t.Logf("1,200 objects: the heap grew by %d MiB (%.2f times the budget)", grew>>20, float64(grew)/budget)
-	if max := int64(oneCall + budget*3/4); grew > max {
-		t.Errorf("a join of 1,200 grew the heap by %d MiB, past one big call's %d MiB and three quarters of the budget", grew>>20, oneCall>>20)
+	if max := int64(oneCall + budget*7/16); grew > max {
+		t.Errorf("a join of 1,200 grew the heap by %d MiB, past one big call's %d MiB and 7/16 of the budget", grew>>20, oneCall>>20)
 	}
 }
 
@@ -683,7 +727,6 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 			}
 			defer func() { close(stop); wg.Wait() }()
 			time.Sleep(100 * time.Millisecond)
-			first := int64(-1)
 			for r := 0; r < 3; r++ {
 				start, forced0 := time.Now(), forcedGCs()
 				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, limits)
@@ -724,16 +767,15 @@ func TestParseAllocJoinOtherWork(t *testing.T) {
 				// those waits, and one keep-case run forced 61, 72 and 41
 				// (#952 round 28). What the cap guards is a feedback loop,
 				// where each collection makes the next one sooner: those
-				// forced 750 to 10,637 (round 25), far past 100. A loop also
-				// compounds from join to join, so a later join may not force
-				// more than twice the first and 40 more.
-				if forced > 100 {
+				// forced 750 to 10,637 (round 25), far past 100; past 300 the
+				// failure names it a runaway. Each join is held to these
+				// fixed levels, not to join 0's count: join 0 may run idle
+				// and a later one under load (#952 review r952aa N3).
+				switch {
+				case forced > 300:
+					t.Errorf("join %d forced %d collections, past 300: a runaway", r, forced)
+				case forced > 100:
 					t.Errorf("join %d forced %d collections, want at most 100", r, forced)
-				}
-				if first < 0 {
-					first = int64(forced)
-				} else if int64(forced) > 2*first+40 {
-					t.Errorf("join %d forced %d collections, more than twice join 0's %d and 40: a runaway", r, forced, first)
 				}
 			}
 			runtime.KeepAlive(kept)

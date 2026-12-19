@@ -802,8 +802,22 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// forgetting it: forgetting it there left the next big call no
 	// estimate, so it started near the ceiling (40 literals every 80th
 	// call and two otherwise, 1.51 times; every 150th and one
-	// otherwise, 1.42 times; #952 review r952z M1).
-	var jd = 0, mA = -1, mS = 0, mU = 0, mB = 0, mN = 0, mI = 0, mR = [], mX = 0, mT = 0, mK = 0, mQ = 0, mP = 0;
+	// otherwise, 1.42 times; #952 review r952z M1). Only a next of
+	// more than half the budget (jwin * 32) is withheld, and then Junk
+	// is given the largest window read since the last collection (mM)
+	// instead of none; such a collection that saw a window of more than
+	// twice jwin was made for the join's own calls, so it forgets
+	// nothing. Each collection after the 16 reads set a new guess, so a
+	// guess never met (a big call every 80th, medium ones between) kept
+	// next withheld most of the time, and the medium calls after a big
+	// one, or the next big call, came with no collection ahead: 40
+	// literals every 80th call, then eight of 14 and two otherwise,
+	// reached 1.22 times a 16 MiB budget, 15 of 10 1.26 times, ten every
+	// other call 1.43 times (#952 review r952aa M1). A next of up to
+	// half the budget fits once collected for, so given it the join
+	// collects ahead once, not twice at once; other work's 15 MiB window
+	// is still withheld.
+	var jd = 0, mA = -1, mS = 0, mU = 0, mB = 0, mN = 0, mI = 0, mR = [], mX = 0, mT = 0, mK = 0, mQ = 0, mP = 0, mM = 0;
 	function meas() {
 		var tn = clock();
 		if (mA >= 0 && tn - mT < jq && ++mK < 16) return;
@@ -813,6 +827,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			u = a - mA - (s - mS);
 			if (u > 0) mU += u;
 			if (u > mB) mB = u;
+			if (u > mM) mM = u;
 			if (u * 2 >= mQ) mQ = 0;
 			if (mQ > 0) mP++;
 			if (++mN === 16) {
@@ -821,10 +836,12 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			}
 			nx = mmax(mX, mB);
 			if (mU * 64 >= jwin || nx > jwin * 2) {
-				if (junk(est(mmax(mU, 1)), mQ > 0 && mP < 16 ? 0 : est(nx))) {
+				var mW = mQ > 0 && mP < 16 && nx > jwin * 32;
+				if (junk(est(mmax(mU, 1)), mW ? est(mM) : est(nx))) {
 					a = allocs(); mT = clock();
-					if (mQ > 0 && mP < 16) { mR = []; mB = 0; mX = 0; mN = 0; mQ = 0; }
-					else if (nx > jwin * 2) { mQ = nx; mP = 0; }
+					if (!mW) { if (nx > jwin * 2) { mQ = nx; mP = 0; } }
+					else if (mM <= jwin * 2) { mR = []; mB = 0; mX = 0; mN = 0; mQ = 0; }
+					mM = 0;
 				}
 				mU = 0;
 			}
