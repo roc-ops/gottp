@@ -380,7 +380,13 @@
     // 64: the rule line of 63 may be runs of "=", and its runs may be
     //    split by a "+" (`----+------`, the "+" in no column) (#1002).
     //    Doubts only: the template is that of 63.
-    const GENERATOR_VERSION = 'generate-core/64';
+    // 65: a section goes on past one blank line into deeper data lines
+    //    whose run ends at the next line of its start, whatever the other
+    //    sections of that start do (#769): a footer comes after the last
+    //    section. Only where no section of the start has deeper lines past
+    //    a blank line that don't; a lone section, or the last one, goes on
+    //    only as in 30 (goesOnToNext).
+    const GENERATOR_VERSION = 'generate-core/65';
 
     // ------------------------------------------------------------ samples
 
@@ -1714,7 +1720,9 @@
      * deeper lines under it, then one blank line run, then a deeper data
      * line (or a "|" table's line) led by the same word in each, whose run
      * ends at the next line of that start or the sample's end. A line led
-     * by decoration ("**********") never goes on. Sets L.goesOn.
+     * by decoration ("**********") never goes on. Where that rule doesn't
+     * hold, a section followed by the next line of its start may still go
+     * on (goesOnToNext, #769). Sets L.goesOn.
      */
     function markGoesOn(all) {
         const seen = new Map(); // start key → [{L, cont}]
@@ -1727,7 +1735,7 @@
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
                 const k = blankRunEnd(lines, j);
                 const N = lines[k];
-                let cont = null;
+                let cont = null, next = false, run = null;
                 if (k > j && N && N.indent.length > L.indent.length && N.tokens.length) {
                     // (A "|" table's line, or its frame over one.)
                     let f = k;
@@ -1740,10 +1748,12 @@
                         while (m < lines.length && lines[m].kind !== 'blank' && lines[m].indent.length > L.indent.length) m++;
                         const after = lines[blankRunEnd(lines, m)];
                         if (!after || startKey(after) === startKey(L)) cont = `${N.indent}|${pipe ? 'pipe' : word.replace(/\d+/g, '#')}`;
+                        next = !!after;
+                        run = lines.slice(k, m);
                     }
                 }
                 if (!seen.has(startKey(L))) seen.set(startKey(L), []);
-                seen.get(startKey(L)).push({ L, cont, lines });
+                seen.get(startKey(L)).push({ L, cont, lines, body: lines.slice(i + 1, j), run: cont && cont !== 'x' && next ? run : null });
             }
         });
         seen.forEach(list => {
@@ -1752,9 +1762,54 @@
             // samples can't tell its lines from a footer, review 2 of #764.)
             const perSample = new Map();
             list.forEach(x => perSample.set(x.lines, (perSample.get(x.lines) || 0) + 1));
-            if (![...perSample.values()].some(n => n >= 2) || !c || c === 'x' || !list.every(x => x.cont === c)) return;
-            list.forEach(x => (x.L.goesOn = true));
+            if ([...perSample.values()].some(n => n >= 2) && c && c !== 'x' && list.every(x => x.cont === c)) {
+                list.forEach(x => (x.L.goesOn = true));
+                return;
+            }
+            goesOnToNext(list);
         });
+    }
+
+    /**
+     * goesOnToNext marks the sections of one start (markGoesOn's list)
+     * whose run past the blank line ends at the next line of that start
+     * (#769): a footer or a legend comes after the last section, so those
+     * lines are that section's by position, whatever the other sections
+     * of the start do. The last section, its run ending at the sample's
+     * end, goes on only by markGoesOn's rule, and so does every section
+     * of a start where it, or any other, has deeper lines past a blank
+     * line that don't end at the next line of the start. Not where a line out of
+     * those runs and of the sections' bodies, at the indent of a run's
+     * line, could be read by that line's pattern once it is the
+     * section's (the same label, or a line that isn't a label line, or
+     * runs whose lines aren't): a footer after the last section that
+     * repeats a line of the runs can't be told from one of its lines.
+     */
+    function goesOnToNext(list) {
+        const runs = list.filter(x => x.run);
+        // Every section of the start with deeper lines past its blank line
+        // must go on to the next one: lines left out (the last section's,
+        // a footer's) keep base's reading, and one start read both ways
+        // could turn a loud draft silent.
+        if (!runs.length || list.some(x => x.cont && !x.run)) return;
+        const own = new Set();
+        list.forEach(x => x.body.forEach(y => own.add(y)));
+        runs.forEach(x => x.run.forEach(y => own.add(y)));
+        const at = new Map(); // indent → labels of the runs' lines there (null: a line that isn't a label line)
+        runs.forEach(x => x.run.forEach(y => {
+            if (y.kind === 'blank' || !y.tokens.length) return;
+            if (!at.has(y.indent)) at.set(y.indent, new Set());
+            at.get(y.indent).add(y.kv ? y.kv.label : null);
+        }));
+        const samples = new Set(list.map(x => x.lines));
+        for (const lines of samples) {
+            for (const y of lines) {
+                if (own.has(y) || y.kind === 'blank' || !y.tokens.length || !at.has(y.indent)) continue;
+                const labels = at.get(y.indent);
+                if (!y.kv || labels.has(null) || labels.has(y.kv.label)) return;
+            }
+        }
+        runs.forEach(x => (x.L.goesOn = true));
     }
 
     function sectionGoesOn(lines, i, k) {
