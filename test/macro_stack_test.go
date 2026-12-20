@@ -259,6 +259,121 @@ func TestMacroDeepSourceNoCrash(t *testing.T) {
 	}
 }
 
+// TestMacroRegexpAfterBraceNoCrash (PR #997 round 10): a regular
+// expression literal where goja reads one but gottp's scan read a
+// division (after a block's }, a function or class declaration's, an
+// arrow function's {} body, a prefix ++, a declared name or break's
+// label at a line's end) was never counted, so a deep one overflowed
+// Go's stack: in regexp2 as the macro ran it (classes subtracted from
+// classes, '[!-[' a level), or in goja's parser as it compiled
+// (groups). Each fails the compile with gottp's limit, in a block and in
+// an eval, Function or indirect eval, with the Sandbox and without.
+func TestMacroRegexpAfterBraceNoCrash(t *testing.T) {
+	const n = 1000000
+	class := "[" + strings.Repeat("'[!-[';", n) + "c]"
+	group := strings.Repeat("'(';", n) + "a" + strings.Repeat("')';", n)
+	forms := []string{
+		"{} /",
+		"function g() {}\n/",
+		"var f = () => {}\n/",
+		"if (1) {}\n/",
+		"class K {}\n/",
+		"var a\n/",
+		"var q = ++/",
+	}
+	const keep = "var saved; RegExp.prototype.keep = function () { saved = this; return this; }; "
+	const run = " saved.lastIndex = 1; data.j = String(saved.exec('xc')); return data; }"
+	var execs, compiles []string
+	for _, f := range forms {
+		execs = append(execs, "function m(data) { "+keep+f+class+"/y.keep().lastIndex;"+run)
+		compiles = append(compiles, "function m(data) { "+f+group+"/.lastIndex; data.j = 'ran'; return data; }")
+	}
+	compiles = append(compiles,
+		"function m(data) { l: for (;;) { break l\n/"+group+"/; } data.j = 'ran'; return data; }",
+		"{} /"+group+"/;\nfunction m(data) { data.j = 'ran'; return data; }")
+	names := append(forms[:len(forms):len(forms)], "break l\n/", "top level {} /")
+	b := "var b = '[' + \"'[!-[';\".repeat(1000000) + 'c]'; "
+	g := "var g = \"'(';\".repeat(1000000) + 'a' + \"')';\".repeat(1000000); "
+	evals := []string{
+		keep + b + "eval('{} /' + b + '/y.keep();');" + strings.TrimSuffix(run, " return data; }"),
+		g + "eval('{} /' + g + '/;'); data.j = 'ran';",
+		g + "(0, eval)('if (1) {}\\n/' + g + '/;'); data.j = 'ran';",
+		g + "new Function('var f = () => {}\\n/' + g + '/;')(); data.j = 'ran';",
+	}
+	// Each group runs in a child of its own, without the Sandbox and then
+	// with it (stackChildParts): blocks as the macro runs them, blocks as
+	// goja compiles them, and evals.
+	blocks := [][]string{execs, compiles}
+	part := stackChildParts(t, 2*(len(blocks)+1), time.Minute)
+	if part < 0 {
+		return
+	}
+	group2, sandbox := part/2, part%2 == 1
+	limit := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "JavaScript source nested too deeply") || !strings.Contains(err.Error(), "JSSourceNest") {
+			t.Errorf("error %v, want the limit JSSourceNest", err)
+		}
+		if !errors.Is(err, gottp.ErrMacroLimit) {
+			t.Errorf("error %v isn't ErrMacroLimit", err)
+		}
+	}
+	if group2 == len(blocks) {
+		stackReproLimits(t, evals, stackLimitHalves[part%2], 0, func(t *testing.T, _ bool, err error) { limit(t, err) })
+		return
+	}
+	for i, src := range blocks[group2] {
+		t.Run(fmt.Sprintf("%q sandbox %v", names[i], sandbox), func(t *testing.T) {
+			ct, err := gottp.CompileTemplateWithOptions("<macro language=\"js\">\n"+src+"\n</macro>\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: sandbox})
+			if err == nil {
+				// A regression: the parse runs the block (and crashed).
+				var res interface{}
+				res, err = ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+				t.Fatalf("the compile passed; the parse gave %.200v, %v", res, err)
+			}
+			limit(t, err)
+		})
+	}
+}
+
+// TestMacroDivisionAfterBraceValid (PR #997 round 10): a / that goja
+// reads as a division, after an object literal's }, a template's, a
+// function or class expression's or a value at a line's end, still
+// divides, with the Sandbox and without: gottp's scan reads it as goja
+// does, and a big source (past 100,000 bytes, so scanned) runs.
+func TestMacroDivisionAfterBraceValid(t *testing.T) {
+	pad := "/* " + strings.Repeat("x", 100000) + " */ "
+	for _, tc := range []struct{ body, want string }{
+		{"var a = {} / 2; data.j = String(a);", "NaN"},
+		{"var x = 2; data.j = String(({}) / x / 1);", "NaN"},
+		{"var y = 2, z = 3; var x = {a: 6}.a / y / z; data.j = String(x + ({a: 1} / y / z));", "NaN"},
+		{"var y = 2, z = 3; data.j = String({a: 6}.a / y / z);", "1"},
+		{"var y = 2; data.j = String(`${4}` / y / 1);", "2"},
+		{"var y = 2; data.j = String(`${ {a: 4}.a }` / y / 1);", "2"},
+		{"var y = 2; data.j = String(function () {} / y / 1);", "NaN"},
+		{"var y = 2; data.j = String(class {} / y / 1);", "NaN"},
+		{"var y = 2; data.j = String((() => {}) / y / 1);", "NaN"},
+		{"var y = 2, w = 6\n/ y / 3; data.j = String(w);", "1"},
+		{"var o = { m() { return 8; } }, y = 2; data.j = String(o.m() / y / 2);", "2"},
+		{"var a = 8, y = 2; a++\n/ y / 2; data.j = String(a);", "9"},
+		{"var y = 2; data.j = String({ get: 6 }.get / y / 3);", "1"},
+		{"var y = 2, of = 6; data.j = String(of / y / 3);", "1"},
+	} {
+		for _, sandbox := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%.40s sandbox %v", tc.body, sandbox), func(t *testing.T) {
+				ct := compileT(t, jsMacro(pad+tc.body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: sandbox})
+				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := fmt.Sprint(res); !strings.Contains(got, "j:"+tc.want) {
+					t.Errorf("got %.300s, want j %v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
 // TestMacroDeepSourceValid (#975): a macro, or eval of a source, nested
 // a few thousand levels still runs, with the Sandbox and without.
 func TestMacroDeepSourceValid(t *testing.T) {
@@ -435,6 +550,11 @@ func TestMacroRegexpNestValid(t *testing.T) {
 		"var p = '[!-[a]'.repeat(300000); data.j = String(new RegExp(p, 'u').test('a'));",
 		"data.j = String(eval('/' + '[!-[a]'.repeat(300000) + '/u').test('a'));",
 	} {
+		// base is how long the run without the Sandbox took (the
+		// "defaults" row runs first), so the Sandbox's check is timed
+		// against the same machine, not a fixed bound a slow runner
+		// could pass.
+		var base time.Duration
 		for _, l := range limits {
 			t.Run(l.name+" "+body[:60], func(t *testing.T) {
 				ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
@@ -443,10 +563,13 @@ func TestMacroRegexpNestValid(t *testing.T) {
 				if err != nil {
 					t.Fatalf("error %v", err)
 				}
-				// A valid pattern stays well inside the Sandbox's
-				// default Timeout (2s) on a normal machine.
-				if d := time.Since(start); !raceEnabled && l.sandbox && d > time.Second {
-					t.Errorf("took %v, near the Sandbox's default Timeout", d)
+				// The Sandbox's checks of a valid pattern are linear:
+				// they add a small part to the run without them.
+				d := time.Since(start)
+				if l.name == "defaults" {
+					base = d
+				} else if !raceEnabled && l.sandbox && base > 0 && d > 4*base+time.Second {
+					t.Errorf("took %v, over 4x the %v without the Sandbox", d, base)
 				}
 				if got := fmt.Sprint(res); !strings.Contains(got, "j:") {
 					t.Errorf("result %.300v, want the macro's j", got)

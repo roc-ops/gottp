@@ -43,32 +43,132 @@ func sourceNestError(at int) error {
 // JSSourceNest, or -1 when it doesn't (see JSSourceNest). It is one pass
 // over src, a rough lexer: it skips strings, comments, template text and
 // regular expression literals, so a bracket inside one doesn't count.
-// Where it can't tell a regular expression from a division it errs
-// toward counting more, never less.
+// It reads a / as goja's parser does on a valid program (see ctxStmt):
+// after a } that closes a block, a function or class declaration's body
+// or an arrow function's body, a / starts a regular expression; after
+// one that closes an object literal, a template's ${, or a function or
+// class expression's body, it divides. A program goja's parser rejects
+// never runs, so where the two could differ only on one, the count may
+// be off but no pattern compiles.
 func jsSourceNest(src string) int {
 	if len(src) < JSSourceNest/2 {
 		return -1
 	}
+	return jsSourceNestScan(src, nil)
+}
+
+// jsSourceNestScan is jsSourceNest's pass over src, whatever its
+// length; onRegexp, when it isn't nil, gets the offset of each regular
+// expression literal the pass reads (a test checks them against goja's
+// parser).
+func jsSourceNestScan(src string, onRegexp func(at int)) int {
 	const (
 		bracket = 2
 		token   = 1
 	)
-	type frame struct {
-		open     byte  // '(', '[', '{' or '`' (a template's ${)
-		restore  int64 // the cost before the bracket opened
-		base     int64 // the cost just inside it, where a comma resets it
-		ctrlHead bool  // the ( of if, while, for or with: its statement nests
-	}
 	var (
-		stack []frame
+		stack []jsFrame
 		cost  int64
 		limit = int64(JSSourceNest)
-		// last is the kind of the previous token: what a / after it is
-		// and whether a line break after it can end a statement.
+		// last is the kind of the previous token, for the count: whether
+		// a line break after it can end a statement.
 		last    = lastNone
 		lastCtl bool // the previous token was if, while, for or with
 		newline bool // a line break since the previous token
+		// ctx is what goja's parser reads next (jsCtx): whether a / is a
+		// regular expression or a division, and a { a block or an object.
+		ctx = ctxStmt
+		// prev is what the previous token leaves for the next one.
+		prev jsPrev
+		// fn is a function keyword whose ( hasn't come yet, at depth
+		// fnDepth; classes are class keywords whose { hasn't.
+		fn      jsFn
+		fnOn    bool
+		fnDepth int
+		classes []jsClass
+		// restricted: the previous token was return, yield, break,
+		// continue or throw, after which a line break ends the statement.
+		restricted bool
+		// noASI: the previous token was function, function's * or class,
+		// which a line break after doesn't end.
+		noASI bool
+		// caseOpen: a case or default whose : hasn't come yet.
+		caseOpen bool
+		// named, postfix: the previous token was jsPrev.name or
+		// jsPrev.postfix.
+		named, postfix bool
+		// decls are the depths of var, let and const statements still
+		// being read (not in a for's head), innermost last: a , at that
+		// depth names the next variable.
+		decls []int
+		// dos are the depths of do statements whose while hasn't come.
+		dos []int
+		// concise are the arrow functions whose body is an expression,
+		// still being read, innermost last.
+		concise []jsConcise
+		// rootTernary counts the ? of conditionals not yet at their :,
+		// outside any bracket.
+		rootTernary int
 	)
+	top := func() *jsFrame {
+		if n := len(stack); n > 0 {
+			return &stack[n-1]
+		}
+		return nil
+	}
+	ternary := func() *int {
+		if f := top(); f != nil {
+			return &f.ternary
+		}
+		return &rootTernary
+	}
+	// stmtList reports whether the innermost bracket holds statements.
+	stmtList := func() bool {
+		f := top()
+		return f == nil || f.kind.statements()
+	}
+	// keyPart reports whether the innermost bracket is an object literal
+	// or a class body, at a property's name rather than its value.
+	keyPart := func() *jsFrame {
+		if f := top(); f != nil && (f.kind == frameObject || f.kind.class()) && !f.value {
+			return f
+		}
+		return nil
+	}
+	// flags are whether yield and await are keywords here.
+	flags := func() (gen, async bool) {
+		d := len(stack)
+		if k := len(concise); k > 0 && concise[k-1].depth == d {
+			return concise[k-1].gen, concise[k-1].async
+		}
+		if f := top(); f != nil {
+			return f.gen, f.async
+		}
+		return false, false
+	}
+	// endConcise ends the arrow functions whose expression body ends at
+	// the current depth.
+	endConcise := func() {
+		d := len(stack)
+		for k := len(concise); k > 0 && concise[k-1].depth >= d; k-- {
+			concise = concise[:k-1]
+		}
+	}
+	// endDecl ends the declarations at depth d and deeper.
+	endDecl := func(d int) {
+		for len(decls) > 0 && decls[len(decls)-1] >= d {
+			decls = decls[:len(decls)-1]
+		}
+	}
+	// declare starts a var, let or const declaration (not in a for's
+	// head, where no line break ends it).
+	declare := func() bool {
+		if f := top(); f == nil || f.kind != frameCtl {
+			decls = append(decls, len(stack))
+			return true
+		}
+		return false
+	}
 	reset := func() {
 		if n := len(stack); n > 0 {
 			cost = stack[n-1].base
@@ -88,9 +188,30 @@ func jsSourceNest(src string) int {
 	// startTok begins a token of kind k at i: a line break before it
 	// ends the statement where the previous token can end one and this
 	// one can't go on from it (automatic semicolon insertion, roughly).
+	// For ctx, it does what goja does: after a line break, a token that
+	// can't go on from an expression's end starts a statement, and so
+	// does any token after return, yield, break, continue or throw.
 	startTok := func(k int, word string) {
 		if newline && last == lastEnd && startsStatement(k, word) {
 			reset()
+		}
+		if newline && !noASI {
+			switch {
+			case restricted || named && word != "=" ||
+				ctx == ctxEnd && stmtList() && startsStatement(k, word) && (word != "`" || postfix):
+				ctx = ctxStmt
+				endConcise()
+				endDecl(len(stack))
+			case ctx == ctxEnd && (k == kindWord && word != "in" && word != "instanceof" ||
+				k == kindLiteral && word != "`" || word == "#"):
+				// A class field's value ends at a line break before the
+				// next member (a name, a string or number or #, not in,
+				// instanceof or a template that tags it; * multiplies).
+				if f := top(); f != nil && f.kind.class() && f.value {
+					f.value, f.keyGen, f.keyAsync = false, false, 0
+					ctx = ctxExpr
+				}
+			}
 		}
 		newline = false
 	}
@@ -127,35 +248,127 @@ func jsSourceNest(src string) int {
 			continue
 		}
 		at := i
+		nl := newline
+		p := prev
+		prev = jsPrev{}
+		if p.arrow && c != '{' {
+			// An arrow function's body is an expression: goja reads it
+			// with yield and await as the arrow sets them.
+			gen, async := flags()
+			if p.arrowAsync != async {
+				gen, async = false, p.arrowAsync
+			}
+			concise = append(concise, jsConcise{depth: len(stack), ternary: *ternary(), gen: gen, async: async})
+		}
+		restricted, noASI, named, postfix = p.restricted, p.function || p.class, p.name, p.postfix
+		if ctx == ctxStmt && c != ',' {
+			// A statement starts: the declaration before it is over (a ,
+			// after an arrow function's {} body goes on with it).
+			endDecl(len(stack))
+		}
+		if fnOn && !(c == '(' || c == '*' || jsIdentStart(c)) {
+			fnOn = false
+		}
 		switch {
 		case c == '"' || c == '\'':
 			startTok(kindLiteral, "")
 			i = skipQuoted(src, i)
 			last, lastCtl = lastEnd, false
+			ctx = ctxEnd
 			if add(token) {
 				return at
 			}
 		case c == '`':
-			startTok(kindLiteral, "")
+			startTok(kindLiteral, "`")
 			var open bool
 			i, open = skipTemplate(src, i+1)
 			if open {
-				stack = append(stack, frame{open: '`', restore: cost, base: cost + bracket})
+				gen, async := flags()
+				stack = append(stack, jsFrame{open: '`', restore: cost, base: cost + bracket, kind: frameTemplate, gen: gen, async: async})
 				if add(bracket) {
 					return at
 				}
 				last, lastCtl = lastNone, false
+				ctx = ctxExpr
 				continue
 			}
 			last, lastCtl = lastEnd, false
+			ctx = ctxEnd
 			if add(token) {
 				return at
 			}
 		case c == '(' || c == '[' || c == '{':
 			startTok(kindOpen, "")
-			stack = append(stack, frame{open: c, restore: cost, base: cost + bracket, ctrlHead: c == '(' && lastCtl})
+			gen, async := flags()
+			fr := jsFrame{open: c, restore: cost, base: cost + bracket, ctrlHead: c == '(' && lastCtl, gen: gen, async: async}
+			inner := ctxExpr
+			switch c {
+			case '(':
+				switch kp := keyPart(); {
+				case fnOn && fnDepth == len(stack):
+					fr.kind, fr.fn = frameParams, fn
+					fr.gen, fr.async = fn.gen, fn.async
+				case kp != nil:
+					// A method's parameters: async and * before its name
+					// make it async or a generator.
+					asyncs := kp.keyAsync
+					if p.asyncWord {
+						asyncs-- // async( names the method
+					}
+					fr.kind, fr.fn = frameParams, jsFn{body: frameMethod, gen: kp.keyGen, async: asyncs > 0}
+					fr.gen, fr.async = fr.fn.gen, fr.fn.async
+				case p.ctl:
+					fr.kind, fr.forHead, fr.doWhile = frameCtl, p.forWord, p.doWhile
+				default:
+					fr.kind, fr.asyncParen = frameParen, p.asyncWord && !nl
+				}
+				fnOn = false
+			case '[':
+				fr.kind = frameIndex
+				if p.let {
+					declare() // let [a] = ...
+				}
+			case '{':
+				d := len(stack)
+				if p.let {
+					declare() // let {a} = ...
+				}
+				kp := keyPart()
+				switch {
+				case p.hasBody:
+					fr.kind, fr.gen, fr.async = p.body.body, p.body.gen, p.body.async
+				case p.arrow:
+					fr.kind, fr.gen, fr.async = frameArrow, false, p.arrowAsync
+				case len(classes) > 0 && classes[len(classes)-1].depth == d && ctx == ctxEnd:
+					fr.kind = classes[len(classes)-1].kind
+					classes = classes[:len(classes)-1]
+				case kp != nil && kp.kind.class() && p.static:
+					fr.kind, fr.gen, fr.async = frameMethod, false, false // a static block
+				case ctx == ctxStmt:
+					fr.kind = frameBlock
+				case ctx == ctxExpr || p.let:
+					fr.kind = frameObject
+				case nl && stmtList():
+					// A line break ended the statement: this is a block,
+					// and an arrow's expression body before it is over.
+					endConcise()
+					fr.kind = frameBlock
+					fr.gen, fr.async = flags()
+				default:
+					fr.kind = frameObject
+				}
+				if fr.kind == frameObject {
+					inner = ctxExpr
+				} else if fr.kind.class() {
+					inner = ctxExpr
+				} else {
+					inner = ctxStmt
+				}
+			}
+			stack = append(stack, fr)
 			i++
 			last, lastCtl = lastNone, false
+			ctx = inner
 			if add(bracket) {
 				return at
 			}
@@ -166,6 +379,7 @@ func jsSourceNest(src string) int {
 			if k == 0 {
 				// Unbalanced: goja rejects it; count it as a token.
 				last, lastCtl = lastEnd, false
+				ctx = ctxEnd
 				if add(token) {
 					return at
 				}
@@ -174,16 +388,30 @@ func jsSourceNest(src string) int {
 			f := stack[k-1]
 			stack = stack[:k-1]
 			cost = f.restore
+			for len(classes) > 0 && classes[len(classes)-1].depth > len(stack) {
+				classes = classes[:len(classes)-1]
+			}
+			endDecl(len(stack) + 1)
+			for len(dos) > 0 && dos[len(dos)-1] > len(stack) {
+				dos = dos[:len(dos)-1]
+			}
+			if fnOn && fnDepth > len(stack) {
+				fnOn = false
+			}
+			for k := len(concise); k > 0 && concise[k-1].depth > len(stack); k-- {
+				concise = concise[:k-1]
+			}
 			if f.open == '`' && c == '}' {
 				// The end of a template's ${...}: the template goes on.
 				var open bool
 				i, open = skipTemplate(src, i)
 				if open {
-					stack = append(stack, frame{open: '`', restore: cost, base: cost + bracket})
+					stack = append(stack, jsFrame{open: '`', restore: cost, base: cost + bracket, kind: frameTemplate, gen: f.gen, async: f.async})
 					if add(bracket) {
 						return at
 					}
 					last, lastCtl = lastNone, false
+					ctx = ctxExpr
 					continue
 				}
 			}
@@ -193,6 +421,25 @@ func jsSourceNest(src string) int {
 				// statement after it is inside it, whatever line it is on.
 				last = lastNone
 			}
+			ctx = ctxEnd
+			switch f.kind {
+			case frameCtl:
+				ctx, prev.stmtBody = ctxStmt, !f.doWhile
+			case frameParams:
+				prev.body, prev.hasBody = f.fn, true
+			case frameParen:
+				prev.closeAsync = f.asyncParen
+			case frameBlock, frameFuncDecl, frameClassDecl, frameArrow:
+				// A statement ends: a / after it starts a regular
+				// expression. (An arrow function's body ends its
+				// expression too: only a line break can follow it, and
+				// then a statement.)
+				ctx = ctxStmt
+			case frameMethod:
+				if kp := top(); kp != nil {
+					kp.keyGen, kp.keyAsync = false, 0
+				}
+			}
 			if add(token) {
 				return at
 			}
@@ -200,7 +447,27 @@ func jsSourceNest(src string) int {
 			newline = false
 			i++
 			reset()
+			if d := len(decls); d > 0 && decls[d-1] == len(stack) {
+				if c == ',' && *ternary() == 0 {
+					prev.binding = true // var a = 1, b
+				} else if c == ';' {
+					decls = decls[:d-1]
+				}
+			}
 			last, lastCtl = lastNone, false
+			ctx = ctxExpr
+			if f := top(); f != nil && (f.kind == frameObject || f.kind.class() && c == ';') {
+				// The next property's name. (goja reads a class field's
+				// value as an expression: a comma goes on with it.)
+				f.value, f.keyGen, f.keyAsync = false, false, 0
+			}
+			if c == ';' {
+				if stmtList() {
+					ctx = ctxStmt
+				}
+				*ternary() = 0
+			}
+			endConcise()
 		case jsIdentStart(c):
 			j := identEnd(src, i)
 			word := src[i:j]
@@ -213,6 +480,100 @@ func jsSourceNest(src string) int {
 				last = lastNone
 			}
 			lastCtl = ctl
+			at0 := ctx
+			ctx = ctxEnd
+			gen, async := flags()
+			if p.binding || p.let && declare() || p.breakWord && !nl {
+				prev.name = true // goja's let declares before any word
+			}
+			switch kp := keyPart(); {
+			case p.dot:
+				// A property's name, whatever the word.
+			case kp != nil:
+				// A property's or a member's name, or a word before one.
+				switch word {
+				case "async":
+					kp.keyAsync++
+					prev.asyncWord = true
+				case "static":
+					prev.static = true
+				}
+			default:
+				switch word {
+				case "if", "while", "with", "switch":
+					prev.ctl = true
+					if d := len(dos); word == "while" && d > 0 && dos[d-1] == len(stack) && at0 == ctxStmt && !p.stmtBody {
+						// The while that ends do's body, not a loop's head.
+						dos, prev.doWhile = dos[:d-1], true
+					}
+				case "for":
+					prev.ctl, prev.forWord = true, true
+				case "catch":
+					prev.ctl = true
+					ctx = ctxStmt // catch { (no binding) is a block
+				case "await":
+					if p.forWord {
+						prev.ctl, prev.forWord = true, true // for await (
+					}
+					if async {
+						ctx = ctxExpr
+					}
+				case "yield":
+					if gen {
+						ctx, prev.restricted = ctxExpr, true
+					}
+				case "return", "throw", "break", "continue":
+					ctx, prev.restricted = ctxExpr, true
+					prev.breakWord = word == "break" || word == "continue"
+				case "do", "else":
+					ctx, prev.stmtBody = ctxStmt, true
+					if word == "do" {
+						dos = append(dos, len(stack))
+					}
+				case "try", "finally", "debugger":
+					ctx = ctxStmt
+				case "default":
+					caseOpen = caseOpen || at0 == ctxStmt
+				case "typeof", "void", "delete", "new", "in", "instanceof", "case", "extends", "var", "const", "import", "export":
+					ctx = ctxExpr
+					caseOpen = caseOpen || word == "case" && at0 == ctxStmt
+					if word == "var" || word == "const" {
+						prev.binding = declare()
+					}
+				case "of":
+					if f := top(); f != nil && f.kind == frameCtl && f.forHead && at0 == ctxEnd {
+						ctx = ctxExpr // for (x of ...)
+					}
+				case "let":
+					// let where a statement starts in a list declares: {
+					// after it, on whatever line, is a pattern. As the
+					// body of if, a label and so on, it is a name.
+					prev.let = at0 == ctxStmt && !p.stmtBody
+				case "function":
+					body := frameFuncExpr
+					stmt := at0 == ctxStmt
+					fasync := p.asyncWord && !nl
+					if fasync {
+						stmt = p.asyncStmt
+					}
+					if stmt {
+						body = frameFuncDecl
+					}
+					fn, fnOn, fnDepth = jsFn{body: body, async: fasync}, true, len(stack)
+					prev.function = true
+				case "class":
+					kind := frameClassExpr
+					if at0 == ctxStmt {
+						kind = frameClassDecl
+					}
+					classes = append(classes, jsClass{depth: len(stack), kind: kind})
+					prev.class = true
+				case "async":
+					prev.asyncWord, prev.asyncStmt = true, at0 == ctxStmt
+				default:
+					prev.identAsync = p.asyncWord && !nl
+				}
+			}
 			if add(token) {
 				return at
 			}
@@ -225,31 +586,81 @@ func jsSourceNest(src string) int {
 			}
 			i = j
 			last, lastCtl = lastEnd, false
+			ctx = ctxEnd
 			if add(token) {
 				return at
 			}
-		case c == '/' && last != lastEnd:
-			// A regular expression literal: after an operator, an open
-			// bracket, a keyword or the start, as the parser reads it.
-			// goja's regular expression parser recurses a group at a
-			// time too, and regexp2 a group or a class subtracted from
-			// a class: each open at once, by the reading that nests it
-			// more (regexpDepth), counts 1 while the literal is read.
+		case c == '/' && (ctx != ctxEnd || p.name && newline):
+			// A regular expression literal, where goja's parser reads
+			// an expression (jsCtx). goja's regular expression parser
+			// recurses a group at a time too, and regexp2 a group or a
+			// class subtracted from a class: each open at once, by the
+			// reading that nests it more (regexpDepth), counts 1 while
+			// the literal is read.
 			startTok(kindLiteral, "")
+			if onRegexp != nil {
+				onRegexp(at)
+			}
 			var groups int64
 			i, groups = skipRegexp(src, i+1)
 			last, lastCtl = lastEnd, false
+			ctx = ctxEnd
 			if add(token + groups) {
 				return at
 			}
 			cost -= groups
 		default:
 			op := jsPunctuator(src[i:])
+			if op == "?." && i+2 < n && src[i+2] >= '0' && src[i+2] <= '9' {
+				op = "?" // a ? b?.5:1 is a conditional
+			}
 			startTok(kindOp, op)
 			i += len(op)
 			last, lastCtl = lastNone, false
 			if op == "++" || op == "--" {
 				last = lastEnd
+			}
+			at0 := ctx
+			ctx = ctxExpr
+			kp := keyPart()
+			switch op {
+			case "=>":
+				prev.arrow, prev.arrowAsync = true, p.closeAsync || p.identAsync
+			case ".", "?.", "#":
+				prev.dot = true
+			case "?":
+				*ternary()++
+			case ":":
+				t := ternary()
+				switch {
+				case kp != nil && kp.kind == frameObject:
+					kp.value = true
+				case *t > 0:
+					*t--
+					for k := len(concise); k > 0 && concise[k-1].depth == len(stack) && concise[k-1].ternary > *t; k-- {
+						concise = concise[:k-1]
+					}
+				case stmtList():
+					ctx = ctxStmt // a label, or a case's or default's :
+					prev.stmtBody, caseOpen = !caseOpen, false
+				}
+			case "++", "--":
+				if at0 == ctxEnd && !nl {
+					ctx = ctxEnd // postfix
+					prev.postfix = true
+				}
+			case "*":
+				if p.function && fnOn {
+					fn.gen = true
+					prev.function = true
+				}
+				if kp != nil {
+					kp.keyGen = true
+				}
+			case "=", "...":
+				if kp != nil {
+					kp.value = true
+				}
 			}
 			if add(token) {
 				return at
@@ -257,6 +668,138 @@ func jsSourceNest(src string) int {
 		}
 	}
 	return -1
+}
+
+// What goja's parser reads after a token, for jsSourceNest: it decides
+// whether a / starts a regular expression literal or divides, and
+// whether a { opens a block or an object literal. goja's lexer reads /
+// as division, and its parser reads it again as a regular expression
+// only where an expression starts (parsePrimaryExpression); so it is the
+// parser's place that decides, as it is here. The places follow goja's
+// rules: a block's } ends a statement, and an expression's } an operand;
+// a name after ., ?. or # is an operand, never a keyword; let declares
+// only at a statement list's start before a name, [ or {; of, yield,
+// await and async are names where goja reads them as names; ++ and --
+// are postfix after an operand on the same line; a line break after a
+// declared name, a break or continue label, a restricted production's
+// word (return, throw, yield, ...) or a postfix ++ ends the statement;
+// the ) of if, while, for, with, switch, catch and a do's while starts a
+// statement; a class field ends at a line break before a name, # or a
+// literal; and a concise arrow body ends at the token that ends its
+// expression.
+const (
+	ctxStmt = iota // a statement: / starts a regular expression, { a block
+	ctxExpr        // an expression: / starts a regular expression, { an object
+	ctxEnd         // after an operand: / divides
+)
+
+// jsFrameKind is what a bracket jsSourceNest has open is.
+type jsFrameKind uint8
+
+const (
+	frameParen     jsFrameKind = iota // ( of an expression
+	frameCtl                          // ( of if, while, for, with, switch or catch
+	frameParams                       // ( of a function's or a method's parameters
+	frameIndex                        // [
+	frameTemplate                     // a template's ${
+	frameObject                       // { of an object literal (or pattern)
+	frameBlock                        // { of a block or a switch's body
+	frameFuncDecl                     // { of a function declaration's body
+	frameFuncExpr                     // { of a function expression's body
+	frameArrow                        // { of an arrow function's body
+	frameMethod                       // { of a method's body or a class's static block
+	frameClassDecl                    // { of a class declaration's body
+	frameClassExpr                    // { of a class expression's body
+)
+
+// statements reports whether the bracket holds statements.
+func (k jsFrameKind) statements() bool {
+	switch k {
+	case frameBlock, frameFuncDecl, frameFuncExpr, frameArrow, frameMethod:
+		return true
+	}
+	return false
+}
+
+// class reports whether the bracket is a class's body.
+func (k jsFrameKind) class() bool {
+	return k == frameClassDecl || k == frameClassExpr
+}
+
+// jsFn is a function whose body hasn't opened yet: its body's kind,
+// and whether it is a generator (yield is a keyword in it) and async
+// (await is).
+type jsFn struct {
+	body       jsFrameKind
+	gen, async bool
+}
+
+// jsFrame is a bracket jsSourceNest has open.
+type jsFrame struct {
+	open     byte  // '(', '[', '{' or '`' (a template's ${)
+	restore  int64 // the cost before the bracket opened
+	base     int64 // the cost just inside it, where a comma resets it
+	ctrlHead bool  // the ( of if, while, for or with: its statement nests
+	kind     jsFrameKind
+	// gen and async: yield and await are keywords inside it.
+	gen, async bool
+	// ternary counts the ? of conditionals inside it not yet at their :.
+	ternary int
+	// value: an object literal or class body is at a property's value
+	// (after its : or =), not at its name; keyGen and keyAsync are the *
+	// and async before a method's name.
+	value    bool
+	keyGen   bool
+	keyAsync int
+	forHead  bool // a for's (: of in it can be a keyword
+	doWhile  bool // the ( of do ... while (: no body after it
+	// asyncParen: the ( follows async, and so can be an async arrow
+	// function's parameters.
+	asyncParen bool
+	fn         jsFn // frameParams: the function whose parameters these are
+}
+
+// jsClass is a class keyword whose body hasn't opened yet, at depth.
+type jsClass struct {
+	depth int
+	kind  jsFrameKind
+}
+
+// jsConcise is an arrow function whose body is an expression, opened at
+// depth with ternary ? open: yield and await are keywords in it as gen
+// and async say.
+type jsConcise struct {
+	depth, ternary int
+	gen, async     bool
+}
+
+// jsPrev is what a token leaves for the next one to read.
+type jsPrev struct {
+	arrow, arrowAsync bool // => (of an async arrow function)
+	dot               bool // . ?. or #: a name follows
+	asyncWord         bool // the word async
+	asyncStmt         bool // ... where a statement starts
+	identAsync        bool // a name after async: async x => ...
+	closeAsync        bool // the ) of a ( after async
+	static            bool // static, in a class's body
+	ctl, forWord      bool // if, while, for, with, switch, catch (for, for await)
+	restricted        bool // return, yield, break, continue, throw
+	let               bool // let that declares
+	binding           bool // var, let, const or a declaration's ,
+	breakWord         bool // break or continue
+	postfix           bool // a postfix ++ or --, which a template can't tag
+	doWhile           bool // the while that ends a do statement
+	// name: a variable's name in a declaration, or break's or
+	// continue's label. Nothing on the next line goes on from it but =
+	// or ,: a / there starts a statement, so a regular expression.
+	name bool
+	// stmtBody: a statement starts that is the body of if, for, while,
+	// with, do, else or a label, where let can't declare.
+	stmtBody bool
+	function bool // function or function*
+	class    bool // class
+	body     jsFn // the ) of a function's parameters ...
+	hasBody  bool // ... when this is set
 }
 
 // What the previous token was, for jsSourceNest: one that can end an
