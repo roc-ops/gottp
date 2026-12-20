@@ -370,7 +370,14 @@
     //    (`0800`, `-07`; a lone 0 is none) has no to_int: its pattern
     //    stays, so the value keeps its text (#991, keepZeros). Else the
     //    template is that of 61.
-    const GENERATOR_VERSION = 'generate-core/62';
+    // 63: a row under a header and a dash rule line (most often one read
+    //    as a section, with deeper lines under it) is in doubt where its
+    //    line puts two captures in one dash run under a one-word header
+    //    cell, or a literal word in a run where another line of its group
+    //    captures, or is a full row reading a run as literal words only
+    //    where another full row of its group in the block does too
+    //    (ruleDoubts, #770). Doubts only: the template is that of 62.
+    const GENERATOR_VERSION = 'generate-core/63';
 
     // ------------------------------------------------------------ samples
 
@@ -9435,6 +9442,94 @@
     }
 
     /**
+     * ruleDoubts puts in doubt a row under a header with a rule line that
+     * its line reads apart from the rule's columns (#770 item 5). Most
+     * often: rows with deeper lines under each ("\tPort Members: …") are
+     * read as sections, not by their header, and a two-word name was read as
+     * fixed text ("{{ guest }} Guest Access Port …", the name lost and
+     * the Id named "guest") or as two values ("Trusted" and "Wifi"), with
+     * gate 1 passing; a table read by its header can split one cell
+     * ("1087 days, 21:24:36" under "Uptime") too. By positions alone:
+     * - the header is a line no data line reads, of two or more words,
+     *   right over a rule line of two or more dash runs, each of its
+     *   words inside one run and each run holding one of its words or
+     *   more: each run is one column;
+     * - its rows are the lines at its indent up to a blank line or a
+     *   shallower line (deeper lines skipped), with no tab, each read by
+     *   a line of one word per part (simParts' fixed) whose words are
+     *   each inside one run, so each part is in one column;
+     * - a row is in doubt when its line reads two words side by side in
+     *   one run under a one-word header cell as two values (one cell,
+     *   two fields), or reads a word in a run as fixed text where
+     *   another line of its group reads a word in that run as a value
+     *   (a value lost, and the values after it named off), or is a full
+     *   row (a word in each run) whose line reads a run as fixed text
+     *   only where another full row of its group in the block reads that
+     *   run as fixed text only too (a column frozen: "IVL" in each row,
+     *   or one line per row, "guest" and "Trusted Wifi"). One such row
+     *   alone (a footer, "Total 3") is not in doubt.
+     * A header cell of two or more words over one run ("Port State" over
+     * "Gi1 up") may be two columns that share a rule, and a row read in
+     * its columns is a reading by position: both are left as they were.
+     */
+    function ruleDoubts(ctx, groups, all) {
+        const by = new Map();
+        dataEntries(groups).forEach(({ tl, g }) => {
+            if (tl.pipe) return;
+            (tl.src || []).forEach(L => {
+                if (!L || L.raw === undefined) return;
+                if (!by.has(L)) by.set(L, []);
+                by.get(L).push({ tl, g });
+            });
+        });
+        const RULE = /^ *-+(?: +-+)+ *$/;
+        all.forEach(lines => lines.forEach((H, i) => {
+            const R = lines[i + 1];
+            if (!R || by.has(H) || H.kind === 'blank' || !H.tokens || H.tokens.length < 2 || /\t/.test(H.raw) || !RULE.test(R.raw)) return;
+            const runs = simTokens(R.raw).toks;
+            const runOf = t => runs.findIndex(c => t.start >= c.start && t.end <= c.end);
+            const heads = runs.map(() => 0);
+            for (const t of simTokens(H.raw).toks) {
+                const c = runOf(t);
+                if (c < 0) return;
+                heads[c]++;
+            }
+            if (heads.some(n => n === 0)) return;
+            const ind = H.raw.match(/^ */)[0].length;
+            // (Each row: its line, its group and, per part, its run and
+            // whether it is a value.)
+            const rows = [];
+            for (let j = i + 2; j < lines.length && lines[j].kind !== 'blank'; j++) {
+                const L = lines[j];
+                const own = L.raw.match(/^[ \t]*/)[0];
+                if (/\t/.test(own) || own.length > ind) continue;
+                if (own.length < ind) break;
+                if (/\t/.test(L.raw) || !by.has(L)) continue;
+                const toks = simLine(L.raw).toks;
+                const at = toks.map(runOf);
+                if (at.some(c => c < 0)) continue;
+                by.get(L).forEach(({ tl, g }) => {
+                    const sp = simParts(tl);
+                    if (sp.fixed !== sp.parts.length || sp.parts.length !== toks.length || !simMatch(tl, L.raw)) return;
+                    rows.push({ L, tl, g, at, vars: sp.parts.map(p => p.lit === undefined) });
+                });
+            }
+            // (The runs a full row, one with a word in each run, reads as
+            // fixed text only.)
+            const fixedRuns = x => {
+                if (new Set(x.at).size !== runs.length) return [];
+                return runs.map((_, c) => c).filter(c => x.at.every((d, k) => d !== c || !x.vars[k]));
+            };
+            const frozen = x => fixedRuns(x).some(c => rows.some(y => y.L !== x.L && y.g === x.g && fixedRuns(y).includes(c)));
+            rows.forEach(x => {
+                const split = x.at.some((c, k) => k > 0 && c === x.at[k - 1] && heads[c] === 1 && x.vars[k] && x.vars[k - 1]);
+                const fixedOff = x.at.some((c, k) => !x.vars[k] && rows.some(y => y.g === x.g && y.tl !== x.tl && y.at.some((d, m) => d === c && y.vars[m])));
+                if (split || fixedOff || frozen(x)) ctx.doubts.push({ L: x.L, g: x.g });
+            });
+        }));
+    }
+
+    /**
      * sparseDoubts puts in doubt a row of a table read into a group of one
      * record (#966): a line no list group's line reads, read by a line of
      * a group of one record with two lines or more, whose nearest line
@@ -14763,6 +14858,7 @@
                 try {
                     strayDoubts(built.ctx, built.groups, built.all);
                     sparseDoubts(built.ctx, built.groups, built.all);
+                    ruleDoubts(built.ctx, built.groups, built.all);
                 } catch (err) {
                     if (!(err instanceof BudgetExceeded)) throw err;
                 } finally {
