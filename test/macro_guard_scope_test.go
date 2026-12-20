@@ -122,7 +122,9 @@ func TestMacroTopLevelValid(t *testing.T) {
 //
 // Each case walks the full 1,048,576 levels, a reviver call each: about
 // 0.3 s, and 2.5 s under the race detector here, more on a slow runner.
-// So, as in TestMacroResultNestNoCrash, the Sandbox row runs with every
+// So each script runs in a child of its own (PR #997 round 6: the 20
+// cases in one child took 38 s under the race detector here), and, as
+// in TestMacroResultNestNoCrash, the Sandbox row runs with every
 // other Sandbox limit at its default and a Timeout of a minute, so that
 // it is the walk's limit, not the Timeout, that fails it, and the child
 // and each case have more time under the race detector. (At the default
@@ -133,9 +135,6 @@ func TestMacroJSONReviverNoCrash(t *testing.T) {
 	if raceEnabled {
 		childLimit, caseLimit = 10*time.Minute, time.Minute
 	}
-	if !stackChildFor(t, childLimit) {
-		return
-	}
 	limits := append(stackLimits[:0:0], stackLimits...)
 	for i := range limits {
 		if limits[i].sandbox && limits[i].opts == nil {
@@ -144,35 +143,40 @@ func TestMacroJSONReviverNoCrash(t *testing.T) {
 		}
 	}
 	const cyc = "var cyc = []; cyc[0] = cyc; "
-	for _, body := range []string{
+	for i, body := range []string{
 		cyc + `data.j = JSON.parse("[0,0]", function (k, v) { if (k === "0") this[1] = cyc; return v; });`,
 		`var o = {}; o.a = o; data.j = JSON.parse('{"x":0,"y":0}', function (k, v) { if (k === "x") this.y = o; return v; });`,
 		`var c = []; c[0] = new Proxy(c, {}); data.j = JSON.parse("[0,0]", function (k, v) { if (k === "0") this[1] = c; return v; });`,
 		cyc + `try { JSON.parse("[0,0]", function (k, v) { if (k === "0") this[1] = cyc; return v; }); } catch (e) {} data.j = "caught";`,
 	} {
-		for _, l := range limits {
-			name := body
-			if len(name) > 120 {
-				name = name[:120]
+		t.Run(fmt.Sprintf("script %d", i), func(t *testing.T) {
+			if !stackChildFor(t, childLimit) {
+				return
 			}
-			t.Run(l.name+" "+name, func(t *testing.T) {
-				ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
-				start := time.Now()
-				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
-				if err == nil {
-					t.Fatalf("no error: %.200v", res)
+			for _, l := range limits {
+				name := body
+				if len(name) > 120 {
+					name = name[:120]
 				}
-				if !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded") || !strings.Contains(err.Error(), "JSON values revived 1048576 deep") {
-					t.Errorf("error %v, want the limit of JSON values revived", err)
-				}
-				if l.sandbox && (!errors.Is(err, gottp.ErrMacroLimit) || !errors.Is(err, gottp.ErrSandbox)) {
-					t.Errorf("error %v isn't ErrMacroLimit and ErrSandbox", err)
-				}
-				if d := time.Since(start); d > caseLimit {
-					t.Errorf("took %v, over %v", d, caseLimit)
-				}
-			})
-		}
+				t.Run(l.name+" "+name, func(t *testing.T) {
+					ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+					start := time.Now()
+					res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
+					if err == nil {
+						t.Fatalf("no error: %.200v", res)
+					}
+					if !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded") || !strings.Contains(err.Error(), "JSON values revived 1048576 deep") {
+						t.Errorf("error %v, want the limit of JSON values revived", err)
+					}
+					if l.sandbox && (!errors.Is(err, gottp.ErrMacroLimit) || !errors.Is(err, gottp.ErrSandbox)) {
+						t.Errorf("error %v isn't ErrMacroLimit and ErrSandbox", err)
+					}
+					if d := time.Since(start); d > caseLimit {
+						t.Errorf("took %v, over %v", d, caseLimit)
+					}
+				})
+			}
+		})
 	}
 }
 

@@ -251,11 +251,14 @@ var jsBuiltins struct {
 	patched                                     bool
 }
 
-// jsTypes are the dynamic types of goja's RegExp, array and Proxy
+// jsTypes are the dynamic types of goja's RegExp, array and plain
 // objects (an Object's self), found once.
 var jsTypes struct {
-	regexp, array, proxy reflect.Type
-	values               []int // arrayObject.values
+	regexp, array reflect.Type
+	values        []int // arrayObject.values
+	// plain is *baseObject, an ordinary object's (one JSON.parse
+	// makes), or nil if goja's has another name.
+	plain reflect.Type
 }
 
 func init() { jsBuiltinsPatched() }
@@ -288,8 +291,10 @@ func jsBuiltinsPatched() (ok bool) {
 	}
 	rxo := rx.ToObject(vm)
 	jsTypes.regexp = dyn(rxo.Get("0").ToObject(vm)).Type()
-	jsTypes.proxy = dyn(rxo.Get("1").ToObject(vm)).Type()
 	jsTypes.array = dyn(arr).Type()
+	if t := dyn(vm.NewObject()).Type(); t.Kind() == reflect.Pointer && t.String() == "*goja.baseObject" {
+		jsTypes.plain = t
+	}
 	vf, found := jsTypes.array.Elem().FieldByName("values")
 	if !found || vf.Type != reflect.TypeOf([]goja.Value(nil)) {
 		return false
@@ -716,9 +721,9 @@ func (g *jsGuard) guardJSONParse(orig func(goja.FunctionCall) goja.Value) func(g
 			g.fail(nestErrorOf("JSON text nested", jsonDeepest, g.sandbox))
 		}
 		if r, ok := call.Argument(1).(*goja.Object); ok {
-			if reviver, ok := goja.AssertFunction(r); ok {
+			if _, ok := goja.AssertFunction(r); ok {
 				v := orig(goja.FunctionCall{This: call.This, Arguments: []goja.Value{t}})
-				return g.revive(reviver, v)
+				return g.revive(gojaToCallable(g.vm, r), v)
 			}
 		}
 		return orig(call)
@@ -730,7 +735,10 @@ func (g *jsGuard) guardJSONParse(orig func(goja.FunctionCall) goja.Value) func(g
 var jsonReviveDeepest = jsonDeepest
 
 // goja's own operations, as its reviver walk uses them: unchanged by
-// what a script does to the built-ins.
+// what a script does to the built-ins, and with no wrapper between the
+// walk and goja (PR #997 round 6: the public API's, AssertFunction's
+// vm.try a call and an Object.keys array an object, made the walk twice
+// as slow as goja's).
 //
 //go:linkname gojaCreateDataProperty github.com/dop251/goja.createDataProperty
 func gojaCreateDataProperty(o *goja.Object, p, v goja.Value)
@@ -743,6 +751,38 @@ func gojaDelete(o *goja.Object, n goja.Value, throw bool) bool
 
 //go:linkname gojaObjectKeys github.com/dop251/goja.(*Runtime).object_keys
 func gojaObjectKeys(r *goja.Runtime, call goja.FunctionCall) goja.Value
+
+//go:linkname gojaToCallable github.com/dop251/goja.(*Runtime).toCallable
+func gojaToCallable(r *goja.Runtime, v goja.Value) func(goja.FunctionCall) goja.Value
+
+//go:linkname gojaIsArray github.com/dop251/goja.isArray
+func gojaIsArray(o *goja.Object) bool
+
+//go:linkname gojaHasProperty github.com/dop251/goja.(*Object).hasProperty
+func gojaHasProperty(o *goja.Object, p goja.Value) bool
+
+//go:linkname gojaArraySpeciesCreate github.com/dop251/goja.arraySpeciesCreate
+func gojaArraySpeciesCreate(o *goja.Object, size int64) *goja.Object
+
+//go:linkname gojaCreateDataPropertyOrThrow github.com/dop251/goja.createDataPropertyOrThrow
+func gojaCreateDataPropertyOrThrow(o *goja.Object, p, v goja.Value)
+
+// gojaPlainKeys is (*baseObject).stringKeys, called only with an
+// object's self whose type is jsTypes.plain: its enumerable own string
+// keys, as goja's walk reads them.
+//
+//go:linkname gojaPlainKeys github.com/dop251/goja.(*baseObject).stringKeys
+func gojaPlainKeys(self unsafe.Pointer, all bool, keys []goja.Value) []goja.Value
+
+// reviveKeys is o's enumerable own string keys, as Object.keys gives
+// them: a plain object's read as goja's walk reads them, any other's
+// by Object.keys.
+func reviveKeys(vm *goja.Runtime, o *goja.Object) []goja.Value {
+	if self := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem(); jsTypes.plain != nil && self.Type() == jsTypes.plain {
+		return gojaPlainKeys(self.UnsafePointer(), false, nil)
+	}
+	return jsArrayValues(gojaObjectKeys(vm, goja.FunctionCall{Arguments: []goja.Value{o}}).(*goja.Object))
+}
 
 // reviveFrame is a value the reviver walk is in: the property name of
 // holder that it was read from, and, for an object, its names (nil for
@@ -762,13 +802,13 @@ type reviveFrame struct {
 // a value holding itself where the walk goes next recursed until the
 // process ended (PR #997 round 4). Past jsonReviveDeepest levels the
 // call fails, as a text nested that deep does.
-func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
+func (g *jsGuard) revive(reviver func(goja.FunctionCall) goja.Value, value goja.Value) goja.Value {
 	vm := g.vm
 	root := vm.NewObject()
 	empty := vm.ToValue("")
 	gojaCreateDataProperty(root, empty, value)
 	var stack reviveStack
-	var indexes [reviveIndexNames]goja.Value
+	indexes := reviveIndexes()
 	start := func(f *reviveFrame) {
 		f.value = gojaGet(f.holder, f.name, nil)
 		if f.value == nil {
@@ -782,12 +822,11 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 			g.fail(nestErrorOf("JSON values revived", jsonReviveDeepest, g.sandbox))
 		}
 		f.obj = o
-		if g.isArray(o) {
+		if gojaIsArray(o) {
 			f.n = jsToLength(o.Get("length"))
 			return
 		}
-		ks := gojaObjectKeys(vm, goja.FunctionCall{Arguments: []goja.Value{o}}).(*goja.Object)
-		f.keys = jsArrayValues(ks)
+		f.keys = reviveKeys(vm, o)
 		f.n = int64(len(f.keys))
 	}
 	start(stack.push(root, empty))
@@ -799,9 +838,6 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 			case f.keys != nil:
 				name = f.keys[f.i]
 			case f.i < reviveIndexNames:
-				if indexes[f.i] == nil {
-					indexes[f.i] = vm.ToValue(strconv.FormatInt(f.i, 10))
-				}
 				name = indexes[f.i]
 			default:
 				name = vm.ToValue(strconv.FormatInt(f.i, 10))
@@ -810,10 +846,7 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 			start(stack.push(f.obj, name))
 			continue
 		}
-		v, err := reviver(f.holder, f.name, f.value)
-		if err != nil {
-			panic(err)
-		}
+		v := reviver(goja.FunctionCall{This: f.holder, Arguments: []goja.Value{f.name, f.value}})
 		if stack.n == 1 {
 			return v
 		}
@@ -828,9 +861,20 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 }
 
 // reviveIndexNames is how many of an array's first index names ("0",
-// "1", ...) the reviver walk makes once per call: a string is a
-// primitive, so the same one serves each array.
-const reviveIndexNames = 16
+// "1", ...) the reviver walk makes once, for every walk (reviveIndexes):
+// a string is a primitive, bound to no runtime, so the same one serves
+// each array of every VM.
+const reviveIndexNames = 1024
+
+// reviveIndexes is the first reviveIndexNames index names, made once.
+var reviveIndexes = sync.OnceValue(func() *[reviveIndexNames]goja.Value {
+	var names [reviveIndexNames]goja.Value
+	vm := goja.New()
+	for i := range names {
+		names[i] = vm.ToValue(strconv.Itoa(i))
+	}
+	return &names
+})
 
 // reviveChunk is how many frames each chunk of a reviveStack holds.
 const reviveChunk = 1024
@@ -838,18 +882,28 @@ const reviveChunk = 1024
 // reviveStack is the reviver walk's stack, in chunks: a walk a million
 // levels deep doesn't copy its frames as it grows, as a slice does,
 // which with the GC's write barriers took a third of the walk's time.
+// Each chunk grows to reviveChunk as a slice does, so a walk of a few
+// values makes a few frames, not a chunk's (PR #997 round 6).
 type reviveStack struct {
 	chunks [][]reviveFrame
 	n      int
 }
 
-// push puts a frame for the name of holder on the stack and returns it.
+// push puts a frame for the name of holder on the stack and returns it,
+// good until the next push.
 func (s *reviveStack) push(holder *goja.Object, name goja.Value) *reviveFrame {
-	c := s.n / reviveChunk
+	c, i := s.n/reviveChunk, s.n%reviveChunk
 	if c == len(s.chunks) {
-		s.chunks = append(s.chunks, make([]reviveFrame, reviveChunk))
+		s.chunks = append(s.chunks, make([]reviveFrame, 0, 8))
 	}
-	f := &s.chunks[c][s.n%reviveChunk]
+	ch := &s.chunks[c]
+	if i == len(*ch) {
+		if len(*ch) == cap(*ch) {
+			*ch = append(make([]reviveFrame, 0, min(2*cap(*ch), reviveChunk)), *ch...)
+		}
+		*ch = (*ch)[:i+1]
+	}
+	f := &(*ch)[i]
 	*f = reviveFrame{holder: holder, name: name}
 	s.n++
 	return f
@@ -891,38 +945,21 @@ func jsArrayValues(o *goja.Object) []goja.Value {
 	return vs.Interface().([]goja.Value)
 }
 
-// guardFlat is Array.prototype.flat's guard: a depth past JSJoinNest
-// (Infinity) is flattened JSJoinNest deep, and an array left in the
-// result (nested deeper, or holding itself) fails the call, as joins
-// nested that deep do (#970).
+// guardFlat is Array.prototype.flat's guard: with a depth past
+// JSJoinNest (Infinity), an array that would be left nested deeper, or
+// one that holds itself, fails the call, as joins nested that deep do
+// (#970). Such a call, or one whose depth is an object (converted
+// where goja converts it), runs as goja's flat does, step for step
+// (flat): only it knows which elements it wrote, so an array a species
+// put in its result, and the result's other properties, are left as
+// goja leaves them (PR #997 round 6).
 func (g *jsGuard) guardFlat(orig func(goja.FunctionCall) goja.Value) func(goja.FunctionCall) goja.Value {
 	return func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			return orig(call)
 		}
-		limit := g.vm.ToValue(JSJoinNest)
-		var clamped bool
-		var d goja.Value
 		switch v := call.Arguments[0].(type) {
 		case *goja.Object:
-			// Converted where goja converts it (after the array's
-			// length), through an object of no prototype whose valueOf
-			// converts it.
-			shim := g.vm.NewObject()
-			if err := shim.SetPrototype(nil); err != nil {
-				panic(err)
-			}
-			if err := shim.Set("valueOf", func(goja.FunctionCall) goja.Value {
-				n := v.ToNumber()
-				if n.ToFloat() > float64(JSJoinNest) {
-					clamped = true
-					return limit
-				}
-				return n
-			}); err != nil {
-				panic(err)
-			}
-			d = shim
 		case *goja.Symbol:
 			return orig(call)
 		default:
@@ -939,73 +976,58 @@ func (g *jsGuard) guardFlat(orig func(goja.FunctionCall) goja.Value) func(goja.F
 			if !(v.ToFloat() > float64(JSJoinNest)) {
 				return orig(call)
 			}
-			clamped = true
-			d = limit
 		}
-		args := append([]goja.Value{d}, call.Arguments[1:]...)
-		res := orig(goja.FunctionCall{This: call.This, Arguments: args})
-		if clamped {
-			g.flatCheck(res)
-		}
-		return res
+		return g.flat(call)
 	}
 }
 
-// flatCheck fails the call when v, flat's result, holds an array. One
-// a species made that isn't goja's array is checked at the elements it
-// has (its own enumerable index properties, which flat wrote): not up to
-// its length, which flat doesn't set, and which may be anything (PR #997
-// round 4).
-func (g *jsGuard) flatCheck(v goja.Value) {
-	o, ok := v.(*goja.Object)
-	if !ok {
-		return
+// flat is goja's Array.prototype.flat (arrayproto_flat), but a depth
+// past JSJoinNest is JSJoinNest, and an array met there fails the call.
+func (g *jsGuard) flat(call goja.FunctionCall) goja.Value {
+	vm := g.vm
+	o := call.This.ToObject(vm)
+	lengthKey := vm.ToValue("length")
+	l := jsToLength(gojaGet(o, lengthKey, nil))
+	depth := call.Argument(0).ToInteger()
+	clamped := depth > int64(JSJoinNest)
+	if clamped {
+		depth = int64(JSJoinNest)
 	}
-	check := func(e goja.Value) {
-		if eo, ok := e.(*goja.Object); ok && g.isArray(eo) {
-			g.fail(nestErrorOf("arrays flattened", JSJoinNest, g.sandbox))
-		}
-	}
-	if jsSelf(o) == jsTypes.array {
-		for _, e := range jsArrayValues(o) {
-			check(e)
-		}
-		return
-	}
-	ks := gojaObjectKeys(g.vm, goja.FunctionCall{Arguments: []goja.Value{o}}).(*goja.Object)
-	for _, k := range jsArrayValues(ks) {
-		if jsIndex(k.String()) {
-			check(gojaGet(o, k, nil))
-		}
-	}
+	a := gojaArraySpeciesCreate(o, 0)
+	g.flattenInto(a, o, l, 0, depth, clamped, lengthKey)
+	return a
 }
 
-// jsIndex reports whether k is an array index's name: 0 to 2^32-2, with
-// no leading zero.
-func jsIndex(k string) bool {
-	if k == "" || len(k) > 10 || len(k) > 1 && k[0] == '0' {
-		return false
-	}
-	n := uint64(0)
-	for i := 0; i < len(k); i++ {
-		if k[i] < '0' || k[i] > '9' {
-			return false
+// flattenInto is goja's flattenIntoArray (FlattenIntoArray, with no
+// mapper), recursing at most JSJoinNest deep: when clamped, an array it
+// would write at depth 0 fails the call. lengthKey is "length", made once
+// per flat call.
+func (g *jsGuard) flattenInto(target, source *goja.Object, sourceLen, start, depth int64, clamped bool, lengthKey goja.Value) int64 {
+	vm := g.vm
+	targetIndex := start
+	for sourceIndex := int64(0); sourceIndex < sourceLen; sourceIndex++ {
+		p := vm.ToValue(sourceIndex)
+		if !gojaHasProperty(source, p.ToString()) {
+			continue
 		}
-		n = n*10 + uint64(k[i]-'0')
-	}
-	return n < 1<<32-1
-}
-
-// isArray is goja's IsArray: through a Proxy to its target.
-func (g *jsGuard) isArray(o *goja.Object) bool {
-	for jsSelf(o) == jsTypes.proxy {
-		t := o.Export().(goja.Proxy).Target()
-		if t == nil {
-			panic(g.vm.NewTypeError("Cannot perform 'IsArray' on a proxy that has been revoked"))
+		element := gojaGet(source, p, source)
+		if element == nil {
+			element = goja.Undefined()
 		}
-		o = t
+		if eo, ok := element.(*goja.Object); ok && (depth > 0 || clamped) && gojaIsArray(eo) {
+			if depth == 0 {
+				g.fail(nestErrorOf("arrays flattened", JSJoinNest, g.sandbox))
+			}
+			targetIndex = g.flattenInto(target, eo, jsToLength(gojaGet(eo, lengthKey, nil)), targetIndex, depth-1, clamped, lengthKey)
+			continue
+		}
+		if targetIndex >= 1<<53-1 {
+			panic(vm.NewTypeError("Invalid array length"))
+		}
+		gojaCreateDataPropertyOrThrow(target, vm.ToValue(targetIndex), element)
+		targetIndex++
 	}
-	return o.ClassName() == "Array"
+	return targetIndex
 }
 
 // jsRegexpLiterals caches whether a registered source may hold a

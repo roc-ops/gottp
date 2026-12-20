@@ -163,6 +163,16 @@ func TestJSBuiltinsExact(t *testing.T) {
 		`T(function () { var a = [1,[2,[3]]]; a.constructor = {[Symbol.species]: function () { return {x: [1], 4294967295: [2], '01': [3]}; }}; return JSON.stringify(a.flat(Infinity)); });`,
 		`T(function () { var a = [1,[2]]; a.constructor = {[Symbol.species]: function () { return new Uint8Array(4); }}; return JSON.stringify(a.flat(Infinity)); });`,
 		`T(function () { var a = [1,[2]]; a.constructor = {[Symbol.species]: function () { var r = []; r[100] = 0; return r; }}; return JSON.stringify(a.flat(Infinity)); });`,
+		// Only what flat wrote is checked (PR #997 round 6): an array a
+		// species put in its result is left, and a Proxy's is read no
+		// more than goja reads it.
+		`T(function () { class Rows extends Array { constructor(...a) { super(...a); this.push([]); } } return JSON.stringify(new Rows().flat(Infinity)); });`,
+		`T(function () { class Rows extends Array { constructor(...a) { super(...a); this.push(["hdr"], []); } } var r = Rows.of(1, [2, [3]]); return JSON.stringify(r) + "|" + JSON.stringify(r.flat(Infinity)) + "|" + JSON.stringify(r.flat(5)); });`,
+		`T(function () { var a = [1, [2]]; a.constructor = {[Symbol.species]: function () { return {5: [9]}; }}; return JSON.stringify(a.flat(Infinity)); });`,
+		`T(function () { var a = [1, [2]]; a.constructor = {[Symbol.species]: function () { return new Proxy({}, {get: function (o, k) { L('get', String(k)); return o[k]; }}); }}; a.flat(Infinity); return 'ok'; });`,
+		`T(function () { var a = [1, [2]]; a.constructor = {[Symbol.species]: function () { var seen = 0; return new Proxy({}, {get: function (o, k) { return k === "0" && seen++ ? [o[k]] : o[k]; }}); }}; a.flat(Infinity); return 'ok'; });`,
+		`T(function () { var a = [1, [2]]; a.constructor = {[Symbol.species]: function () { return new Proxy([], {defineProperty: function (o, k, d) { L('def', k); return Reflect.defineProperty(o, k, {value: [d.value], writable: true, enumerable: true, configurable: true}); }}); }}; return JSON.stringify(a.flat(Infinity)); });`,
+		`T(function () { return JSON.stringify([[1], [[2]]].flat({ valueOf: function () { L('v'); return 1; } })); });`,
 		// JSON.parse.
 		`T(function () { return JSON.stringify(JSON.parse(spy('t', '[1,{"a":[2]}]'))); });`,
 		`T(function () { return JSON.stringify(JSON.parse('{"a":[1,"[["]}', function (k, v) { L('rev', k); return v; })); });`,
