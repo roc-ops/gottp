@@ -117,3 +117,22 @@ test('an unseen leading-zero value in a column typed an integer keeps its zeros 
     const { out, why } = await run(bridge, train, check);
     assert.ok(values(out('u')).some(([, y]) => y === '0800'), `${why}\n${JSON.stringify(out('u'))}`);
 }));
+
+test('a leading zero among many template lines that differ after their first word is kept (#991 review)', () => {
+    // 2000 rows, each its own template line ("Counter qaaa :…", "Counter
+    // qaab :…"): every row is tried only on its own line, not on all of
+    // them (keepZeros' index), and the one 05 is found.
+    const name = i => 'q' + String.fromCharCode(97 + ((i / 676) | 0) % 26, 97 + ((i / 26) | 0) % 26, 97 + (i % 26));
+    const rows = [];
+    for (let i = 0; i < 2000; i++) {
+        const c = [];
+        for (let j = 0; j < 20; j++) c.push(`${i === 1000 && j === 5 ? '05' : j} pk`);
+        rows.push(`Counter ${name(i)}     :${c.join(', ')}`);
+    }
+    const tpl = gc.heuristicTemplate([{ name: 's', text: rows.join('\n') + '\n' }]);
+    const at = tpl.split('\n').find(l => l.startsWith(`Counter ${name(1000)} :`));
+    assert.ok(at, tpl.slice(0, 400));
+    assert.match(at, /\{\{ counter_qbmm_pk_6 \| DIGIT \}\}/, at);
+    assert.match(at, /\{\{ counter_qbmm_pk_5 \| DIGIT \| to_int \}\}/, at);
+    assert.equal((tpl.match(/DIGIT \}\}/g) || []).length, 1);
+});

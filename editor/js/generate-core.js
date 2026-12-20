@@ -366,6 +366,10 @@
     //    no key= word of the samples (any EQ_KEY key) in a value (else 60's is the
     //    candidate, byte for byte); heuristicTemplate alone builds 60's. Else the template is that
     //    of 60.
+    // 62: a field of a group with a sample value with a leading zero
+    //    (`0800`, `-07`; a lone 0 is none) has no to_int: its pattern
+    //    stays, so the value keeps its text (#991, keepZeros). Else the
+    //    template is that of 61.
     const GENERATOR_VERSION = 'generate-core/62';
 
     // ------------------------------------------------------------ samples
@@ -13769,6 +13773,8 @@
     // A leading zero (#991): a value of two digits or more starting with
     // 0 (a lone 0 is none), signed or not.
     const LEADING_ZERO = /^-?0\d/;
+    // (Where a line can hold one.)
+    const ZERO_DIGIT = /0\d/;
 
     /**
      * keepZeros marks as text (p.zeros: renderLine writes its pattern with
@@ -13777,7 +13783,8 @@
      * (#991, owner decision 2026-12-19): to_int would drop the zeros
      * (`0800` as 800). Only the conversion goes; the pattern, and so what
      * the line matches, stays. Which sample lines a template line reads
-     * is simulated as selfCheck's checks are (simKeep), with a budget of
+     * is simulated as selfCheck's checks are (simKeep), over the sample
+     * lines that hold a 0 before a digit (zeroIndex), with a budget of
      * its own; past it, only the lines each template line was built from
      * (tl.src). An unseen value with a leading zero, in a column whose
      * sample values have none, still loses its zeros (a known limit).
@@ -13793,8 +13800,7 @@
         walk(groups);
         if (!typed.length) return;
         const marked = new Map(); // group → Set(field name)
-        const look = (e, raw) => {
-            const caps = simKeep(e.tl, raw);
+        const look = (e, caps) => {
             if (!caps) return;
             e.tl.parts.filter(isVar).forEach((p, i) => {
                 if ((p.type === 'int' || p.type === 'sint') && !p.opt && typeof caps[i] === 'string' && LEADING_ZERO.test(caps[i])) {
@@ -13806,20 +13812,71 @@
         const outer = budget;
         budget = { steps: 0, limit: SIM_BUDGET, cache: new Map(), out: false };
         try {
-            const lines = (all || []).flat().filter(L => L.kind !== 'blank' && L.raw !== undefined);
-            const map = matchMap(typed, lines);
-            map.forEach((es, L) => es.forEach(e => look(e, L.raw)));
+            // (Only a line holding "0" before a digit can give a capture
+            // with a leading zero: the others are not read.)
+            const lines = (all || []).flat().filter(L => L.kind !== 'blank' && L.raw !== undefined && ZERO_DIGIT.test(L.raw));
+            const index = zeroIndex(typed);
+            lines.forEach(L => index.candidates(L).forEach(e => look(e, simKeep(e.tl, L.raw))));
         } catch (err) {
             if (!(err instanceof BudgetExceeded)) throw err;
             marked.clear();
             budget = null;
-            typed.forEach(e => (e.tl.src || []).forEach(L => L && L.raw !== undefined && look(e, L.raw)));
+            typed.forEach(e => (e.tl.src || []).forEach(L => L && L.raw !== undefined && ZERO_DIGIT.test(L.raw) && look(e, simKeep(e.tl, L.raw))));
         } finally {
             budget = outer;
         }
         marked.forEach((names, g) => g.lines.forEach(tl => tl.parts.forEach(p => {
             if (isVar(p) && names.has(p.name) && (p.type === 'int' || p.type === 'sint')) p.zeros = true;
         })));
+    }
+
+    /**
+     * zeroIndex is matchIndex for keepZeros, sharper on a line of one word
+     * per part: it is tried only on a sample line with its indent, its
+     * word count and each of its literal words in place, as simMatch
+     * needs for it to match (a line of many template lines that differ
+     * in a word after the first, #991 review: matchIndex tries them all
+     * on each such sample line), and with a 0 before a digit in a word
+     * one of its integer captures takes (a capture is part of its word,
+     * so a word without one gives no leading zero). Any other line is
+     * matchIndex's.
+     */
+    function zeroIndex(entries) {
+        const intPart = p => !p.opt && (p.type === 'int' || p.type === 'sint');
+        const fixedBy = new Map(); // indent|words → Map(literal positions → {pos, by: Map(words → [{e, ints}])})
+        const rest = [];
+        entries.forEach(e => {
+            const { parts, fixed } = simParts(e.tl);
+            if (e.tl.pipe || parts.length === 0 || fixed < parts.length) {
+                rest.push(e);
+                return;
+            }
+            const pos = [];
+            parts.forEach((p, i) => p.lit !== undefined && pos.push(i));
+            const k = e.tl.indent + '\u0000' + parts.length;
+            if (!fixedBy.has(k)) fixedBy.set(k, new Map());
+            const shapes = fixedBy.get(k);
+            const pk = pos.join(',');
+            if (!shapes.has(pk)) shapes.set(pk, { pos, by: new Map() });
+            const by = shapes.get(pk).by;
+            const wk = pos.map(i => parts[i].lit).join('\u0000');
+            if (!by.has(wk)) by.set(wk, []);
+            const ints = [];
+            parts.forEach((p, i) => (p.compound ? p.compound.some(intPart) : p.lit === undefined && intPart(p)) && ints.push(i));
+            by.get(wk).push({ e, ints });
+        });
+        const others = matchIndex(rest);
+        return {
+            candidates(L) {
+                const s = simLine(L.raw);
+                const at = others.candidates(L);
+                const shapes = fixedBy.get(s.indent + '\u0000' + s.toks.length);
+                if (shapes) shapes.forEach(({ pos, by }) => (by.get(pos.map(i => s.toks[i].text).join('\u0000')) || []).forEach(x => {
+                    if (x.ints.some(i => ZERO_DIGIT.test(s.toks[i].text))) at.push(x.e);
+                }));
+                return at;
+            },
+        };
     }
 
     /**
