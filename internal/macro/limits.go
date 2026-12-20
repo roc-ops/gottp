@@ -368,7 +368,7 @@ func nestError(n int, sandbox bool) error {
 	if sandbox {
 		return &capError{fmt.Sprintf("%v (the Sandbox's limit: arrays joined %d deep)", ErrRecursion, n)}
 	}
-	return &limitError{fmt.Sprintf("%v (gottp's limit: arrays joined %d deep, with MacroLimits.ParseAlloc)", ErrRecursion, n), ErrRecursion}
+	return &limitError{fmt.Sprintf("%v (gottp's limit: arrays joined %d deep)", ErrRecursion, n), ErrRecursion}
 }
 
 // capError is a recursion past one of the Sandbox's own caps

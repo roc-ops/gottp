@@ -518,9 +518,18 @@ depth, about 0.25 s at 3,000 and 2.5 s at 10,000, so the limit is no higher. Wit
 ``ParseAlloc`` off too, the Sandbox's JavaScript checks still run, with no
 budget (and cost what they do with one, about 0.3 ms a JavaScript macro call),
 so its limit of 1,000 arrays joined inside each other still holds:
-an array nested deeper, which goja's own joins, fails loudly with
-``Sandbox``, so an array that holds itself fails well within the default
-``Timeout``. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
+an array nested deeper, which goja's own joined, fails loudly, so an array
+that holds itself fails well within the default ``Timeout``. Without
+``Sandbox``, whatever the limits, the same 1,000 is gottp's limit
+(`#970 <https://github.com/roc-ops/gottp/issues/970>`_): a join of an array
+that holds itself fails the macro with ``RecursionError`` naming it, where
+goja's own join overflowed Go's stack and ended the process. A JavaScript
+block, or a string given to ``eval`` or ``Function``, nested about 100,000
+brackets deep fails with an error naming gottp's limit (``JSSourceNest``,
+matching ``gottp.ErrMacroLimit``), the block at the compile, with or
+without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
+goja's parser overflowed Go's stack at about 480,000. A source shorter than
+100,000 bytes is not scanned for it. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
 steps, so a recursion can go a little past ``MaxDepth``, and a call inside
 one long built-in (sorting a huge list) stops only when the built-in returns;
 a JavaScript call inside one long native function (a regular expression on a

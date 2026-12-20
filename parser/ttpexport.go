@@ -1081,7 +1081,28 @@ func pySetLine(blank string, start, from, end int, name string, value any) (int,
 	if !ok || !reflect.DeepEqual(v, value) {
 		return 0, false
 	}
-	return strings.Count(blank[:from+1], "\n") + line, true
+	// The statement's line in the body counts "\r" as a line break
+	// (variable.PythonSetLine reads it as Python does); the template's
+	// lines count "\n" only, as the export's other warnings do (#953).
+	return strings.Count(blank[:from+1+pyLineStart(body, line)], "\n") + 1, true
+}
+
+// pyLineStart is the offset in body of the start of its line'th line
+// (from 1), with lines broken as Python reads them: at "\r\n", "\r"
+// or "\n".
+func pyLineStart(body string, line int) int {
+	off := 0
+	for ; line > 1; line-- {
+		i := strings.IndexAny(body[off:], "\r\n")
+		if i < 0 {
+			break
+		}
+		off += i + 1
+		if body[off-1] == '\r' && off < len(body) && body[off] == '\n' {
+			off++
+		}
+	}
+	return off
 }
 
 // readVarsScopes reads the template text's <vars> elements as Python TTP

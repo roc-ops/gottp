@@ -77,11 +77,22 @@ func validateJS(sources ...string) error {
 		vm.Interrupt(fmt.Errorf("%w: it ran for %s, gottp's limit, perhaps in a loop that never ends", ErrBlockSteps, jsBlockTimeout))
 	})
 	defer timer.Stop()
+	if err := checkSources(sources...); err != nil {
+		return err
+	}
+	g, err := newJSGuard(vm, nil, false)
+	if err != nil {
+		return err
+	}
 	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
 		return err
 	}
 	for _, source := range sources {
-		if _, err := vm.RunString(source); err != nil {
+		_, err := g.run(source)
+		if e := g.err(); e != nil {
+			return e
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -164,6 +175,14 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	// takes a few calls, and with a MaxDepth under about 10 it overflowed
 	// the stack, a call that failed with no message at all (#952 review
 	// r952o S2).
+	// The guard against recursing on Go's stack (#970, #975): each
+	// source the call compiles is checked, and without the memory checks
+	// its joins are counted.
+	g, err := newJSGuard(vm, stops, limits.Sandbox)
+	if err != nil {
+		stops.done()
+		return nil, nil, err
+	}
 	if limits.MaxDepth > 0 {
 		vm.SetMaxCallStackSize(int(limits.MaxDepth))
 	}
@@ -203,6 +222,9 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		}
 	}
 	limitErr := func(err error) error {
+		if e := g.err(); e != nil {
+			return e
+		}
 		var so *goja.StackOverflowError
 		if errors.As(err, &so) {
 			return limits.callLimits().depthError()
@@ -231,10 +253,13 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 		return nil, nil, err
 	}
 	for _, source := range sources {
-		if _, err := vm.RunString(source); err != nil {
+		if _, err := g.run(source); err != nil {
 			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", limitErr(err))
 		}
 		if err := stops.err(); err != nil {
+			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
+		}
+		if err := g.err(); err != nil {
 			return nil, nil, fmt.Errorf("failed to execute JavaScript macro: %w", err)
 		}
 	}
@@ -269,6 +294,9 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	res, err := fn(goja.Undefined(), dataVal)
 	if err == nil {
 		err = stops.err()
+	}
+	if err == nil {
+		err = g.err()
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, limitErr(err))
