@@ -711,7 +711,8 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 	root := vm.NewObject()
 	empty := vm.ToValue("")
 	gojaCreateDataProperty(root, empty, value)
-	stack := []reviveFrame{{holder: root, name: empty}}
+	var stack reviveStack
+	var indexes [reviveIndexNames]goja.Value
 	start := func(f *reviveFrame) {
 		f.value = gojaGet(f.holder, f.name, nil)
 		if f.value == nil {
@@ -721,7 +722,7 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 		if !ok {
 			return
 		}
-		if len(stack) > jsonReviveDeepest {
+		if stack.n > jsonReviveDeepest {
 			g.fail(nestErrorOf("JSON values revived", jsonReviveDeepest, g.sandbox))
 		}
 		f.obj = o
@@ -733,37 +734,81 @@ func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
 		f.keys = jsArrayValues(ks)
 		f.n = int64(len(f.keys))
 	}
-	start(&stack[0])
+	start(stack.push(root, empty))
 	for {
-		f := &stack[len(stack)-1]
+		f := stack.top()
 		if f.obj != nil && f.i < f.n {
 			var name goja.Value
-			if f.keys != nil {
+			switch {
+			case f.keys != nil:
 				name = f.keys[f.i]
-			} else {
+			case f.i < reviveIndexNames:
+				if indexes[f.i] == nil {
+					indexes[f.i] = vm.ToValue(strconv.FormatInt(f.i, 10))
+				}
+				name = indexes[f.i]
+			default:
 				name = vm.ToValue(strconv.FormatInt(f.i, 10))
 			}
 			f.i++
-			stack = append(stack, reviveFrame{holder: f.obj, name: name})
-			start(&stack[len(stack)-1])
+			start(stack.push(f.obj, name))
 			continue
 		}
 		v, err := reviver(f.holder, f.name, f.value)
 		if err != nil {
 			panic(err)
 		}
-		if len(stack) == 1 {
+		if stack.n == 1 {
 			return v
 		}
 		holder, name := f.holder, f.name
-		stack[len(stack)-1] = reviveFrame{}
-		stack = stack[:len(stack)-1]
+		stack.pop()
 		if v == goja.Undefined() {
 			gojaDelete(holder, name, false)
 		} else {
 			gojaCreateDataProperty(holder, name, v)
 		}
 	}
+}
+
+// reviveIndexNames is how many of an array's first index names ("0",
+// "1", ...) the reviver walk makes once per call: a string is a
+// primitive, so the same one serves each array.
+const reviveIndexNames = 16
+
+// reviveChunk is how many frames each chunk of a reviveStack holds.
+const reviveChunk = 1024
+
+// reviveStack is the reviver walk's stack, in chunks: a walk a million
+// levels deep doesn't copy its frames as it grows, as a slice does,
+// which with the GC's write barriers took a third of the walk's time.
+type reviveStack struct {
+	chunks [][]reviveFrame
+	n      int
+}
+
+// push puts a frame for the name of holder on the stack and returns it.
+func (s *reviveStack) push(holder *goja.Object, name goja.Value) *reviveFrame {
+	c := s.n / reviveChunk
+	if c == len(s.chunks) {
+		s.chunks = append(s.chunks, make([]reviveFrame, reviveChunk))
+	}
+	f := &s.chunks[c][s.n%reviveChunk]
+	*f = reviveFrame{holder: holder, name: name}
+	s.n++
+	return f
+}
+
+// top is the frame on top of the stack.
+func (s *reviveStack) top() *reviveFrame {
+	i := s.n - 1
+	return &s.chunks[i/reviveChunk][i%reviveChunk]
+}
+
+// pop takes the top frame off the stack, dropping what it held.
+func (s *reviveStack) pop() {
+	*s.top() = reviveFrame{}
+	s.n--
 }
 
 // jsToLength is goja's toLength: v as an integer from 0 to 2^53-1.

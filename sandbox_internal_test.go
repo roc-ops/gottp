@@ -803,6 +803,35 @@ var hostAccessGuards = map[string]string{
 	"editor/wasm/engine.go":                 "the browser editor's parser library calls only copy the files the page passes in and return the engine's JSON; they call no JavaScript a template names",
 }
 
+// hostAccessLinknames are the //go:linkname directives outside
+// internal/sandbox that reach no host, each by its file and its exact
+// text, and why. A linkname reaches any function, unexported ones
+// included, so every other directive, in these files or any other, is
+// host access still, and a file listed here has no other pass: the rest
+// of what it does is scanned as before.
+var hostAccessLinknames = map[string]string{
+	"internal/macro/jsbuiltins.go //go:linkname gojaCreateDataProperty github.com/dop251/goja.createDataProperty": "goja's own CreateDataProperty on a JavaScript object of the macro's VM, for the JSON.parse reviver walk (PR #997): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaGet github.com/dop251/goja.(*Object).get":                     "goja's own property read on a JavaScript object of the macro's VM, for the JSON.parse reviver walk and flat's check (PR #997): it runs only goja's object model and the script's own getters and Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaDelete github.com/dop251/goja.(*Object).delete":               "goja's own property delete on a JavaScript object of the macro's VM, for the JSON.parse reviver walk (PR #997): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaObjectKeys github.com/dop251/goja.(*Runtime).object_keys":     "goja's own Object.keys of a JavaScript object of the macro's VM, for the JSON.parse reviver walk and flat's check (PR #997): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+}
+
+// hostAccessUnlisted is found, the places hostAccessInSource found in
+// the file at path, less the directives hostAccessLinknames lists for
+// that file, each of which it marks in listed.
+func hostAccessUnlisted(path string, found []string, listed map[string]bool) []string {
+	var out []string
+	for _, f := range found {
+		_, text, _ := strings.Cut(f, ": ")
+		if key := path + " " + text; hostAccessLinknames[key] != "" {
+			listed[key] = true
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 // hostAccess reports whether the selector pkg.name, in a file that imports
 // pkg from path, touches the host: reads a file or the environment,
 // writes, uses the network, starts a process or prints.
@@ -979,6 +1008,35 @@ func TestHostAccessScanFindsEachWay(t *testing.T) {
 	}
 }
 
+// TestHostAccessLinknamesExact: hostAccessLinknames passes only the
+// directive it lists, in the file it lists it for: another directive in
+// that file, the same one in another file, or one with another target
+// or local name is still host access.
+func TestHostAccessLinknamesExact(t *testing.T) {
+	const file = "internal/macro/jsbuiltins.go"
+	const listed = "//go:linkname gojaGet github.com/dop251/goja.(*Object).get"
+	if hostAccessLinknames[file+" "+listed] == "" {
+		t.Fatalf("%s isn't listed for %s", listed, file)
+	}
+	for _, c := range []struct {
+		path, text string
+		pass       bool
+	}{
+		{file, listed, true},
+		{"internal/macro/javascript.go", listed, false},
+		{file, "//go:linkname gojaGet os.ReadFile", false},
+		{file, "//go:linkname readFile github.com/dop251/goja.(*Object).get", false},
+		{file, "//go:linkname readFile os.ReadFile", false},
+		{file, "os.ReadFile", false},
+	} {
+		found := []string{c.path + ":10:1: " + c.text}
+		left := hostAccessUnlisted(c.path, found, map[string]bool{})
+		if got := len(left) == 0; got != c.pass {
+			t.Errorf("%s in %s: passed %v, want %v", c.text, c.path, got, c.pass)
+		}
+	}
+}
+
 // TestHostAccessGoesThroughSandbox fails when Go code outside
 // internal/sandbox reads a file or the environment, writes, uses the
 // network or prints, unless hostAccessGuards says how that file is guarded:
@@ -987,7 +1045,7 @@ func TestHostAccessScanFindsEachWay(t *testing.T) {
 // their own, which no template reaches) and the Python TTP sources are not
 // scanned.
 func TestHostAccessGoesThroughSandbox(t *testing.T) {
-	seen := map[string]bool{}
+	seen, listed := map[string]bool{}, map[string]bool{}
 	var unguarded []string
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1007,7 +1065,7 @@ func TestHostAccessGoesThroughSandbox(t *testing.T) {
 			return nil
 		}
 		path = filepath.ToSlash(path)
-		found := hostAccessIn(t, path)
+		found := hostAccessUnlisted(path, hostAccessIn(t, path), listed)
 		if len(found) == 0 {
 			return nil
 		}
@@ -1023,6 +1081,11 @@ func TestHostAccessGoesThroughSandbox(t *testing.T) {
 	sort.Strings(unguarded)
 	for _, u := range unguarded {
 		t.Errorf("%s touches the host outside internal/sandbox: go through a sandbox.Policy, or say in hostAccessGuards how the file is guarded", u)
+	}
+	for key := range hostAccessLinknames {
+		if !listed[key] {
+			t.Errorf("hostAccessLinknames lists %s, which is no longer there: remove it", key)
+		}
 	}
 	for path := range hostAccessGuards {
 		if !seen[path] {
