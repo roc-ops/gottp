@@ -431,7 +431,7 @@ func skipTemplate(src string, i int) (int, bool) {
 }
 
 // skipRegexp returns the offset just past the regular expression
-// literal whose body starts at i, and the most groups and classes open
+// literal whose body starts at i, and the most groups or subtracted classes open
 // at once in it (regexpDepth).
 func skipRegexp(src string, i int) (int, int64) {
 	start := i

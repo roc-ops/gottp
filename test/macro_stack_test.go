@@ -258,7 +258,7 @@ func stackRepro(t *testing.T, bodies []string, check func(t *testing.T, sandbox 
 }
 
 // TestMacroRegexpNestNoCrash (#975, PR #997 rounds 1 and 4): a pattern
-// nested past JSRegexpNest (250,000 groups and classes), compiled as the
+// nested past JSRegexpNest (250,000 groups or subtracted classes), compiled as the
 // macro runs, fails the macro on gottp's limit, by each way a script
 // compiles one: goja's compile overflowed Go's stack. 1,000,000 deep is
 // past what the child's 64 MB stack holds, so a regression crashes it.
