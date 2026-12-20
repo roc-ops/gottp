@@ -77,3 +77,37 @@ func BenchmarkParseMacroHeavySandbox(b *testing.B) {
 		}
 	}
 }
+
+// macroJSTemplate is a JavaScript group macro of what macros commonly do
+// on every record.
+const macroJSTemplate = `<macro name="m" language="javascript">
+function m(data) {
+    var parts = data["intf"].split("/");
+    data["port"] = parseInt(parts[parts.length-1]);
+    data["label"] = [data["intf"], data["desc"], data["vlan"]].join("-");
+    return data;
+}
+</macro>
+<group name="intf" macro="m">
+interface {{ intf }}
+ description {{ desc | ORPHRASE }}
+ switchport access vlan {{ vlan }}
+</group>`
+
+// BenchmarkParseMacroJS parses 500 records through macroJSTemplate
+// without the Sandbox: a JavaScript macro call costs nothing for the
+// Sandbox's stops and memory checks (#952 review r952p M3).
+func BenchmarkParseMacroJS(b *testing.B) {
+	ct, err := gottp.CompileTemplate(macroJSTemplate)
+	if err != nil {
+		b.Fatal(err)
+	}
+	inputs := gottp.Inputs{"Default_Input": macroHeavyInput(500)}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := ct.Parse(inputs, nil, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

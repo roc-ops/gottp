@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -218,7 +219,9 @@ func TestExportTTPSideEffects(t *testing.T) {
 	writeFlat(t, dir, map[string]string{"s1.ttp": tmpl})
 	r := run(t, dir, "export", "ttp", "s1.ttp")
 	want := "<group name=\"t\">\n{{ a }} {{ b }}\n</group>\n<output returner=\"terminal\"/>\n"
-	if r.code != 0 || r.stdout != want || strings.Count(r.stderr, "warning: ") != 1 {
+	// The column() removed, and the returner Python TTP runs (#930).
+	if r.code != 0 || r.stdout != want || strings.Count(r.stderr, "warning: ") != 2 ||
+		!strings.Contains(r.stderr, "warning: s1.ttp: template line 4: <output> returner=\"terminal\" kept: Python TTP prints the results to stdout") {
 		t.Fatalf("%+v", r)
 	}
 
@@ -228,5 +231,51 @@ func TestExportTTPSideEffects(t *testing.T) {
 	if r.code != 0 || r.stdout != strings.Replace(ext, ` | column("B")`, "", 1) ||
 		!strings.Contains(r.stderr, "warning: ext.ttp: template line 1: <extend template=\"base.ttp\"> kept as written") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// What Python TTP runs as code, or that touches the host, is kept, with a
+// warning naming the tag and its line, on stderr and in the JSON output
+// (#930); the exit code stays 0.
+func TestExportTTPHostAccessWarnings(t *testing.T) {
+	dir := t.TempDir()
+	const tmpl = "<macro>\ndef m(data):\n    return data\n</macro>\n" +
+		"<vars>\nimport os\n</vars>\n" +
+		"<group name=\"t\">\nhost {{ h | dns }}\n</group>\n" +
+		"<output returner=\"syslog\" servers=\"192.0.2.1\"/>\n"
+	writeFlat(t, dir, map[string]string{"h.ttp": tmpl})
+	r := run(t, dir, "export", "ttp", "h.ttp")
+	if r.code != 0 || r.stdout != tmpl {
+		t.Fatalf("%+v", r)
+	}
+	for _, want := range []string{
+		"warning: h.ttp: template line 1: <macro> kept: Python TTP runs its body as Python code",
+		"warning: h.ttp: template line 5: <vars> body kept: Python TTP loads it with exec as Python code",
+		"warning: h.ttp: template line 9: match variable \"h\"'s dns kept: Python TTP makes DNS queries",
+		"warning: h.ttp: template line 11: <output> returner=\"syslog\" kept: Python TTP sends the results in UDP packets",
+	} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
+		}
+	}
+	r = run(t, dir, "export", "ttp", "--format", "json", "h.ttp")
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("%+v", r)
+	}
+	var got struct {
+		Warnings []struct {
+			Line int    `json:"line"`
+			Kind string `json:"kind"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	var kinds []string
+	for _, w := range got.Warnings {
+		kinds = append(kinds, fmt.Sprintf("%d %s", w.Line, w.Kind))
+	}
+	if want := []string{"1 macro", "5 python-code", "9 dns", "11 returner"}; !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("warnings %q, want %q", kinds, want)
 	}
 }

@@ -1,0 +1,957 @@
+// Package memlimit bounds the memory a parse may take (#929), with two
+// limits, both in a Meter:
+//
+//   - ParseAlloc (MacroLimits.ParseAlloc, on by default with the Sandbox
+//     option) is a running budget of one parse alone, of MinBudget (16
+//     MiB) at least: gottp refuses a smaller one as a configuration
+//     error, since what a join makes while a collection runs is a few
+//     MiB however small the budget, too much for an eighth of it (Start
+//     itself takes any budget, for tests). Neither
+//     go.starlark.net nor goja counts what a macro allocates, and one
+//     built-in call ("a" * n, ”.join(l), "a".repeat(n), new
+//     ArrayBuffer(n)) can make a huge value before a macro can be
+//     stopped, so the built-ins that can make a large value from small
+//     ones ask Check first, with the size they would make (see package
+//     macro). Each value of at least Small bytes counts, and once they
+//     add up to more than the budget the Meter collects the heap and
+//     counts from the process's live heap instead (rebase): all the
+//     parse still holds is in it, so a loop that makes each value from
+//     the last (s = s + line), whose old values are garbage, goes on,
+//     while one that keeps them fails, before the value is made, once
+//     the live heap leaves no room. Nothing else counts, so the budget
+//     is of what such built-ins make; other parses, and other work in
+//     the process, count only when the budget has run out and the
+//     process's live heap is near it. One thing more is measured but
+//     not counted (Junk): what the process's heap allocated while a
+//     JavaScript join converted objects with the macro's own code (a
+//     toString), past what the parse counted. With the live heap past
+//     the count at the last collection, it makes the Meter collect once
+//     the heap comes within a 16th of the budget of the ceiling, and
+//     when the live heap then fits in the budget the count starts from
+//     it, but it never fails a parse: some of it may be other work's,
+//     which can make a parse collect more often, never fail. When such
+//     a collection finds other work holding the heap (more than an
+//     eighth of the budget past the count, with less than an eighth
+//     left below the ceiling), Junk measures from 0 again, so what the
+//     parse makes still makes it collect: within that 16th at most a
+//     fifth of the time, past the ceiling 5 ms after its last
+//     collection at most (less below a budget of 64 MiB, in step with
+//     it: 1.25 ms at 16 MiB). It also collects before a call whose
+//     garbage (next: more than a 16th of the budget, the most of the
+//     calls the caller measured recently) would take the count into
+//     the last 16th below the ceiling, since nothing can measure within
+//     a call, held or not and without waiting either the fifth or the
+//     5 ms, once more than a 16th has been measured since its last
+//     collection; a call that alone makes more than the budget still
+//     passes it, and a call bigger than any measured recently passes
+//     the ceiling by as much as it passes the estimate. How far a join passes the budget
+//     within the bound depends on the machine's speed; whether it stays
+//     within it doesn't.
+//   - ParseMemory (MacroLimits.ParseMemory, only when the caller sets it)
+//     watches the process's Go heap. It collects the heap when it
+//     starts, so its base is what was live then; every Tick it reads
+//     the bytes of heap objects, and once they are more than the limit
+//     past the base it runs a garbage collection, and when what
+//     it surely found live (the live heap less what was allocated while
+//     it marked) is still more than the limit past the base, and a later
+//     collection, Confirm on, finds that too, the Meter calls its
+//     onExceed, which cancels the parse. Garbage made fast, which a
+//     collection may find live while it runs, doesn't fail it. Check asks it too,
+//     with the heap as it is now. The heap is the process's: other
+//     parses and other work in the process count, so a parse can fail
+//     for memory another took, and a parse can go past the limit by what
+//     it allocates in one Tick, and what it keeps while a collection
+//     runs (which the next one counts).
+package memlimit
+
+import (
+	"errors"
+	"fmt"
+	"math/bits"
+	"runtime"
+	"runtime/metrics"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/roc-ops/gottp/internal/sandbox"
+)
+
+// Tick is how often a Meter reads the heap.
+const Tick = 2 * time.Millisecond
+
+// Confirm is how long after a collection finds a parse over its
+// ParseMemory a later one must still find it before the parse fails.
+const Confirm = 2 * Tick
+
+// MaxRecheck is the longest a Meter waits to collect again after a
+// collection whose marked heap was over the ParseMemory but which, for
+// what was allocated while it marked, could not tell the parse was.
+const MaxRecheck = 64 * Tick
+
+// ErrLimit is the error (errors.Is) of a parse that went over its memory
+// limit. Such an error also matches sandbox.ErrDisallowed.
+var ErrLimit = errors.New("memory limit")
+
+// MinBudget is the smallest ParseAlloc budget gottp's configuration
+// takes (gottp.MinParseAlloc: a smaller one is an error there, never
+// raised): 16 MiB. A Meter keeps the heap within its budget plus an
+// eighth only with room for what a join makes between two of its
+// measures and while a collection runs, which an eighth of a smaller
+// budget hasn't: beside a heap other work held, a join reached 1.4
+// times an 8 MiB budget and 2.9 times a 4 MiB one (#952 review r952v
+// M1). Start itself
+// takes any budget, for tests.
+const MinBudget = 16 << 20
+
+// NoBudget is the ParseAlloc budget of a Sandbox's parse with
+// ParseAlloc off: none in practice (the Meter adds an eighth to it), but
+// the Sandbox's checks run with it, and a value past it (a JSON.parse
+// whose estimate is a million TiB) fails on it, an error that names the
+// Sandbox's limit, not a ParseAlloc budget the parse hasn't (#952 review
+// r952o N1).
+const NoBudget = 1 << 60
+
+// Error is the error of a parse that went, or would go, over its memory
+// limit.
+type Error struct {
+	// Limit is the limit, in bytes.
+	Limit int64
+	// Alloc is set when the limit is the parse's ParseAlloc budget, else
+	// it is its ParseMemory.
+	Alloc bool
+	// What, when set, is what would have gone over it, such as
+	// `macro f's "a" * 100000000 would make 95.4 MiB`.
+	What string
+}
+
+func (e *Error) Error() string {
+	if e.Alloc && e.Limit == NoBudget {
+		return fmt.Sprintf("%s, more than any value may take, the Sandbox's limit (%s, with MacroLimits.ParseAlloc off)", e.What, Size(e.Limit))
+	}
+	if e.Alloc {
+		return fmt.Sprintf("%s, more than is left of the parse's %s budget for the values its macros' built-ins make, gottp's limit (MacroLimits.ParseAlloc)", e.What, Size(e.Limit))
+	}
+	if e.What != "" {
+		return fmt.Sprintf("%s, more than is left of the parse's %s of memory, gottp's limit (MacroLimits.ParseMemory)", e.What, Size(e.Limit))
+	}
+	return fmt.Sprintf("parse used more than %s of memory, gottp's limit (MacroLimits.ParseMemory)", Size(e.Limit))
+}
+
+func (e *Error) Is(target error) bool {
+	return target == ErrLimit || target == sandbox.ErrDisallowed
+}
+
+// Size formats n bytes for a message: 1 GiB, 512 MiB, 1.5 KiB, 100 bytes.
+func Size(n int64) string {
+	units := []string{"bytes", "KiB", "MiB", "GiB", "TiB"}
+	f := float64(n)
+	u := 0
+	for f >= 1024 && u < len(units)-1 {
+		f /= 1024
+		u++
+	}
+	if u == 0 {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	if f == float64(int64(f)) {
+		return fmt.Sprintf("%d %s", int64(f), units[u])
+	}
+	return fmt.Sprintf("%.1f %s", f, units[u])
+}
+
+// Small is the size of a value Check doesn't count: well under any
+// limit, and a macro can't make one that large in one call fast enough
+// to matter.
+const Small = 1 << 16
+
+// Meter is one parse's memory limits; see the package comment. Its
+// methods are safe for concurrent use, and a nil Meter limits nothing.
+type Meter struct {
+	alloc   int64         // ParseAlloc; 0 for none
+	used    atomic.Int64  // what Check has counted against alloc
+	floor   atomic.Int64  // used as the last rebase left it; 0 for none
+	live    atomic.Int64  // the live heap the last rebase found; 0 for none
+	churn   atomic.Bool   // the last rebase found the live heap no bigger
+	junk    atomic.Int64  // garbage Junk has measured since the last collection
+	junkGC  atomic.Uint64 // the runtime's count of collections at Junk's last call
+	junkNo  atomic.Bool   // Junk's last collection found the live heap past the budget
+	junkAt  atomic.Int64  // when a held Junk may next collect (UnixNano)
+	junkBy  atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
+	junkTo  atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
+	junkAll atomic.Int64  // all the garbage Junk has been given
+	junkSet atomic.Int64  // junkAll at Junk's last collection
+
+	limit    int64 // ParseMemory; 0 for none, and no watcher
+	onExceed func(error)
+
+	mu       sync.Mutex
+	base     uint64        // the heap objects at the start
+	trigger  uint64        // the heap objects a collection is run past (plus limit)
+	done     chan struct{} // closed by Stop; ends run
+	stopped  bool
+	paused   bool
+	pausedAt uint64        // the heap objects at Pause
+	over     time.Time     // when a collection first found the parse over limit
+	recheck  time.Time     // when to collect again though the heap hasn't grown; zero for none
+	wait     time.Duration // the last wait before a recheck
+
+	err atomic.Pointer[Error] // set once over a limit
+}
+
+var sampleNames = [2]string{"/memory/classes/heap/objects:bytes", "/gc/heap/live:bytes"}
+
+// heap reads the bytes of heap objects (live or not yet freed) and the
+// live heap at the last collection.
+func heap() (objects, live uint64) {
+	s := []metrics.Sample{{Name: sampleNames[0]}, {Name: sampleNames[1]}}
+	metrics.Read(s)
+	return s[0].Value.Uint64(), s[1].Value.Uint64()
+}
+
+// Start returns a Meter with a ParseAlloc budget of alloc bytes and a
+// ParseMemory of limit bytes (each 0 or less for none), or nil when
+// neither is set. With a limit it watches the heap from its own
+// goroutine, and calls onExceed once when the heap has grown more than
+// limit bytes. Stop must follow.
+func Start(alloc, limit int64, onExceed func(error)) *Meter {
+	alloc, limit = max(alloc, 0), max(limit, 0)
+	if alloc == 0 && limit == 0 {
+		return nil
+	}
+	m := &Meter{alloc: alloc, limit: limit, onExceed: onExceed}
+	if limit == 0 {
+		return m
+	}
+	// The heap may hold garbage, which the base would let the parse take
+	// on top of its limit: collect it first. The live heap the last
+	// collection found is no guide, as what it found live (a parse's
+	// results just handed back) may be garbage now.
+	collect()
+	objects, _ := heap()
+	m.base, m.trigger, m.done = objects, objects, make(chan struct{})
+	// The ticker and done are made before run starts and never change, so
+	// run shares no field with Stop but through m.mu.
+	go m.run(time.NewTicker(Tick), m.done)
+	return m
+}
+
+// run ticks the Meter until Stop, or until the parse goes over its limit.
+func (m *Meter) run(t *time.Ticker, done <-chan struct{}) {
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if !m.tick() {
+				return
+			}
+		}
+	}
+}
+
+// Stop stops the Meter. It may be called more than once, and on nil.
+func (m *Meter) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.stopped {
+		m.stopped = true
+		if m.done != nil {
+			close(m.done)
+		}
+	}
+}
+
+// Err returns the Meter's error once the parse has gone over its limit,
+// else nil.
+func (m *Meter) Err() error {
+	if m == nil {
+		return nil
+	}
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	return nil
+}
+
+// tick is one Tick; it reports whether the Meter keeps ticking.
+func (m *Meter) tick() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped || m.err.Load() != nil {
+		return false
+	}
+	if m.paused {
+		return true
+	}
+	if err := m.poll(); err != nil {
+		m.onExceed(err)
+		return false
+	}
+	return true
+}
+
+// Pause stops the Meter counting until Resume, while the parse's caller
+// has a record (a ParseStream callback): what the heap grows by until
+// then isn't the parse's. Pauses don't nest; the caller counts them.
+func (m *Meter) Pause() {
+	if m == nil || m.limit == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paused = true
+	m.pausedAt, _ = heap()
+}
+
+// Resume starts counting again, from the heap as it is, less what the
+// parse had grown by at Pause.
+func (m *Meter) Resume() {
+	if m == nil || m.limit == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.paused {
+		return
+	}
+	m.paused = false
+	m.over = time.Time{}
+	if now, _ := heap(); now > m.pausedAt {
+		m.base += now - m.pausedAt
+		m.trigger += now - m.pausedAt
+	}
+}
+
+// Poll checks the heap now, as each Tick does, and returns the Meter's
+// error once the parse has gone over its limit (onExceed is not called).
+func (m *Meter) Poll() error {
+	if m == nil {
+		return nil
+	}
+	if m.limit == 0 {
+		return m.Err()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	return m.poll()
+}
+
+// poll is one check; m.mu is held.
+func (m *Meter) poll() error {
+	objects, _ := heap()
+	// A collection is due, though the heap hasn't grown past the trigger,
+	// while one has found the parse over and Confirm waits for the next,
+	// and at a recheck (doubt): a trigger an earlier collection raised
+	// would leave a heap that stopped growing there unchecked.
+	due := !m.over.IsZero() || (!m.recheck.IsZero() && !time.Now().Before(m.recheck))
+	if !due && (objects <= m.trigger || objects-m.trigger <= uint64(m.limit)) {
+		return nil
+	}
+	// The heap may be mostly garbage: collect it, and count what was
+	// live when the collection began.
+	c := collectNow()
+	if c.lower <= m.base || int64(c.lower-m.base) <= m.limit {
+		m.over = time.Time{}
+		m.trigger = c.live
+		m.doubt(c)
+		return nil
+	}
+	m.recheck, m.wait = time.Time{}, 0
+	// Over: it counts once a later collection, Confirm on, still finds
+	// it, so another goroutine's short-lived values, live for a moment
+	// beside the parse's, don't fail it. The next Tick collects again
+	// (due, above).
+	if m.over.IsZero() {
+		m.over = c.at
+		return nil
+	}
+	if c.at.Sub(m.over) < Confirm {
+		return nil
+	}
+	e := &Error{Limit: m.limit}
+	m.err.Store(e)
+	return e
+}
+
+// Check returns an *Error when a value of n bytes, which what describes
+// (`macro f's "a" * 100000000 would make 95.4 MiB`), would take the
+// parse over a limit: when it is more than is left of the ParseAlloc
+// budget, which then counts it, or (with a ParseMemory) when the heap's
+// growth since the start, collected first when that is near the limit,
+// leaves no room for it. Built-ins that can make a large value in one
+// call ask it first. A value under Small bytes is not checked.
+func (m *Meter) Check(n int64, what func() string) error {
+	if m == nil || n < Small {
+		return nil
+	}
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	if m.limit > 0 && !m.room(n) {
+		return &Error{Limit: m.limit, What: what()}
+	}
+	if m.alloc > 0 {
+		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
+			m.used.Add(-n)
+			if !m.rebase(n, n, true) {
+				return &Error{Limit: m.alloc, Alloc: true, What: what()}
+			}
+		}
+	}
+	return nil
+}
+
+// Made is Check for a value of n bytes that is already made (an
+// object's keys, whose count isn't known before): it counts n, but when
+// that takes the count past the budget, the live heap it counts from
+// holds the value, so it adds nothing to it, and fails when the live
+// heap is over the budget. (Check would count the value twice there.)
+func (m *Meter) Made(n int64, what func() string) error {
+	if m == nil || n < Small {
+		return nil
+	}
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	if m.limit > 0 && !m.room(0) {
+		return &Error{Limit: m.limit, What: what()}
+	}
+	if m.alloc > 0 {
+		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
+			m.used.Add(-n)
+			if !m.rebase(n, 0, true) {
+				return &Error{Limit: m.alloc, Alloc: true, What: what()}
+			}
+		}
+	}
+	return nil
+}
+
+// rebase is for a value of n bytes that would take the budget's count
+// past it: it collects the heap, and when the process's live heap and
+// extra (n, or 0 for a value already made, which the live heap holds)
+// fit in the budget it counts from there instead, adding extra (when
+// count; Fits, which counts nothing, starts the count and the next
+// ceiling from the live heap alone: a floor that took in what Fits
+// asked about let a list grown an item at a time go on unchecked, and
+// its old copies uncollected, until it was most of the budget, #952
+// review r952i), and reports true. The count is of what the parse's
+// built-ins have made, and nothing is taken off it when a value is
+// freed, so a loop that makes a new value from the last (s = s + line)
+// would count every value along the way. But all the parse holds is in
+// the process's live heap: when that is under the budget, so is the
+// parse, whatever else the process holds, and the count may start from
+// it. It is false, and the value fails, when the process's live heap
+// leaves no room, though other work's values may be most of it.
+//
+// When the live heap leaves little room (other work holds most of the
+// budget), the count would soon reach the budget again, and a loop of
+// garbage would collect the heap over and over (#952 review r952d M3):
+// so after a rebase the count may go to an eighth of the budget past it
+// (ceiling) before the next. A value the parse keeps fails at that
+// rebase, so the parse can go past the budget by that eighth.
+//
+// When a rebase finds the live heap no bigger than the last one did
+// (within a sixteenth of the budget), what was counted in between was
+// garbage: a loop over a Map that fills most of the budget, whose items
+// the count counts as kept, collected once for the larger of the room
+// and that eighth (#952 review r952f). Then the next rebase waits for
+// the room and the eighth both, so a value kept still fails within the
+// eighth past the budget. A rebase that finds the heap grown goes back
+// to the budget, so a parse that keeps what it makes fails at it.
+func (m *Meter) rebase(n, extra int64, count bool) bool {
+	live := int64(min(collect().live, uint64(m.alloc)+1))
+	if live > m.alloc-extra {
+		return false
+	}
+	last := m.live.Swap(live)
+	m.churn.Store(last > 0 && live <= last+m.alloc/16)
+	for {
+		old := m.used.Load()
+		if old <= m.ceiling()-n {
+			// Another rebase made room meanwhile.
+			if !count || m.used.CompareAndSwap(old, old+n) {
+				return true
+			}
+			continue
+		}
+		if !count {
+			extra = 0
+		}
+		if m.used.CompareAndSwap(old, live+extra) {
+			m.floor.Store(live + extra)
+			return true
+		}
+	}
+}
+
+// Junk is for n bytes of garbage measured, not estimated: what the
+// process's heap allocated while the parse ran code no estimate bounds
+// (a join's items' own toString), past what the parse counted. Some of
+// it may be other work's, which must not fail the parse or slow it much
+// (#952 review r952r M1), so it is kept apart from the count and never
+// fails. It is kept as how far the heap is past the count: from the
+// last collection's live heap less the count, plus what was measured
+// since. Once the count and it come within a 16th of the budget of the
+// ceiling, so has the heap, and the Meter collects it (the margin is for
+// what is made between measures: a push-built array of items making a
+// 1000-element literal at 64 MiB with 48 MiB kept reached 1.14 times the
+// budget with a 32nd, #952 review r952t M-a); when the live heap then
+// fits in the budget and is under the count, the count starts from it
+// (as a rebase would). It never stops a parse: only the parse's own
+// Check, Made and Fits fail.
+//
+// Nothing is capped, since a toString that makes one big value it
+// drops (a 1000-element literal) makes KBs a call that only this sees
+// (#952 review r952s M1: 1.56 to 2.24 times the budget while it was
+// capped at 4 KiB an object). Collecting can't help when other work
+// holds the heap: when a collection finds more than an eighth of the
+// budget live past the count, leaving less than an eighth below the
+// ceiling, Junk holds: it measures again from 0, so it collects once
+// what the parse made since would take a heap of its own near the
+// ceiling, however much other work holds; and since what it measures
+// then is other work's garbage too, which can fill that room every few
+// ms, within the 16th below the ceiling it collects at most a fifth of
+// the time, waiting four times as long as its last collection took
+// (collecting at every call made a join 7 times slower beside other
+// work holding the budget; waiting for the runtime to collect let a
+// join reach 1.9 and 4.4 times the budget beside other work holding 120
+// and 400 MiB, #952 review r952t M-b). Past the ceiling it waits at
+// most junkPast after its last collection ended: beside a pointer-dense
+// heap one collection takes 20-120 ms, and waiting four times that let
+// a join reach 1.7 to 7.1 times the budget (#952 review r952u M1); the
+// join is slower there instead (2.4 s against 1 s beside 400 MiB of
+// 32-byte nodes). Collecting at once past the ceiling made a join
+// beside a goroutine keeping 96 MiB and making garbage force 750
+// collections and take 1.4 s, against 26 and 0.2 s with junkPast,
+// since that garbage takes the count past the ceiling within µs. Below
+// a budget of 64 MiB it waits less (junkWait), in step with the budget:
+// 1.25 ms at 16 MiB (#952 review r952v M1: 5 ms of a toString's garbage
+// was about 10 MiB, which took a join beside a held heap to 1.44 times
+// an 8 MiB budget). A cap in bytes instead, which r952v suggested (no
+// wait once the count is a 16th past the ceiling), can't tell the
+// join's garbage from other work's: a goroutine keeping 96 MiB and
+// making garbage took the count that far every few ms, and a join
+// beside it forced 400 to 2,000 collections and took 1 to 4 s (105 to
+// 141 with an eighth past the ceiling, 43 to 46 with a quarter).
+//
+// next is the garbage the caller expects one call to make before it
+// measures again (the largest of its recent calls'). Junk collects when
+// next is more than a 16th of the budget and would take the count
+// within the 16th below the ceiling: one call's garbage no measure can
+// split, so collecting only once the count passed the ceiling let a
+// join peak at about the ceiling plus a call's garbage (1.16 to 2.05
+// times a 16 MiB budget for 1.6 to 16 MB a call, #952 review r952w M1).
+// A hold doesn't wait for it, neither its fifth of the time nor
+// junkWait: waiting junkWait let a join whose calls made nothing and
+// 7.9 MB in turn reach 4.33 times a 16 MiB budget (#952 review r952x
+// M1). Next garbage of a 16th or less waits as ever, since the 16th
+// covers it when the caller measures after each call: a goroutine's 1
+// MiB values, measured as a join's next call, made a join beside it
+// collect ahead at each refill and force 100 collections in
+// TestParseAllocJoinOtherWork, against 30. The caller measures again
+// from after a collection Junk made, which it reports. A join of big
+// calls collects before each (200 forced collections for 200 calls of
+// 16 MB). Nor does Junk collect ahead until more than a 16th has been
+// measured since its last collection: until then the count is within a
+// 16th of where that collection left it, so a call that alone fits
+// below the ceiling takes the heap past it by a 16th at most, and a
+// join beside work making garbage nonstop, given one next that was
+// that work's, collected twice for it, once at once: 3 joins at 16
+// MiB given next throughout made 740 to 830 collections, against 450
+// to 650 without next, and 490 to 790 with this rule and the
+// caller withholding next for 16 reads after a collection made for
+// it (#952 review r952y M1; the range is mostly the machine's load).
+// A call bigger than any measured recently takes the heap past the
+// ceiling by as much as it passes the estimate (a documented limit),
+// and a call whose garbage alone passes the budget still takes the
+// heap past it, by as much as that call does by itself.
+func (m *Meter) Junk(n, next int64) (collected bool) {
+	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
+		return false
+	}
+	if c, live := heapMarked(); m.junkGC.Swap(c) != c {
+		// A collection has ended since the last call: what was measured
+		// before it is gone, and the heap is what it marked.
+		m.junkFrom(int64(min(live, 1<<62)), false)
+	}
+	// While other work holds the heap, junk is only what was measured
+	// since the hold began, so this collects once what the parse made
+	// would take a heap of its own near the ceiling, however much other
+	// work holds (#952 review r952t M-b). What is measured then is
+	// other work's garbage too, which can fill that room every few ms,
+	// so within the last 16th a held Junk collects at most a fifth of
+	// the time: not again until four times as long as its last
+	// collection took has passed. Past the ceiling it waits junkWait
+	// at most (#952 reviews r952u M1, r952v M1).
+	held := m.junkNo.Load()
+	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
+	// The ceiling here is a 32nd lower than the meter's (junkReserve).
+	ceil -= m.alloc / junkReserve
+	all := m.junkAll.Add(n)
+	// One call's garbage, more than the 16th below the ceiling covers,
+	// no measure can split: when it would take the count within that
+	// 16th the heap is collected before the call, held or not, once
+	// more than a 16th has been measured since the last collection
+	// (#952 reviews r952w M1, r952x M1, r952y M1).
+	ahead := next > m.alloc/16 && t+next > ceil-m.alloc/16 && all-m.junkSet.Load() > m.alloc/16
+	if t <= ceil-m.alloc/16 && !ahead {
+		return false
+	}
+	if now := time.Now().UnixNano(); held && !ahead && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
+		return false
+	}
+	start := time.Now()
+	c := collect()
+	if held {
+		took := time.Since(start)
+		m.junkAt.Store(start.Add(5 * took).UnixNano())
+		m.junkTo.Store(time.Now().Add(m.junkWait()).UnixNano())
+	}
+	m.junkGC.Store(c.cycles)
+	live := int64(min(c.live, 1<<62))
+	// A held collection leaves the count as it is: other work's heap
+	// within the budget would otherwise become the count's floor, end
+	// the hold, and make the join collect every few MiB, about as often
+	// as one holding that heap itself (68 collections, a fifth slower,
+	// beside other work holding 60 MiB of a 64 MiB budget).
+	if live <= m.alloc && !held {
+		last := m.live.Swap(live)
+		m.churn.Store(last > 0 && live <= last+m.alloc/16)
+		for {
+			old := m.used.Load()
+			if old <= live {
+				break
+			}
+			if m.used.CompareAndSwap(old, live) {
+				m.floor.Store(live)
+				break
+			}
+		}
+	}
+	m.junkFrom(live, true)
+	m.junkSet.Store(all)
+	return true
+}
+
+// junkReserve: Junk counts toward a ceiling a junkReserve-th of the
+// budget lower than the meter's, room for what the parse grows that no
+// caller measures as garbage (the objects it makes and keeps, read by
+// the meter only after the next collection). Without it, calls just
+// under a 16th of a 16 MiB budget (three 10,000-element literals) grew
+// the heap 18.95 to 18.96 MB in 10 of 10 runs, past an eighth over
+// the budget (18.87 MB), with 2.5 to 2.9 MB of that parse growth
+// (#952 review r952z M2). A 32nd brought them to 17.98 to 18.47 MB in
+// 10 runs, with TestParseAllocJoinOtherWork forcing 26 to 34
+// collections in 30 runs (30 to 32 without); 1 MiB of reserve at 16
+// MiB was lower still but forced up to 40.
+const junkReserve = 32
+
+// junkPast is the longest a held Junk past the ceiling waits after its
+// last collection ended.
+const junkPast = 5 * time.Millisecond
+
+// junkWait is how long a held Junk past the ceiling waits after its last
+// collection ended: junkPast at a budget of 64 MiB or more, and less in
+// step with a smaller budget (1.25 ms at 16 MiB), so that what a join
+// makes in it is about an eighth of the budget however small: 8 MiB in
+// 5 ms is 1.6 GiB/s, about the rate of the fastest join measured (a
+// toString making and dropping an array literal, on an Apple M4 Pro).
+func (m *Meter) junkWait() time.Duration {
+	return min(time.Duration(float64(junkPast)*float64(m.alloc)/(64<<20)), junkPast)
+}
+
+// junkFrom starts Junk's garbage from a collection that found live
+// bytes live: what of them the count doesn't cover (other work's, or
+// the parse's own that the count missed) is on the heap too, and what
+// the count covers but isn't live (it was garbage) is room. When more
+// than an eighth of the budget past the count is live, and that leaves
+// less than an eighth of the budget below the ceiling, other work holds
+// the heap and collecting can't help it: Junk holds, and measures only
+// what is made from then (see Junk). Forced is a collection Junk ran and
+// waited for; the runtime's own one also marked what was made while it
+// marked (beside a pointer-dense heap, tens of MiB), which is junk too:
+// a hold measured from 0 after it let a join reach 1.16 times the
+// budget beside 48 MiB of nodes (#952 review r952u M1).
+func (m *Meter) junkFrom(live int64, forced bool) {
+	d := live - m.used.Load()
+	if d > m.alloc/8 && live+m.alloc/8 > m.ceiling() {
+		by := m.junkBy.Load()
+		switch {
+		case forced:
+			// The caller waited for this collection, so what it marked
+			// was live as it began: other work's, to measure from.
+			m.junkBy.Store(d)
+			m.junk.Store(0)
+		case m.junkNo.Load() && by >= 0:
+			// The runtime's own collection marked what was made while
+			// it marked too; past what other work held, that is junk.
+			m.junkBy.Store(min(by, d))
+			m.junk.Store(max(d-by, 0))
+		default:
+			// Nothing tells other work's heap from what was made while
+			// the runtime's collection marked it (beside a pointer-dense
+			// heap, many MiB): all of it is junk, so a collection that
+			// can tell comes within an eighth of the budget.
+			m.junkBy.Store(-1)
+			m.junk.Store(d)
+		}
+		m.junkNo.Store(true)
+		return
+	}
+	m.junkBy.Store(-1)
+	m.junkNo.Store(false)
+	m.junk.Store(d)
+}
+
+// ceiling is how far the count may go before a rebase: the budget, or
+// an eighth of it past where the last rebase left it; after a rebase
+// that found the live heap no bigger, an eighth past the budget.
+func (m *Meter) ceiling() int64 {
+	if m.churn.Load() {
+		return m.alloc + m.alloc/8
+	}
+	return max(m.alloc, m.floor.Load()+m.alloc/8)
+}
+
+// Budget is the most one value may take: the smaller of the ParseAlloc
+// budget and the ParseMemory (the one that is set), 0 for none. A value
+// bigger fails its Check whatever the parse holds, so a built-in that
+// sizes a value a step at a time may stop there.
+func (m *Meter) Budget() int64 {
+	switch {
+	case m == nil:
+		return 0
+	case m.alloc == 0:
+		return m.limit
+	case m.limit == 0:
+		return m.alloc
+	}
+	return min(m.alloc, m.limit)
+}
+
+// Counted is what Check has counted since the last rebase (0 for nil).
+func (m *Meter) Counted() int64 {
+	if m == nil {
+		return 0
+	}
+	return m.used.Load()
+}
+
+// Fits is Check without the charge: it returns the error of a value of n
+// bytes that would not fit in what is left of the parse's budget (and,
+// with a ParseMemory, the heap's room) now, but does not count n. It is
+// for a value that may not be made at all (a lazy iterator, which a
+// spread makes into an array but a for-of loop does not), which would
+// spend the budget on every loop if charged.
+func (m *Meter) Fits(n int64, what func() string) error {
+	if m == nil || n < Small {
+		return nil
+	}
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	if m.limit > 0 && !m.room(n) {
+		return &Error{Limit: m.limit, What: what()}
+	}
+	if m.alloc > 0 {
+		if used := m.used.Load(); n > m.ceiling()-used && !m.rebase(n, n, false) {
+			return &Error{Limit: m.alloc, Alloc: true, What: what()}
+		}
+	}
+	return nil
+}
+
+// Grow is Check for a value of full bytes that a parse makes by adding
+// growth bytes to one it has in place (l += t, l.extend(t)): it counts
+// only growth, so that a value grown a little at a time, in a loop,
+// costs the budget its size, not the sum of its sizes along the way
+// (#952 review). It also asks Fits with full, but only when full has
+// grown past a power of two, so that the loop asks it a few times in all.
+// what describes the value (it is given full).
+func (m *Meter) Grow(growth, full int64, what func(full int64) string) error {
+	if m == nil || full < Small {
+		return nil
+	}
+	desc := func() string { return what(full) }
+	if growth >= Small || bits.Len64(uint64(full)) != bits.Len64(uint64(max(full-growth, 0))) {
+		if err := m.Fits(full, desc); err != nil {
+			return err
+		}
+	}
+	return m.Check(growth, desc)
+}
+
+// room reports whether the heap has room for n more bytes under the
+// ParseMemory: its objects now, and when they leave none, what was live
+// when a collection began. Within a Tick of the last collection, and
+// when no other collection has run since, it doesn't run another, but
+// counts what that one found and all the heap has grown by since, so
+// that a parse near its limit doesn't collect on every value it checks.
+// (Another collection, the runtime's own, frees garbage, which would
+// hide what the heap grew by: #952 review r952d.)
+func (m *Meter) room(n int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	grown := func(h uint64) int64 {
+		if h <= m.base {
+			return 0
+		}
+		return int64(h - m.base)
+	}
+	objects, _ := heap()
+	if n <= m.limit-grown(objects) {
+		return true
+	}
+	c := lastCollection()
+	if c.seq == 0 || time.Since(c.at) >= Tick || gcCycles() != c.cycles {
+		c = collect()
+		objects, _ = heap()
+	}
+	est := c.lower
+	if objects > c.objects {
+		est += objects - c.objects
+	}
+	m.trigger = max(m.trigger, c.live)
+	if c.lower <= m.base || int64(c.lower-m.base) <= m.limit {
+		m.doubt(c)
+	}
+	return n <= m.limit-grown(est)
+}
+
+// doubt follows a collection that didn't find the parse over its limit
+// (m.mu is held). When what it marked was over, it could not tell: the
+// parse may have kept what was allocated while it marked. The trigger is
+// now past that, so a heap that stops growing there would never be
+// collected again and the parse would keep more than its limit without
+// failing (#952 round 17: CI's TestMeterStaleLive under -race). So the
+// Meter collects again, once the heap grows or after a wait that starts
+// at Confirm and doubles to MaxRecheck while collections keep finding
+// it so, which bounds what garbage made fast costs.
+func (m *Meter) doubt(c collection) {
+	if c.live <= m.base || int64(c.live-m.base) <= m.limit {
+		m.recheck, m.wait = time.Time{}, 0
+		return
+	}
+	m.wait = min(max(2*m.wait, Confirm), MaxRecheck)
+	m.recheck = c.at.Add(m.wait)
+}
+
+// collection is what one garbage collection found.
+type collection struct {
+	seq     uint64    // the collection's number; 0 for none
+	at      time.Time // when it ended
+	live    uint64    // the live heap it marked
+	lower   uint64    // at least what was live when it began
+	objects uint64    // the heap objects when it ended
+	cycles  uint64    // the runtime's count of collections when it ended
+}
+
+// heapMarked is the runtime's count of collections and the bytes the
+// last of them marked live (with what was allocated while it marked).
+func heapMarked() (uint64, uint64) {
+	s := []metrics.Sample{{Name: cyclesName}, {Name: "/gc/heap/live:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64(), s[1].Value.Uint64()
+}
+
+// gcCycles is the runtime's count of collections.
+func gcCycles() uint64 {
+	s := []metrics.Sample{{Name: cyclesName}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
+}
+
+// gc serializes the Meters' collections: one that begins after a caller
+// asks is as good to it as its own, so callers at the same time share
+// one.
+var gc struct {
+	mu      sync.Mutex
+	started atomic.Uint64
+	last    collection
+}
+
+// lastCollection returns the last collection collect ran.
+func lastCollection() collection {
+	gc.mu.Lock()
+	defer gc.mu.Unlock()
+	return gc.last
+}
+
+// collectNow is collect; a test replaces it to have a collection find
+// what a busy process's might.
+var collectNow = collect
+
+// collect returns a collection that began after it was called: its own,
+// or one run for another caller meanwhile.
+func collect() collection {
+	asked := gc.started.Load()
+	gc.mu.Lock()
+	defer gc.mu.Unlock()
+	if gc.last.seq > asked {
+		return gc.last
+	}
+	seq := gc.started.Add(1) // so a caller that asks from now on waits for the next
+	c := runGC()
+	c.seq = seq
+	gc.last = c
+	return c
+}
+
+const (
+	cyclesName = "/gc/cycles/total:gc-cycles"
+	allocsName = "/gc/heap/allocs:bytes"
+)
+
+// runGC runs a garbage collection. Its live is what the collection
+// marked, which takes in all that was allocated while it marked, live
+// or not: a process making garbage fast (a parse in a loop of large
+// temporary values) can look many MiB over a limit after any
+// collection. Its lower is that less what was allocated from before the
+// collection to the end of its marking, which a goroutine reads as the
+// count of cycles ticks over: it is at most what was live when the
+// collection began, and what a parse keeps of what it allocated meanwhile
+// counts in the next.
+func runGC() collection {
+	s := []metrics.Sample{{Name: cyclesName}, {Name: allocsName}}
+	metrics.Read(s)
+	cycles, before := s[0].Value.Uint64(), s[1].Value.Uint64()
+	marked := uint64(0)
+	done := make(chan struct{})
+	go func() {
+		runtime.GC()
+		close(done)
+	}()
+	for finished := false; !finished; {
+		select {
+		case <-done:
+			finished = true
+		default:
+			runtime.Gosched()
+		}
+		metrics.Read(s)
+		if c := s[0].Value.Uint64(); c > cycles {
+			cycles, marked = c, s[1].Value.Uint64()
+		}
+	}
+	if marked == 0 {
+		marked = s[1].Value.Uint64() // no tick seen: all until now
+	}
+	// The count first: a collection that ends after it makes the two
+	// differ, and room collects again.
+	count := gcCycles()
+	objects, live := heap()
+	c := collection{at: time.Now(), live: live, objects: objects, cycles: count}
+	if during := marked - before; marked >= before && during < live {
+		c.lower = live - during
+	}
+	return c
+}

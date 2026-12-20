@@ -14,6 +14,8 @@ import (
 	"github.com/roc-ops/gottp/internal/compiled"
 	"github.com/roc-ops/gottp/internal/compiler"
 	"github.com/roc-ops/gottp/internal/input"
+	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/variable"
@@ -209,6 +211,15 @@ func NewParser() *Parser {
 	return NewParserWithOptions(nil)
 }
 
+// compileOptions are the compiler options of a template or output the
+// parser compiles: with Options.Sandbox, the Sandbox's memory limits
+// bound its <vars> and <lookup> bodies (#929), as gottp's
+// CompileTemplateWithOptions bounds them.
+func (p *Parser) compileOptions() compiler.Options {
+	l := macro.ResolveLimits(p.sandbox)
+	return compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction, Alloc: l.ParseAlloc, Memory: l.ParseMemory}
+}
+
 // policy is the parser's side-effect policy (Options.Sandbox).
 func (p *Parser) policy() sandbox.Policy {
 	return sandbox.Policy{Enabled: p.sandbox}
@@ -350,7 +361,9 @@ func looksLikePath(template string) bool {
 func (p *Parser) compileTemplate(templateText string, opts TemplateOptions) ([]*parserTemplate, error) {
 	// TTP builds the template with the parser's variables, so a match
 	// variable's chain() can name them (#357).
-	ct, err := compiler.CompileTextWithOptions(templateText, compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction, Vars: maps.Clone(p.vars), BasePath: p.basePath})
+	copts := p.compileOptions()
+	copts.Vars, copts.BasePath = maps.Clone(p.vars), p.basePath
+	ct, err := compiler.CompileTextWithOptions(templateText, copts)
 	if err != nil {
 		return nil, err
 	}
@@ -636,6 +649,9 @@ func (p *Parser) AddLookup(name string, options *LookupOptions) error {
 		included = []string{content}
 	}
 	loader := variable.NewLoader()
+	l := macro.ResolveLimits(p.sandbox)
+	loader.Mem = memlimit.Start(l.ParseAlloc, l.ParseMemory, func(error) {})
+	defer loader.Mem.Stop()
 	table, err := loader.LoadTag(opts.TextData, included, opts.Load, opts.Key)
 	p.warnings = append(p.warnings, loader.Warnings...)
 	if err != nil {
@@ -993,7 +1009,7 @@ func (p *Parser) resultOutput(opts ResultOptions) (func(i int) (interface{}, err
 		fmt.Fprintf(&b, ` %s="%s"`, k, xmlEscape(attrs[k]))
 	}
 	b.WriteString("/>")
-	ct, err := compiler.CompileTextWithOptions(b.String(), compiler.Options{Sandbox: p.sandbox, Custom: p.customFunction})
+	ct, err := compiler.CompileTextWithOptions(b.String(), p.compileOptions())
 	if err != nil {
 		return nil, fmt.Errorf("result output: %w", err)
 	}

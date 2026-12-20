@@ -212,6 +212,7 @@ func callMacro(thread *starlark.Thread, name string, fn starlark.Value, dataVal 
 		g = &guard{}
 	}
 	g.arm(thread, limits, b)
+	setMemory(thread, b.Meter(), name)
 	result, err := starlark.Call(thread, callable, starlark.Tuple{dataVal}, nil)
 	if err = g.done(thread, err); err != nil {
 		return nil, fmt.Errorf("failed to call macro function %s: %w", name, nameError(err))

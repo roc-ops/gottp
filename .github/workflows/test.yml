@@ -43,11 +43,32 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # The Sandbox's budget tests (TestJSMem*, internal/macro) run in
+      # the sandbox job below: next to ./test here they took internal/macro
+      # to 535-600 s of its 10 m (#952 r13b).
+      # ./test itself took 440-490 s here, so the step has 20 m too (#952
+      # review r952r S1).
       - name: go test
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 20m -skip '^TestJSMem' ./...
 
       - name: Build WASM editor target
         run: GOOS=js GOARCH=wasm go build ./...
+
+  sandbox:
+    name: go test (Sandbox budgets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Each test makes values near its budget; one package alone keeps
+      # their timing from other packages' (#952 r13b). They took 172 s
+      # on CI; 20 m keeps them well clear of the 10 m default (r952l S5).
+      - name: go test
+        run: go test -count=1 -timeout 20m -run '^TestJSMem' ./internal/macro/
 
   race:
     name: go test -race
@@ -71,10 +92,11 @@ jobs:
       # Shared-Runtime concurrency is a supported use (#83). test/memory is
       # left out: its allocation thresholds don't hold under race
       # instrumentation (~4x allocations), and it runs without -race above.
-      # -timeout 20m: guard alone takes 450-600 s under -race on a hosted
-      # runner, close to the 10 m default.
+      # -timeout 30m: guard alone takes 450-600 s under -race on a hosted
+      # runner, close to the 10 m default, and ./test took 967 s, 81% of
+      # 20 m (#952 review r952s S1).
       - name: go test -race
-        run: go test -race -count=1 -timeout 20m $(go list ./... | grep -v '/test/memory$')
+        run: go test -race -count=1 -timeout 30m $(go list ./... | grep -v '/test/memory$')
 
   staticcheck:
     name: staticcheck
@@ -134,8 +156,9 @@ jobs:
             exit 1
           fi
 
+      # -timeout 20m: as the root's race job, past the 10 m default.
       - name: go test -race
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 20m ./...
 
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
