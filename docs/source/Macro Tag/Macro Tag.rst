@@ -316,7 +316,7 @@ JavaScript Macros
 JavaScript macros (``language="js"``) use the goja runtime. They are a gottp
 extension: Python TTP reads every ``<macro>`` as Python.
 
-Every ``<macro language="js">`` block runs in a call's VM, in order, so the functions of every block exist and a later block's function replaces an earlier one's of the same name (#366). A block whose top-level ``let`` or ``const`` repeats an earlier block's fails to load and is skipped, as a block whose code throws is.
+Every ``<macro language="js">`` block runs in a call's VM, in order, so the functions of every block exist and a later block's function replaces an earlier one's of the same name (#366). A block whose top-level ``let`` or ``const`` repeats an earlier block's throws a ``SyntaxError`` as it runs, and so fails every parse of the template with an error naming the block, as a block whose top-level code throws does (see `Macro Limits`_). A Starlark block differs: one whose syntax doesn't compile is skipped with a compile warning, as Python TTP skips it, and one whose top-level code raises fails the compile. gottp compiles a JavaScript block as it runs it, so a JavaScript block with a syntax error fails every parse too, where a Starlark block with one is skipped.
 
 Numbers reach a JavaScript macro as JS numbers (float64). An integer beyond int64, such as one from a JSON ``<vars>`` or ``<lookup>`` (a ``*big.Int`` in gottp), and a ``uint64`` from ``to_int`` are numbers too, rounded to the nearest float64 beyond 2\*\*53, as such JSON ints were before gottp kept their digits. They are not BigInts, since JS arithmetic that mixes a BigInt and a number throws.
 
@@ -537,9 +537,9 @@ an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
 pattern nested more than 250,000 deep (groups as JavaScript reads it, where a
 class ends at its first ``]``; or classes subtracted from classes as
-regexp2 reads it, counted as one plus each ``-[`` whose ``[`` isn't followed
-by ``]``, ``^]`` or the end, plus one if any is, whatever ``]`` regexp2
-takes in ``[:b:]`` or ``\c]``) given to ``new RegExp``,
+regexp2 reads it, counted exactly as regexp2's parser recurses, so classes
+side by side, such as ``[!-[a]`` repeated, are two levels, not one per
+``-[``) given to ``new RegExp``,
 ``RegExp``, ``compile``, ``match``, ``matchAll`` or ``search`` fails it with
 an error naming ``JSRegexpNest``; ``JSON.parse`` of a text nested more
 than 1,048,576 deep fails it with ``RecursionError``, as does a reviver

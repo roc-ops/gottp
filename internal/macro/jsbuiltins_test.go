@@ -302,6 +302,7 @@ func TestJSONNest(t *testing.T) {
 func TestRegexpNest(t *testing.T) {
 	defer func(n int) { JSRegexpNest = n }(JSRegexpNest)
 	JSRegexpNest = 2
+	vm := goja.New()
 	for _, tc := range []struct {
 		p    string
 		want int
@@ -317,10 +318,12 @@ func TestRegexpNest(t *testing.T) {
 		{"([!-[!]])", -1},
 		{"[a-[b-[c]]]", 6},
 		{`[\d-[\d-[c]]]`, 8},
-		// PR #997 round 7: regexp2 reads a - first in a class followed
-		// by [ as a range's start, and the [ after it as a subtraction.
-		{"[-[-[-[a]", 4},
-		{"[^-[^-[a]", 6},
+		// PR #997 round 7: regexp2 reads a [ followed by -[ as a
+		// range's start, and the [ after it as a subtraction. Round 8:
+		// a - first in a class is a character, so these open 2.
+		{"[-[-[-[a]", -1},
+		{"[^-[^-[a]", -1},
+		{"[a-[-[a-[c]]]", 8},
 		// PR #997 round 6: JavaScript ends the class at the first ],
 		// so the groups after it count.
 		{"[0-[]((a))", -1},
@@ -332,17 +335,21 @@ func TestRegexpNest(t *testing.T) {
 		{"[a-[[:b:]a-[[:b:]a-[c]]]", 11},
 		{`[a-[\c]a-[\c]a-[c]]]`, 9},
 		{"[!--[][!--[][!--[][!--[]", -1},
+		// PR #997 round 8: classes side by side close in turn.
+		{"[!-[a][!-[a][!-[a]", -1},
+		{"[^!-[a][^!-[a]", -1},
+		{"[a-z0-9.-[_][a-z0-9.-[_]", -1},
 	} {
-		if got := regexpNest(tc.p); got != tc.want {
+		if got := regexpNest(vm.ToValue(tc.p).(goja.String), rxNotUnicode); got != tc.want {
 			t.Errorf("regexpNest(%q) = %d, want %d", tc.p, got, tc.want)
 		}
 	}
 }
 
-// TestRegexpDepth (PR #997 rounds 4 and 7): a class subtracted from a
-// class is a level, as regexp2 parses it (it recurses for each), and
-// regexp2's depth is bounded by the "-[" in the pattern; a [ in a
-// class otherwise, and a ( or ) there, is a character.
+// TestRegexpDepth (PR #997 rounds 4, 7 and 8): a class subtracted from
+// a class is a level, as regexp2 parses it (it recurses for each); a
+// [ in a class otherwise, and a ( or ) there, is a character.
+// TestRegexp2DepthDifferential checks the count against regexp2's.
 func TestRegexpDepth(t *testing.T) {
 	for _, tc := range []struct {
 		p    string
@@ -359,30 +366,33 @@ func TestRegexpDepth(t *testing.T) {
 		{"[!-[!-[!-[!]]]]", 4},
 		{"([a-[b]])", 2},
 		{"[[[[a]", 1},
-		{"[-[a]", 2},
-		{"[^-[a]", 2},
-		{`[a\-[b]`, 2},
+		{"[-[a]", 1},
+		{"[^-[a]", 1},
+		{`[a\-[b]`, 1},
+		{`[a-\-[b]]`, 2},
 		{"[a-[^b-[c]]]", 3},
 		{"[(((]", 1},
 		{"[a-[b]](c)", 2},
-		{`\[a-[b]`, 2},
+		{`\[a-[b]`, 1},
 		// PR #997 round 6: the deeper of goja's two readings.
 		{"[0-[]((b))", 2},
 		{"[!--[](((b)))", 3},
 		{"[0-[](((b)))]", 3},
-		// PR #997 round 7: a bound on regexp2's reading, whatever ]
-		// it takes as part of a POSIX name or a control escape: 1 plus
-		// each "-[" whose [ isn't followed by ], ^] or the end, plus 1 if
-		// any is, and no more than the [ in the pattern.
+		// PR #997 rounds 7 and 8: a ] regexp2 takes as part of a
+		// POSIX name or a control escape ends no class; a - first in
+		// a class, or after a range, opens none.
 		{"[a-[[:b:]a-[c]]", 3},
 		{`[a-[\c]a-[c]]`, 3},
 		{`[a-[\c[a-[c]]`, 3},
-		{"[-[-[-[a]", 4},
-		{"[!--[][!--[][!--[]", 2},
-		{"[!--[^][!--[^]", 2},
+		{"[-[-[-[a]", 2},
+		{"[!--[][!--[][!--[]", 1},
+		{"[!--[^][!--[^]", 1},
 		{"[a-[", 2},
+		// Classes side by side close in turn (round 8).
+		{"[!-[a][!-[a][!-[a]", 2},
+		{"[a-z0-9.-[_][a-z0-9.-[_]", 2},
 	} {
-		if got, _ := regexpDepth(tc.p, 1<<30); got != tc.want {
+		if got, _ := regexpDepth(tc.p, rxNotUnicode, 1<<30); got != tc.want {
 			t.Errorf("regexpDepth(%q) = %d, want %d", tc.p, got, tc.want)
 		}
 	}

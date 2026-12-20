@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -820,6 +821,9 @@ var hostAccessLinknames = map[string]string{
 	"internal/macro/jsbuiltins.go //go:linkname gojaHasProperty github.com/dop251/goja.(*Object).hasProperty":                   "goja's own HasProperty on a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own Proxy traps, under the same guards",
 	"internal/macro/jsbuiltins.go //go:linkname gojaArraySpeciesCreate github.com/dop251/goja.arraySpeciesCreate":               "goja's own ArraySpeciesCreate for a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own species constructor and getters, under the same guards",
 	"internal/macro/jsbuiltins.go //go:linkname gojaCreateDataPropertyOrThrow github.com/dop251/goja.createDataPropertyOrThrow": "goja's own CreateDataPropertyOrThrow on a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsregexp2.go //go:linkname gojaEscapeInvalidUtf16 github.com/dop251/goja.escapeInvalidUtf16":                "goja's own rewrite of a RegExp source's unpaired surrogates as \\u escapes, so gottp counts regexp2's depth on the text goja gives it (PR #997 round 8): it reads only the string",
+	"internal/macro/jsregexp2.go //go:linkname gojaRegexpToUtf16 github.com/dop251/goja.convertRegexpToUtf16":                   "goja's own rewrite of a pattern's astral characters as \\u escape pairs, without the u flag, so gottp counts regexp2's depth on the text goja gives it (PR #997 round 8): it reads only the string",
+	"internal/macro/jsregexp2.go //go:linkname gojaRegexpToUnicode github.com/dop251/goja.convertRegexpToUnicode":               "goja's own rewrite of a pattern's \\u escape pairs as astral characters, with the u flag, so gottp counts regexp2's depth on the text goja gives it (PR #997 round 8): it reads only the string",
 }
 
 // linknameModules are the module versions the hostAccessLinknames
@@ -830,20 +834,20 @@ var linknameModules = map[string]string{
 	"github.com/dop251/goja": "v0.0.0-20251103141225-af2ceb9156d7",
 }
 
-// TestLinknameModuleVersions: go.mod requires each module a reviewed
+// TestLinknameModuleVersions: the build links each module a reviewed
 // //go:linkname targets at the version it was reviewed against, and
-// every such module is listed.
+// every such module is listed. It asks go list -m which version the
+// build resolves, so a replace directive that swaps in another version
+// or a fork fails it, and an exclude block or a second require line
+// doesn't (PR #997 round 8). A test binary's debug.ReadBuildInfo lists
+// no modules, so it can't say.
 func TestLinknameModuleVersions(t *testing.T) {
-	mod, err := os.ReadFile("go.mod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	required := map[string]string{}
-	for _, line := range strings.Split(string(mod), "\n") {
-		f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
-		if len(f) >= 2 && strings.HasPrefix(f[1], "v") {
-			required[f[0]] = f[1]
+	linked := func(module string) string {
+		out, err := exec.Command("go", "list", "-m", "-f", "{{.Version}}{{with .Replace}} replaced by {{.Path}} {{.Version}}{{end}}", module).CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -m %s: %v: %s", module, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
 	for key := range hostAccessLinknames {
 		// key is "file //go:linkname local target"; the target's package
@@ -856,8 +860,8 @@ func TestLinknameModuleVersions(t *testing.T) {
 		}
 	}
 	for module, reviewed := range linknameModules {
-		if got := required[module]; got != reviewed {
-			t.Errorf("go.mod requires %s %s, but its //go:linkname targets (hostAccessLinknames, in internal/macro/jsbuiltins.go) were reviewed against %s: re-check each linkname's signature, and what the target does, against the new version (and jsTypes, which reads goja's types by reflection), then update linknameModules", module, got, reviewed)
+		if got := linked(module); got != reviewed {
+			t.Errorf("the build links %s %q, but its //go:linkname targets (hostAccessLinknames, in internal/macro/jsbuiltins.go and jsregexp2.go) were reviewed against %s: re-check each linkname's signature, and what the target does, against the new version (and jsTypes, which reads goja's types by reflection), then update linknameModules", module, got, reviewed)
 		}
 	}
 }

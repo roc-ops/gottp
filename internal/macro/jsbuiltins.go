@@ -40,12 +40,12 @@ import (
 // the string: a getter or toString runs once (jsRegExpSource).
 
 // JSRegexpNest is the most groups, and the most classes subtracted
-// from a class (by regexp2's reading, bounded by regexp2Depth), a
-// regular expression's pattern, compiled as a JavaScript macro runs,
-// may have open at once (regexpDepth): past it the compile would
-// overflow the host's stack (#975). It is above what a pattern in a
-// macro's source can have (JSSourceNest), plus the one group the
-// Sandbox wraps a pattern in.
+// from a class (as regexp2 reads them: regexp2Exact), a regular
+// expression's pattern, compiled as a JavaScript macro runs, may have
+// open at once (regexpDepth): past it the compile would overflow the
+// host's stack (#975). It is above what a pattern in a macro's source
+// can have (JSSourceNest), plus the one group the Sandbox wraps a
+// pattern in.
 var JSRegexpNest = 250_000
 
 // regexpNestError is a pattern nested past JSRegexpNest, at byte at.
@@ -53,28 +53,43 @@ func regexpNestError(at int) error {
 	return &limitError{fmt.Sprintf("regular expression nested too deeply for gottp to compile, at byte %d of its pattern (gottp's limit: %d nested groups or subtracted character classes, JSRegexpNest)", at, JSRegexpNest), ErrLimit}
 }
 
-// regexpNest is the byte of p at which more than JSRegexpNest groups,
-// or subtracted classes, may be open at once (regexpDepth), or -1: none
-// for a pattern no longer than that.
-func regexpNest(p string) int {
-	if len(p) <= JSRegexpNest {
+// regexpNest is the byte of the pattern s, compiled with the u flag as
+// uni says, at which more than JSRegexpNest groups, or subtracted
+// classes, are open at once (regexpDepth), or -1: none for a pattern
+// no longer than that. regexp2 is handed s as goja converts it
+// (gojaEscapeInvalidUtf16), so its byte is of that; the two differ
+// only where s has unpaired surrogates or, with u, astral characters
+// before it.
+func regexpNest(s goja.String, uni rxUnicode) int {
+	if s.Length() <= JSRegexpNest {
 		return -1
 	}
-	_, at := regexpDepth(p, JSRegexpNest)
+	p := s.String()
+	_, at := jsGroupDepth(p, JSRegexpNest)
+	if _, a := regexp2Bound(p, JSRegexpNest); a >= 0 {
+		if _, a := regexp2Exact(gojaEscapeInvalidUtf16(s), uni, JSRegexpNest); a >= 0 && (at < 0 || a < at) {
+			at = a
+		}
+	}
 	return at
 }
 
-// regexpDepth is how deep the pattern p nests as the parser that nests
-// it more reads it, and the byte at which that first passes limit, or
-// -1. goja reads a pattern twice, each time recursing in Go, past what
-// Go's stack holds a fatal error: its own parser first, which
-// recurses once per group (jsGroupDepth), then, for a pattern Go's
-// regexp can't run, regexp2, which recurses only once per class
-// subtracted from a class, counted here by a bound that holds however
-// regexp2 reads the pattern (regexp2Depth, PR #997 round 7).
-func regexpDepth(p string, limit int) (most, at int) {
+// regexpDepth is how deep the pattern p, with the u flag as uni says,
+// nests as the parser that nests it more reads it, and the byte at
+// which that first passes limit, or -1. goja reads a pattern twice,
+// each time recursing in Go, past what Go's stack holds a fatal
+// error: its own parser first, which recurses once per group
+// (jsGroupDepth), then, for a pattern Go's regexp can't run, regexp2,
+// which recurses only once per class subtracted from a class
+// (regexp2Exact, PR #997 round 8). regexp2Bound, a quick bound on
+// that, rules most patterns out first: one it bounds at 1 nests no
+// class.
+func regexpDepth(p string, uni rxUnicode, limit int) (most, at int) {
 	most, at = jsGroupDepth(p, limit)
-	m2, at2 := regexp2Depth(p, limit)
+	m2, at2 := regexp2Bound(p, limit)
+	if m2 > 1 {
+		m2, at2 = regexp2Exact(p, uni, limit)
+	}
 	most = max(most, m2)
 	if at2 >= 0 && (at < 0 || at2 < at) {
 		at = at2
@@ -118,26 +133,21 @@ func jsGroupDepth(p string, limit int) (most, at int) {
 	return most, at
 }
 
-// regexp2Depth is a bound on how deep regexp2's parser recurses as it
+// regexp2Bound is a bound on how deep regexp2's parser recurses as it
 // reads the pattern p, and the byte at which that bound first passes
-// limit, or -1 (PR #997 round 7). regexp2 (v1.11.4, syntax/parser.go)
-// recurses in Go only in scanCharSet, once per class subtracted from
-// a class (its groups don't nest in Go: a pattern of 1,000,000 nested
-// groups of each kind compiles in a 64 MB stack), and its CharSet
-// methods recurse down the same chain. scanCharSet recurses (lines
-// 1576, 1603 and 1614) only on a [ that directly follows a - it read
-// unescaped (a range's -, kept past \-, or a - before [), so each
-// class open below the outermost one was opened by a distinct "-["
-// in p; and one whose [ is followed by ], ^] or the end of p closes
-// before it can open another (under ECMAScript a leading ] closes a
-// class). So no more classes are open at once than 1 plus the "-["
-// not followed by those, plus 1 if any "-[" is, and none more than
-// p has [. The bound doesn't depend on where regexp2 thinks a class
-// ends: a POSIX name ([:b:]) or a control escape (\c]) that takes a
-// ] doesn't change it. goja hands regexp2 the pattern with astral
-// characters and unpaired surrogates written as \u escapes, which
-// adds and removes no "-[", ] or ^.
-func regexp2Depth(p string, limit int) (most, at int) {
+// limit, or -1 (PR #997 round 7): regexp2Exact's depth is never above
+// it (TestRegexp2DepthDifferential), and it is quick, so a check runs
+// regexp2Exact only where it passes 1 or the limit. regexp2 recurses
+// only on a [ that directly follows a - it read unescaped, so each
+// class open below the outermost one was opened by a distinct "-[" in
+// p; and one whose [ is followed by ], ^] or the end of p closes
+// before it can open another. So no more classes are open at once than
+// 1 plus the "-[" not followed by those, plus 1 if any "-[" is, and
+// none more than p has [. goja's conversions of p before regexp2
+// reads it (gojaEscapeInvalidUtf16, gojaRegexpToUtf16,
+// gojaRegexpToUnicode) add and remove no "-[", ] or ^, so the bound
+// holds for what regexp2 reads too.
+func regexp2Bound(p string, limit int) (most, at int) {
 	at = -1
 	brackets, pairs, ends := 0, 0, 0
 	for i := 0; i < len(p); i++ {
@@ -447,13 +457,14 @@ func (g *jsGuard) ensureRegExp() {
 	}
 }
 
-// checkPattern fails the call on a string pattern nested too deeply.
-func (g *jsGuard) checkPattern(p goja.Value) {
+// checkPattern fails the call on a string pattern nested too deeply,
+// compiled with flags (rxUnicodeOf).
+func (g *jsGuard) checkPattern(p, flags goja.Value) {
 	s, ok := p.(goja.String)
-	if !ok || s.Length() <= JSRegexpNest {
+	if !ok {
 		return
 	}
-	if at := regexpNest(s.String()); at >= 0 {
+	if at := regexpNest(s, rxUnicodeOf(flags)); at >= 0 {
 		g.fail(regexpNestError(at))
 	}
 }
@@ -513,16 +524,16 @@ func (g *jsGuard) toString(v goja.Value) goja.Value {
 func (g *jsGuard) regexpCall(call goja.FunctionCall) goja.Value {
 	p := call.Argument(0)
 	o, ok := p.(*goja.Object)
+	flags := call.Argument(1)
 	if !ok || isRegExp(o) {
-		g.checkPattern(p)
+		g.checkPattern(p, flags)
 		return g.reCall(call)
 	}
-	flags := call.Argument(1)
 	if isRegexpLike(o) && goja.IsUndefined(flags) && o.Get("constructor") == goja.Value(g.reCtor) {
 		return o
 	}
 	src, fl := g.jsRegExpSource(o, flags)
-	g.checkPattern(src)
+	g.checkPattern(src, fl)
 	return g.reCall(goja.FunctionCall{This: call.This, Arguments: []goja.Value{src, fl}})
 }
 
@@ -533,9 +544,13 @@ func (g *jsGuard) regexpConstruct(args []goja.Value, newTarget *goja.Object) *go
 	if len(args) > 0 {
 		p = args[0]
 	}
+	var flags goja.Value = goja.Undefined()
+	if len(args) > 1 {
+		flags = args[1]
+	}
 	o, ok := p.(*goja.Object)
 	if !ok || isRegExp(o) {
-		g.checkPattern(p)
+		g.checkPattern(p, flags)
 		return g.reNew(args, newTarget)
 	}
 	// goja reads the new object's prototype first.
@@ -543,12 +558,8 @@ func (g *jsGuard) regexpConstruct(args []goja.Value, newTarget *goja.Object) *go
 	if newTarget != nil && newTarget != g.reCtor {
 		proto, _ = newTarget.Get("prototype").(*goja.Object)
 	}
-	var flags goja.Value = goja.Undefined()
-	if len(args) > 1 {
-		flags = args[1]
-	}
 	src, fl := g.jsRegExpSource(o, flags)
-	g.checkPattern(src)
+	g.checkPattern(src, fl)
 	rx := g.reNew([]goja.Value{src, fl}, nil)
 	if proto != nil {
 		if err := rx.SetPrototype(proto); err != nil {
@@ -568,10 +579,10 @@ func (g *jsGuard) guardCompile(orig func(goja.FunctionCall) goja.Value) func(goj
 		p := call.Argument(0)
 		if o, ok := p.(*goja.Object); ok && !isRegExp(o) {
 			src := o.ToString()
-			g.checkPattern(src)
+			g.checkPattern(src, call.Argument(1))
 			return orig(goja.FunctionCall{This: call.This, Arguments: []goja.Value{src, call.Argument(1)}})
 		}
-		g.checkPattern(p)
+		g.checkPattern(p, call.Argument(1))
 		return orig(call)
 	}
 }
@@ -620,13 +631,14 @@ func (g *jsGuard) matchWith(rx *goja.Object, sym *goja.Symbol, this goja.Value, 
 
 // tooDeepString fails the call on p, a string nested too deeply for a
 // RegExp, unless String.prototype has a sym method, which goja calls
-// instead of making one.
+// instead of making one. The RegExp goja makes has no u flag (match
+// and search give it none, matchAll g).
 func (g *jsGuard) tooDeepString(p goja.Value, sym *goja.Symbol) bool {
 	s, ok := p.(goja.String)
-	if !ok || s.Length() <= JSRegexpNest {
+	if !ok {
 		return false
 	}
-	at := regexpNest(s.String())
+	at := regexpNest(s, rxNotUnicode)
 	if at < 0 {
 		return false
 	}
@@ -655,7 +667,7 @@ func (g *jsGuard) guardMatch(orig func(goja.FunctionCall) goja.Value, sym *goja.
 			return v
 		}
 		src, fl := g.jsRegExpSource(o, goja.Undefined())
-		g.checkPattern(src)
+		g.checkPattern(src, fl)
 		return g.matchWith(g.reNew([]goja.Value{src, fl}, nil), sym, call.This, notFn)
 	}
 }
@@ -687,7 +699,7 @@ func (g *jsGuard) guardMatchAll(orig func(goja.FunctionCall) goja.Value) func(go
 			return v
 		}
 		src, fl := g.jsRegExpSource(o, g.vm.ToValue("g"))
-		g.checkPattern(src)
+		g.checkPattern(src, fl)
 		return g.matchWith(g.reNew([]goja.Value{src, fl}, nil), goja.SymMatchAll, call.This, "RegExp matcher is not a function")
 	}
 }

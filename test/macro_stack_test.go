@@ -347,6 +347,15 @@ func TestMacroRegexpNestValid(t *testing.T) {
 		"var p = '(?=a)' + '[!--[]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
 		"var p = '(?=a)' + '[!--[^]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
 		"data.j = String(eval('/(?=a)' + '[!--[]'.repeat(300000) + '/').test('a'));",
+		// PR #997 round 8 (leftover 22): classes side by side, each
+		// with a subtracted class, open 2 at once, not one per "-[".
+		// regexp2 rejects them (a subtraction must be last), so goja
+		// runs them with Go's regexp.
+		"var p = '[!-[a]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
+		"var p = '[a-z0-9.-[_]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
+		"var p = '[^!-[a]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
+		"var p = '[!-[a]'.repeat(300000); data.j = String(new RegExp(p, 'u').test('a'));",
+		"data.j = String(eval('/' + '[!-[a]'.repeat(300000) + '/u').test('a'));",
 	} {
 		for _, l := range stackLimits {
 			t.Run(l.name+" "+body[:60], func(t *testing.T) {
