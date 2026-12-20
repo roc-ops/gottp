@@ -226,20 +226,20 @@ func TestJSBuiltinsLowLimits(t *testing.T) {
 	JSRegexpNest, JSJoinNest, jsonReviveDeepest = 4, 10, 10
 	const p = "var p = '((((((a))))))'; "
 	for _, tc := range []struct{ body, want string }{
-		{p + "new RegExp(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "RegExp(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "new RegExp({ toString: function () { return p; } })", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "new RegExp({ [Symbol.match]: true, source: p })", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "RegExp({ [Symbol.match]: true, source: p, constructor: Object })", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "Reflect.construct(RegExp, [p], Object)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "class R extends RegExp {} new R(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "/a/.constructor(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "/a/.compile(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "'a'.match(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "'a'.search({ toString: function () { return p; } })", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "'a'.matchAll(p)", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "'a'.matchAll({ [Symbol.match]: true, flags: 'g', source: p })", "4 nested groups and character classes, JSRegexpNest"},
-		{p + "try { new RegExp(p); } catch (e) {} 'caught'", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "new RegExp(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "RegExp(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "new RegExp({ toString: function () { return p; } })", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "new RegExp({ [Symbol.match]: true, source: p })", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "RegExp({ [Symbol.match]: true, source: p, constructor: Object })", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "Reflect.construct(RegExp, [p], Object)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "class R extends RegExp {} new R(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "/a/.constructor(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "/a/.compile(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "'a'.match(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "'a'.search({ toString: function () { return p; } })", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "'a'.matchAll(p)", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "'a'.matchAll({ [Symbol.match]: true, flags: 'g', source: p })", "4 nested groups or subtracted character classes, JSRegexpNest"},
+		{p + "try { new RegExp(p); } catch (e) {} 'caught'", "4 nested groups or subtracted character classes, JSRegexpNest"},
 		{"var a = [1]; a.push(a); a.flat(Infinity)", "arrays flattened 10 deep"},
 		{"var a = [1]; a.push(a); a.flat(50)", "arrays flattened 10 deep"},
 		{"var a = [1]; a.push(a); a.flat({ valueOf: function () { return 1e9; } })", "arrays flattened 10 deep"},
@@ -314,17 +314,24 @@ func TestRegexpNest(t *testing.T) {
 		{"(a)(b)(c)(d)", -1},
 		{"(?:(?=(a)))", 6},
 		{"[!-[!-[!]]]", 6},
-		{"([!-[!]])", 4},
+		{"([!-[!]])", -1},
 		{"[a-[b-[c]]]", 6},
 		{`[\d-[\d-[c]]]`, 8},
-		{"[-[-[-[a]", -1},
-		{"[^-[^-[a]", -1},
+		// PR #997 round 7: regexp2 reads a - first in a class followed
+		// by [ as a range's start, and the [ after it as a subtraction.
+		{"[-[-[-[a]", 4},
+		{"[^-[^-[a]", 6},
 		// PR #997 round 6: JavaScript ends the class at the first ],
 		// so the groups after it count.
 		{"[0-[]((a))", -1},
 		{"[0-[](((a)))", 7},
 		{"[!--[](((a)))", 8},
 		{"[0-[]]]](((a)))", 10},
+		// PR #997 round 7: a ] that regexp2 reads as part of a POSIX
+		// name or a control escape ends no class.
+		{"[a-[[:b:]a-[[:b:]a-[c]]]", 11},
+		{`[a-[\c]a-[\c]a-[c]]]`, 9},
+		{"[!--[][!--[][!--[][!--[]", -1},
 	} {
 		if got := regexpNest(tc.p); got != tc.want {
 			t.Errorf("regexpNest(%q) = %d, want %d", tc.p, got, tc.want)
@@ -332,10 +339,10 @@ func TestRegexpNest(t *testing.T) {
 	}
 }
 
-// TestRegexpDepth (PR #997 round 4): a class subtracted from a class is
-// a level, as regexp2 parses it (it recurses for each): a [ after an
-// unescaped - that isn't the class's first character; any other [ in a
-// class, and a ( or ) there, is a character.
+// TestRegexpDepth (PR #997 rounds 4 and 7): a class subtracted from a
+// class is a level, as regexp2 parses it (it recurses for each), and
+// regexp2's depth is bounded by the "-[" in the pattern; a [ in a
+// class otherwise, and a ( or ) there, is a character.
 func TestRegexpDepth(t *testing.T) {
 	for _, tc := range []struct {
 		p    string
@@ -350,19 +357,30 @@ func TestRegexpDepth(t *testing.T) {
 		{`[\d-[b]]`, 2},
 		{`[\w-[\d-[b]]]`, 3},
 		{"[!-[!-[!-[!]]]]", 4},
-		{"([a-[b]])", 3},
+		{"([a-[b]])", 2},
 		{"[[[[a]", 1},
-		{"[-[a]", 1},
-		{"[^-[a]", 1},
-		{`[a\-[b]`, 1},
+		{"[-[a]", 2},
+		{"[^-[a]", 2},
+		{`[a\-[b]`, 2},
 		{"[a-[^b-[c]]]", 3},
 		{"[(((]", 1},
 		{"[a-[b]](c)", 2},
-		{`\[a-[b]`, 1},
+		{`\[a-[b]`, 2},
 		// PR #997 round 6: the deeper of goja's two readings.
 		{"[0-[]((b))", 2},
 		{"[!--[](((b)))", 3},
 		{"[0-[](((b)))]", 3},
+		// PR #997 round 7: a bound on regexp2's reading, whatever ]
+		// it takes as part of a POSIX name or a control escape: 1 plus
+		// each "-[" whose [ isn't followed by ], ^] or the end, plus 1 if
+		// any is, and no more than the [ in the pattern.
+		{"[a-[[:b:]a-[c]]", 3},
+		{`[a-[\c]a-[c]]`, 3},
+		{`[a-[\c[a-[c]]`, 3},
+		{"[-[-[-[a]", 4},
+		{"[!--[][!--[][!--[]", 2},
+		{"[!--[^][!--[^]", 2},
+		{"[a-[", 2},
 	} {
 		if got, _ := regexpDepth(tc.p, 1<<30); got != tc.want {
 			t.Errorf("regexpDepth(%q) = %d, want %d", tc.p, got, tc.want)

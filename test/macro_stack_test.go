@@ -146,6 +146,11 @@ func TestMacroDeepSourceNoCrash(t *testing.T) {
 		// PR #997 round 6: JavaScript ends a class at its first ].
 		"data.j = eval('/[0-[]' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
 		"data.j = eval('/[!--[]' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
+		// PR #997 round 7: regexp2 reads [:b:] and \c] as taking their
+		// ], so these nest it one class per "-[".
+		"data.j = eval('/(?=a)[a-' + '[[:b:]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001) + '/').test('c');",
+		"data.j = eval('/(?=a)[a-' + '[\\\\c]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001) + '/').test('c');",
+		"data.j = eval('/(?=a)' + '[-'.repeat(1000000) + 'a' + ']'.repeat(1000000) + '/').test('a');",
 	} {
 		for _, l := range stackLimits {
 			t.Run(l.name+" "+body, func(t *testing.T) {
@@ -170,6 +175,9 @@ func TestMacroDeepSourceNoCrash(t *testing.T) {
 		"function m(data) { data.j = /" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
 		"function m(data) { data.j = /[0-[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
 		"function m(data) { data.j = /[!--[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
+		"function m(data) { data.j = /(?=a)[a-" + strings.Repeat("[[:b:]a-", 1000000) + "[c" + strings.Repeat("]", 1000001) + "/.test('c'); return data; }",
+		"function m(data) { data.j = /(?=a)[a-" + strings.Repeat(`[\c]a-`, 1000000) + "[c" + strings.Repeat("]", 1000001) + "/.test('c'); return data; }",
+		"function m(data) { data.j = /(?=a)" + strings.Repeat("[-", 1000000) + "a" + strings.Repeat("]", 1000000) + "/.test('a'); return data; }",
 	} {
 		for _, lang := range []string{"js", "javascript"} {
 			for _, sandbox := range []bool{false, true} {
@@ -262,13 +270,13 @@ func TestMacroRegexpNestNoCrash(t *testing.T) {
 	}
 	const deep = "var p = '('.repeat(1000000) + 'a' + ')'.repeat(1000000); "
 	const sub = "var p = '(?=a)\\\\1(a)' + '[!-'.repeat(1000000) + '!' + ']'.repeat(1000000); "
+	const posix = "var p = '(?=a)[a-' + '[[:b:]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001); "
+	const ctl = "var p = '(?=a)[a-' + '[\\\\c]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001); "
 	const subD = "var p = '(?=a)\\\\1(a)[' + '\\\\d-['.repeat(1000000) + '!' + ']'.repeat(1000001); "
 	stackRepro(t, []string{
 		sub + "data.j = new RegExp(p).test('a');",
 		subD + "data.j = new RegExp(p).test('a');",
 		sub + "data.j = 'a'.match(p);",
-		// Each under the limit, but not together.
-		"var p = '(?=a)\\\\1(a)' + '('.repeat(200000) + '[!-'.repeat(200000) + '!' + ']'.repeat(200000) + ')'.repeat(200000); data.j = new RegExp(p).test('a');",
 		deep + "data.j = new RegExp(p);",
 		deep + "data.j = RegExp(p, 'g');",
 		deep + "data.j = new RegExp({ toString: function () { return p; } });",
@@ -295,6 +303,14 @@ func TestMacroRegexpNestNoCrash(t *testing.T) {
 		"var p = '[0-[]' + '('.repeat(1000000) + 'b' + ')'.repeat(1000000); data.j = new RegExp(p);",
 		"var p = '[!--[]' + '('.repeat(1000000) + 'b' + ')'.repeat(1000000); data.j = new RegExp(p);",
 		"var p = '(?=a)\\\\1(a)[0-[]' + '('.repeat(1000000) + 'b' + ')'.repeat(1000000); data.j = new RegExp(p);",
+		// PR #997 round 7: regexp2 reads [:b:] and \c] as taking their
+		// ], and a - first in a class before [ as a range's start, so
+		// each "-[" here opens a class in a class.
+		posix + "data.j = new RegExp(p).test('c');",
+		posix + "data.j = 'c'.match(p);",
+		ctl + "data.j = new RegExp(p).test('c');",
+		"var p = '(?=a)' + '[-'.repeat(1000000) + 'a' + ']'.repeat(1000000); data.j = new RegExp(p).test('a');",
+		"var p = '(?=a)' + '[^-'.repeat(1000000) + 'a' + ']'.repeat(1000000); data.j = new RegExp(p).test('a');",
 	}, func(t *testing.T, sandbox bool, err error) {
 		if !strings.Contains(err.Error(), "regular expression nested too deeply") || !strings.Contains(err.Error(), "JSRegexpNest") {
 			t.Errorf("error %v, want the limit JSRegexpNest", err)
@@ -303,6 +319,36 @@ func TestMacroRegexpNestNoCrash(t *testing.T) {
 			t.Errorf("error %v isn't ErrMacroLimit", err)
 		}
 	})
+}
+
+// TestMacroRegexpNestValid (PR #997 round 7): a pattern under
+// JSRegexpNest by each parser's count compiles and runs, Sandbox on and
+// off: regexp2 doesn't nest groups in Go, so 200,000 groups around
+// 200,000 classes in classes is under both counts, and "-[" before a ]
+// opens no class that can hold another.
+func TestMacroRegexpNestValid(t *testing.T) {
+	if !stackChildFor(t, 2*time.Minute) {
+		return
+	}
+	for _, body := range []string{
+		"var p = '(?=a)\\\\1(a)' + '('.repeat(200000) + '[!-'.repeat(200000) + '!' + ']'.repeat(200000) + ')'.repeat(200000); data.j = String(new RegExp(p).test('a'));",
+		"var p = '(?=a)' + '[!--[]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
+		"var p = '(?=a)' + '[!--[^]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
+		"data.j = String(eval('/(?=a)' + '[!--[]'.repeat(300000) + '/').test('a'));",
+	} {
+		for _, l := range stackLimits {
+			t.Run(l.name+" "+body[:60], func(t *testing.T) {
+				ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
+				if err != nil {
+					t.Fatalf("error %v", err)
+				}
+				if got := fmt.Sprint(res); !strings.Contains(got, "j:") {
+					t.Errorf("result %.300v, want the macro's j", got)
+				}
+			})
+		}
+	}
 }
 
 // TestMacroFlatNestNoCrash (#970, PR #997 round 1): flat(Infinity) of
