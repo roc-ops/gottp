@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,10 +53,51 @@ func stackChildStack(t *testing.T, limit time.Duration, stack int) bool {
 		}
 		return true
 	}
+	runStackChild(t, t.Name(), t.Name(), limit)
+	return false
+}
+
+// stackChildParts runs t in n child processes, one after another, each
+// running part i of t only, with a Go stack of 64 MB, and each within
+// limit: a test with many slow repros splits them so that no child runs
+// long on a slow runner (one with -race). It reports the part this child
+// runs, or -1 in the parent, which has run them all.
+func stackChildParts(t *testing.T, n int, limit time.Duration) int {
+	t.Helper()
+	return stackChildPartsStack(t, n, limit, 64<<20)
+}
+
+// stackChildPartsStack is stackChildParts with a Go stack of stack
+// bytes, or Go's default (1 GB) for 0.
+func stackChildPartsStack(t *testing.T, n int, limit time.Duration, stack int) int {
+	t.Helper()
+	if v, ok := strings.CutPrefix(os.Getenv(stackChildEnv), t.Name()+"#"); ok {
+		part, err := strconv.Atoi(v)
+		if err != nil || part < 0 || part >= n {
+			t.Fatalf("bad part %q", v)
+		}
+		if stack > 0 {
+			debug.SetMaxStack(stack)
+		}
+		return part
+	}
+	name := t.Name()
+	for i := 0; i < n; i++ {
+		t.Run(fmt.Sprintf("part %d", i), func(t *testing.T) {
+			runStackChild(t, name, fmt.Sprintf("%s#%d", name, i), limit)
+		})
+	}
+	return -1
+}
+
+// runStackChild runs test name in a child process, with stackChildEnv
+// set to env, and fails t on the child's failure, or after limit.
+func runStackChild(t *testing.T, name, env string, limit time.Duration) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), stackChildEnv+"="+t.Name())
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.count=1", "-test.v")
+	cmd.Env = append(os.Environ(), stackChildEnv+"="+env)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	tail := string(out)
@@ -67,18 +109,23 @@ func stackChildStack(t *testing.T, limit time.Duration, stack int) bool {
 		t.Fatalf("the child didn't end within %v:\n%s", limit, tail)
 	case err != nil:
 		t.Fatalf("the child failed: %v\n%s", err, tail)
-	case !strings.Contains(string(out), "--- PASS: "+t.Name()):
-		t.Fatalf("the child didn't run %s:\n%s", t.Name(), tail)
+	case !strings.Contains(string(out), "--- PASS: "+name):
+		t.Fatalf("the child didn't run %s:\n%s", name, tail)
 	}
-	return false
 }
 
-// stackLimits are the limit combinations each repro runs with.
-var stackLimits = []struct {
+// stackLimit is a limit combination a repro runs with.
+type stackLimit struct {
 	name    string
 	sandbox bool
 	opts    *gottp.ParseOptions
-}{
+}
+
+// stackLimitHalves are stackLimits without the Sandbox, then with it.
+var stackLimitHalves = [2][]stackLimit{stackLimits[:3], stackLimits[3:]}
+
+// stackLimits are the limit combinations each repro runs with.
+var stackLimits = []stackLimit{
 	{"defaults", false, nil},
 	{"every limit off", false, &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{MaxDepth: -1, Timeout: -1, ParseTimeout: -1, ParseAlloc: -1}}},
 	{"ParseAlloc", false, &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{ParseAlloc: 1 << 30}}},
@@ -138,11 +185,10 @@ func TestMacroJoinCycleNoCrash(t *testing.T) {
 // or a string the macro gives eval, Function or another function
 // constructor; goja's parser and compiler overflowed Go's stack.
 func TestMacroDeepSourceNoCrash(t *testing.T) {
-	if !stackChild(t) {
-		return
-	}
 	deep := "'('.repeat(300000) + '1' + ')'.repeat(300000)"
-	for _, body := range []string{
+	// Each group runs in a child of its own, without the Sandbox and then
+	// with it (stackChildParts).
+	evals := [][]string{{
 		"data.j = eval(" + deep + ");",
 		"data.j = (0, eval)(" + deep + ");",
 		"data.j = Function('return ' + " + deep + ")();",
@@ -153,57 +199,62 @@ func TestMacroDeepSourceNoCrash(t *testing.T) {
 		"data.j = eval('[' + '[1, '.repeat(300000) + ']'.repeat(300001));",
 		"data.j = eval('x => '.repeat(300000) + '1');",
 		"data.j = eval('/' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
+	}, {
 		// PR #997 round 6: JavaScript ends a class at its first ].
 		"data.j = eval('/[0-[]' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
 		"data.j = eval('/[!--[]' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
+	}, {
 		// PR #997 round 7: regexp2 reads [:b:] and \c] as taking their
 		// ], so these nest it one class per "-[".
 		"data.j = eval('/(?=a)[a-' + '[[:b:]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001) + '/').test('c');",
+	}, {
 		"data.j = eval('/(?=a)[a-' + '[\\\\c]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001) + '/').test('c');",
 		"data.j = eval('/(?=a)' + '[-'.repeat(1000000) + 'a' + ']'.repeat(1000000) + '/').test('a');",
-	} {
-		for _, l := range stackLimits {
-			t.Run(l.name+" "+body, func(t *testing.T) {
-				ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
-				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
-				if err == nil {
-					t.Fatalf("no error: %.200v", res)
-				}
-				if !strings.Contains(err.Error(), "JavaScript source nested too deeply") || !strings.Contains(err.Error(), "JSSourceNest") {
+	}}
+	blocks := [][]string{{
+		"function m(data) { data.j = " + strings.Repeat("(", 300000) + "1" + strings.Repeat(")", 300000) + "; return data; }",
+		"function m(data) { data.j = " + strings.Repeat("[", 300000) + strings.Repeat("]", 300000) + "; return data; }",
+		"function m(data) { data.j = " + strings.Repeat("!", 3000000) + "1; return data; }",
+		"function m(data) { data.j = /" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
+		"function m(data) { data.j = /(?=a)" + strings.Repeat("[-", 1000000) + "a" + strings.Repeat("]", 1000000) + "/.test('a'); return data; }",
+	}, {
+		"function m(data) { data.j = /[0-[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
+		"function m(data) { data.j = /[!--[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
+	}, {
+		"function m(data) { data.j = /(?=a)[a-" + strings.Repeat("[[:b:]a-", 1000000) + "[c" + strings.Repeat("]", 1000001) + "/.test('c'); return data; }",
+	}, {
+		"function m(data) { data.j = /(?=a)[a-" + strings.Repeat(`[\c]a-`, 1000000) + "[c" + strings.Repeat("]", 1000001) + "/.test('c'); return data; }",
+	}}
+	part := stackChildParts(t, 2*(len(evals)+len(blocks)), time.Minute)
+	if part < 0 {
+		return
+	}
+	group, sandbox := part/2, part%2 == 1
+	if group < len(evals) {
+		stackReproLimits(t, evals[group], stackLimitHalves[part%2], 0, func(t *testing.T, _ bool, err error) {
+			if !strings.Contains(err.Error(), "JavaScript source nested too deeply") || !strings.Contains(err.Error(), "JSSourceNest") {
+				t.Errorf("error %v, want the limit JSSourceNest", err)
+			}
+			if !errors.Is(err, gottp.ErrMacroLimit) {
+				t.Errorf("error %v isn't ErrMacroLimit", err)
+			}
+		})
+		return
+	}
+	for _, src := range blocks[group-len(evals)] {
+		for _, lang := range []string{"js", "javascript"} {
+			t.Run(fmt.Sprintf("macro source %s %.20s sandbox %v", lang, src[19:], sandbox), func(t *testing.T) {
+				// The compile refuses the block, as it does a Starlark
+				// block gottp refuses: registration's errors are
+				// skipped at parse time.
+				_, err := gottp.CompileTemplateWithOptions("<macro language=\""+lang+"\">\n"+src+"\n</macro>\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: sandbox})
+				if err == nil || !strings.Contains(err.Error(), "JSSourceNest") {
 					t.Errorf("error %v, want the limit JSSourceNest", err)
 				}
 				if !errors.Is(err, gottp.ErrMacroLimit) {
 					t.Errorf("error %v isn't ErrMacroLimit", err)
 				}
 			})
-		}
-	}
-	for _, src := range []string{
-		"function m(data) { data.j = " + strings.Repeat("(", 300000) + "1" + strings.Repeat(")", 300000) + "; return data; }",
-		"function m(data) { data.j = " + strings.Repeat("[", 300000) + strings.Repeat("]", 300000) + "; return data; }",
-		"function m(data) { data.j = " + strings.Repeat("!", 3000000) + "1; return data; }",
-		"function m(data) { data.j = /" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
-		"function m(data) { data.j = /[0-[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
-		"function m(data) { data.j = /[!--[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
-		"function m(data) { data.j = /(?=a)[a-" + strings.Repeat("[[:b:]a-", 1000000) + "[c" + strings.Repeat("]", 1000001) + "/.test('c'); return data; }",
-		"function m(data) { data.j = /(?=a)[a-" + strings.Repeat(`[\c]a-`, 1000000) + "[c" + strings.Repeat("]", 1000001) + "/.test('c'); return data; }",
-		"function m(data) { data.j = /(?=a)" + strings.Repeat("[-", 1000000) + "a" + strings.Repeat("]", 1000000) + "/.test('a'); return data; }",
-	} {
-		for _, lang := range []string{"js", "javascript"} {
-			for _, sandbox := range []bool{false, true} {
-				t.Run(fmt.Sprintf("macro source %s %.20s sandbox %v", lang, src[19:], sandbox), func(t *testing.T) {
-					// The compile refuses the block, as it does a Starlark
-					// block gottp refuses: registration's errors are
-					// skipped at parse time.
-					_, err := gottp.CompileTemplateWithOptions("<macro language=\""+lang+"\">\n"+src+"\n</macro>\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: sandbox})
-					if err == nil || !strings.Contains(err.Error(), "JSSourceNest") {
-						t.Errorf("error %v, want the limit JSSourceNest", err)
-					}
-					if !errors.Is(err, gottp.ErrMacroLimit) {
-						t.Errorf("error %v isn't ErrMacroLimit", err)
-					}
-				})
-			}
 		}
 	}
 }
@@ -245,8 +296,15 @@ func TestMacroDeepSourceValid(t *testing.T) {
 // and checks its error with check.
 func stackRepro(t *testing.T, bodies []string, check func(t *testing.T, sandbox bool, err error)) {
 	t.Helper()
+	stackReproLimits(t, bodies, stackLimits, 10*time.Second, check)
+}
+
+// stackReproLimits is stackRepro with limits, failing a parse that takes
+// longer than took, unless it is 0.
+func stackReproLimits(t *testing.T, bodies []string, limits []stackLimit, took time.Duration, check func(t *testing.T, sandbox bool, err error)) {
+	t.Helper()
 	for _, body := range bodies {
-		for _, l := range stackLimits {
+		for _, l := range limits {
 			name := body
 			if len(name) > 120 {
 				name = name[:120]
@@ -259,7 +317,7 @@ func stackRepro(t *testing.T, bodies []string, check func(t *testing.T, sandbox 
 					t.Fatalf("no error: %.200v", res)
 				}
 				check(t, l.sandbox, err)
-				if d := time.Since(start); d > 10*time.Second {
+				if d := time.Since(start); took > 0 && d > took {
 					t.Errorf("took %v", d)
 				}
 			})
@@ -275,18 +333,18 @@ func stackRepro(t *testing.T, bodies []string, check func(t *testing.T, sandbox 
 // A class subtracted from a class ([a-[b]], which regexp2 parses
 // recursively) is a level too.
 func TestMacroRegexpNestNoCrash(t *testing.T) {
-	if !stackChild(t) {
-		return
-	}
 	const deep = "var p = '('.repeat(1000000) + 'a' + ')'.repeat(1000000); "
 	const sub = "var p = '(?=a)\\\\1(a)' + '[!-'.repeat(1000000) + '!' + ']'.repeat(1000000); "
 	const posix = "var p = '(?=a)[a-' + '[[:b:]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001); "
 	const ctl = "var p = '(?=a)[a-' + '[\\\\c]a-'.repeat(1000000) + '[c' + ']'.repeat(1000001); "
 	const subD = "var p = '(?=a)\\\\1(a)[' + '\\\\d-['.repeat(1000000) + '!' + ']'.repeat(1000001); "
-	stackRepro(t, []string{
+	// Each group runs in a child of its own, without the Sandbox and then
+	// with it (stackChildParts).
+	groups := [][]string{{
 		sub + "data.j = new RegExp(p).test('a');",
 		subD + "data.j = new RegExp(p).test('a');",
 		sub + "data.j = 'a'.match(p);",
+	}, {
 		deep + "data.j = new RegExp(p);",
 		deep + "data.j = RegExp(p, 'g');",
 		deep + "data.j = new RegExp({ toString: function () { return p; } });",
@@ -316,12 +374,20 @@ func TestMacroRegexpNestNoCrash(t *testing.T) {
 		// PR #997 round 7: regexp2 reads [:b:] and \c] as taking their
 		// ], and a - first in a class before [ as a range's start, so
 		// each "-[" here opens a class in a class.
+	}, {
 		posix + "data.j = new RegExp(p).test('c');",
+	}, {
 		posix + "data.j = 'c'.match(p);",
+	}, {
 		ctl + "data.j = new RegExp(p).test('c');",
 		"var p = '(?=a)' + '[-'.repeat(1000000) + 'a' + ']'.repeat(1000000); data.j = new RegExp(p).test('a');",
 		"var p = '(?=a)' + '[^-'.repeat(1000000) + 'a' + ']'.repeat(1000000); data.j = new RegExp(p).test('a');",
-	}, func(t *testing.T, sandbox bool, err error) {
+	}}
+	part := stackChildParts(t, 2*len(groups), time.Minute)
+	if part < 0 {
+		return
+	}
+	stackReproLimits(t, groups[part/2], stackLimitHalves[part%2], 10*time.Second, func(t *testing.T, sandbox bool, err error) {
 		if !strings.Contains(err.Error(), "regular expression nested too deeply") || !strings.Contains(err.Error(), "JSRegexpNest") {
 			t.Errorf("error %v, want the limit JSRegexpNest", err)
 		}
@@ -342,6 +408,18 @@ func TestMacroRegexpNestValid(t *testing.T) {
 	if !stackChildStack(t, 2*time.Minute, 0) {
 		return
 	}
+	// A race build runs goja's compile of these patterns several times
+	// slower, near the Sandbox's default Timeout (2s) on a slow runner, so
+	// the Sandbox's row there has a Timeout of 30s.
+	limits := stackLimits
+	if raceEnabled {
+		limits = append(stackLimits[:0:0], stackLimits...)
+		for i := range limits {
+			if limits[i].sandbox && limits[i].opts == nil {
+				limits[i] = stackLimit{"Sandbox, Timeout 30s", true, &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{Timeout: 30 * time.Second}}}
+			}
+		}
+	}
 	for _, body := range []string{
 		"var p = '(?=a)\\\\1(a)' + '('.repeat(200000) + '[!-'.repeat(200000) + '!' + ']'.repeat(200000) + ')'.repeat(200000); data.j = String(new RegExp(p).test('a'));",
 		"var p = '(?=a)' + '[!--[]'.repeat(300000); data.j = String(new RegExp(p).test('a'));",
@@ -357,18 +435,112 @@ func TestMacroRegexpNestValid(t *testing.T) {
 		"var p = '[!-[a]'.repeat(300000); data.j = String(new RegExp(p, 'u').test('a'));",
 		"data.j = String(eval('/' + '[!-[a]'.repeat(300000) + '/u').test('a'));",
 	} {
-		for _, l := range stackLimits {
+		for _, l := range limits {
 			t.Run(l.name+" "+body[:60], func(t *testing.T) {
 				ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+				start := time.Now()
 				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
 				if err != nil {
 					t.Fatalf("error %v", err)
+				}
+				// A valid pattern stays well inside the Sandbox's
+				// default Timeout (2s) on a normal machine.
+				if d := time.Since(start); !raceEnabled && l.sandbox && d > time.Second {
+					t.Errorf("took %v, near the Sandbox's default Timeout", d)
 				}
 				if got := fmt.Sprint(res); !strings.Contains(got, "j:") {
 					t.Errorf("result %.300v, want the macro's j", got)
 				}
 			})
 		}
+	}
+}
+
+// TestMacroRegexpFlagSwapNoCrash (PR #997 round 9): a pattern whose
+// regexp2 depth is shallow with the u flag (regexp2 stops at the bad
+// \u{zz}) and deep without it fails as it is made, Sandbox on and off,
+// on the 1 GB stack a host has: a RegExp made from it with other flags
+// (new RegExp(re, "y")) compiled it again without u, and a sticky exec
+// past 0 made regexp2 overflow the stack. Each reading is counted, and
+// a RegExp made from another with new flags is checked again.
+func TestMacroRegexpFlagSwapNoCrash(t *testing.T) {
+	const p = "var p = '\\\\c\\\\\\\\u{zz}' + '[!-['.repeat(8000000) + 'c]'; "
+	// Each body runs in a child of its own, without the Sandbox and then
+	// with it: a race build takes about 5s a parse.
+	bodies := []string{
+		p + "var re = new RegExp(p, 'u'); var r2 = new RegExp(re, 'y'); r2.lastIndex = 1; data.j = String(r2.exec('xc'));",
+		p + "var re = new RegExp(p, 'u'); var r2 = RegExp(re, 'y'); r2.lastIndex = 1; data.j = String(r2.exec('xc'));",
+		p + "var re = eval('/' + p + '/u'); var r2 = new RegExp(re, 'y'); r2.lastIndex = 1; data.j = String(r2.exec('xc'));",
+		p + "var re = new RegExp(p, 'u'); Object.defineProperty(re, 'flags', {value: ''}); data.j = String('xcxc'.split(re));",
+		p + "var re = new RegExp(p, 'u'); class R extends RegExp {} var r2 = new R(re, 'y'); r2.lastIndex = 1; data.j = String(r2.exec('xc'));",
+		p + "var re = new RegExp(p, 'u'); Object.defineProperty(re, 'source', {value: 'a'}); var r2 = new RegExp(re, 'y'); r2.lastIndex = 1; data.j = String(r2.exec('xc'));",
+	}
+	part := stackChildPartsStack(t, 2*len(bodies), 3*time.Minute, 0)
+	if part < 0 {
+		return
+	}
+	took := 10 * time.Second
+	if raceEnabled {
+		took = 0
+	}
+	stackReproLimits(t, bodies[part/2:part/2+1], stackLimitHalves[part%2], took, func(t *testing.T, sandbox bool, err error) {
+		if !strings.Contains(err.Error(), "JSRegexpNest") && !strings.Contains(err.Error(), "JSSourceNest") {
+			t.Errorf("error %v, want the limit JSRegexpNest or JSSourceNest", err)
+		}
+		if !errors.Is(err, gottp.ErrMacroLimit) {
+			t.Errorf("error %v isn't ErrMacroLimit", err)
+		}
+	})
+}
+
+// TestMacroRegexpFlagSwapLiteralNoCrash (PR #997 round 9): the same
+// pattern as a /.../u literal in the block's own source fails the
+// compile (or, past it, the parse), Sandbox on and off.
+func TestMacroRegexpFlagSwapLiteralNoCrash(t *testing.T) {
+	// Without the Sandbox, then with it, each in a child of its own.
+	part := stackChildPartsStack(t, 2, 3*time.Minute, 0)
+	if part < 0 {
+		return
+	}
+	lit := "/\\c\\\\u{zz}" + strings.Repeat("[!-[", 8000000) + "c]/u"
+	body := "var re = " + lit + "; var r2 = new RegExp(re, 'y'); r2.lastIndex = 1; data.j = String(r2.exec('xc'));"
+	for _, l := range stackLimitHalves[part] {
+		t.Run(l.name, func(t *testing.T) {
+			ct, err := gottp.CompileTemplateWithOptions(jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+			if err == nil {
+				var res interface{}
+				res, err = ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
+				if err == nil {
+					t.Fatalf("no error: %.200v", res)
+				}
+			}
+			if !strings.Contains(err.Error(), "JSSourceNest") && !strings.Contains(err.Error(), "JSRegexpNest") {
+				t.Errorf("error %v, want the limit JSSourceNest or JSRegexpNest", err)
+			}
+			if !errors.Is(err, gottp.ErrMacroLimit) {
+				t.Errorf("error %v isn't ErrMacroLimit", err)
+			}
+		})
+	}
+}
+
+// TestMacroRegexpSplitFlagsOverridden (PR #997 round 9): split with a
+// RegExp whose flags property is overridden builds its splitter from
+// the RegExp's own source with those flags (and y), as goja does: the
+// result is plain goja's, Sandbox on and off.
+func TestMacroRegexpSplitFlagsOverridden(t *testing.T) {
+	for _, l := range stackLimits {
+		t.Run(l.name, func(t *testing.T) {
+			body := "var re = /a/u; Object.defineProperty(re, 'flags', {value: ''}); data.j = JSON.stringify('xaxa'.split(re)) + JSON.stringify('xbAb'.split(new RegExp(re, 'i')));"
+			ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+			res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
+			if err != nil {
+				t.Fatalf("error %v", err)
+			}
+			if got, want := fmt.Sprint(res), `j:["x","x",""]["xb","b"]`; !strings.Contains(got, want) {
+				t.Errorf("result %.300v, want %s", got, want)
+			}
+		})
 	}
 }
 

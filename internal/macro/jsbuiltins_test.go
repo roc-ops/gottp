@@ -340,7 +340,7 @@ func TestRegexpNest(t *testing.T) {
 		{"[^!-[a][^!-[a]", -1},
 		{"[a-z0-9.-[_][a-z0-9.-[_]", -1},
 	} {
-		if got := regexpNest(vm.ToValue(tc.p).(goja.String), rxNotUnicode); got != tc.want {
+		if got := regexpNest(vm.ToValue(tc.p).(goja.String)); got != tc.want {
 			t.Errorf("regexpNest(%q) = %d, want %d", tc.p, got, tc.want)
 		}
 	}
@@ -392,7 +392,7 @@ func TestRegexpDepth(t *testing.T) {
 		{"[!-[a][!-[a][!-[a]", 2},
 		{"[a-z0-9.-[_][a-z0-9.-[_]", 2},
 	} {
-		if got, _ := regexpDepth(tc.p, rxNotUnicode, 1<<30); got != tc.want {
+		if got, _ := regexpDepth(tc.p, 1<<30); got != tc.want {
 			t.Errorf("regexpDepth(%q) = %d, want %d", tc.p, got, tc.want)
 		}
 	}

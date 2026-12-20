@@ -1,6 +1,7 @@
 package test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -48,6 +49,9 @@ func TestMacroEnginePanicNoCrash(t *testing.T) {
 				if !strings.Contains(msg, "macro function m") || !strings.Contains(msg, "the JavaScript engine, panicked") || !strings.Contains(msg, "Invalid regular expression (regexp2)") {
 					t.Errorf("error %q, want it to name the macro and the panic", msg)
 				}
+				if !errors.Is(err, gottp.ErrMacroPanic) {
+					t.Errorf("error %q isn't ErrMacroPanic", msg)
+				}
 			})
 		}
 	}
@@ -75,6 +79,9 @@ func TestMacroBlockEnginePanicNoCrash(t *testing.T) {
 				msg := err.Error()
 				if !strings.Contains(msg, `<macro language="js"> block 1`) || !strings.Contains(msg, "the JavaScript engine, panicked") || !strings.Contains(msg, "Invalid regular expression (regexp2)") {
 					t.Errorf("error %q, want it to name the block and the panic", msg)
+				}
+				if !errors.Is(err, gottp.ErrMacroPanic) {
+					t.Errorf("error %q isn't ErrMacroPanic", msg)
 				}
 			})
 		}

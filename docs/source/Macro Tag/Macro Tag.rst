@@ -537,7 +537,9 @@ an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
 pattern nested more than 250,000 deep (groups as JavaScript reads it, where a
 class ends at its first ``]``; or classes subtracted from classes as
-regexp2 reads it, counted exactly as regexp2's parser recurses, so classes
+regexp2 reads it, counted exactly as regexp2's parser recurses, with the
+``u`` flag and without it whatever the flags, as a RegExp made from another
+with new flags compiles its source again under them, so classes
 side by side, such as ``[!-[a]`` repeated, are two levels, not one per
 ``-[``) given to ``new RegExp``,
 ``RegExp``, ``compile``, ``match``, ``matchAll`` or ``search`` fails it with
@@ -605,6 +607,7 @@ gottp handles a macro that can't run as Python TTP 0.10.1 does:
 * **A block that doesn't compile** (a syntax error) is skipped with a compile warning, as Python TTP logs a ``SyntaxError`` and skips the block. The other blocks still load.
 * **A block whose top-level code raises** fails the compile, as it fails Python TTP's template load.
 * **A result that holds itself** (``d["self"] = d; return d``) fails the parse with an error that names the macro and matches ``gottp.ErrMacroCyclicResult`` (`#396 <https://github.com/roc-ops/gottp/issues/396>`_), in Starlark and JavaScript. Python TTP keeps such a dict, but a gottp result is plain Go data, which can't hold a cycle; gottp used to crash with a fatal stack overflow. A cycle in a value the macro doesn't return (it edits ``data`` and returns a new dict) is dropped with ``data``, as in TTP. A dict the records share (a lookup's result) that a Starlark macro makes hold itself (``d["x"]["self"] = d["x"]``) stays that way, as in TTP, so a macro that then returns a new dict or ``False`` parses as in TTP; the parse fails only when a result holds it: the record the macro returns, a record saved before, or one saved after.
+* **A JavaScript engine panic**, where goja panics with a Go value rather than throwing (a pattern Go's regexp takes and regexp2 rejects, such as ``/[!-[a]/``, matched past the start or on a string that isn't ASCII), fails the macro call, or the parse of a block whose top-level code does it, with an error that names the macro or block and matches ``gottp.ErrMacroPanic``, even inside a ``try``. The host process goes on.
 * **A result nested too deeply**, more than 1,000 dicts, lists, tuples, arrays or objects deep (``data`` itself counts), fails the macro with ``RecursionError: maximum recursion depth exceeded (gottp's limit: a macro's result nested 1000 deep, ResultNest)``, in Starlark and JavaScript, with or without ``Sandbox``, as Python TTP's ``json.dumps`` of one raises ``RecursionError``. gottp's conversion of one to Go overflowed Go's stack and ended the host process. A JavaScript ``Error``, ``RegExp`` or ``arguments`` object in a result converts as before, as a map of its own enumerable properties or a list.
 * **An input macro that returns something other than the text** (a ``str``), ``True``, ``False`` or ``None`` fails the parse with the exception Python TTP raises when it parses that value as the text, such as ``TypeError: expected string or bytes-like object, got 'tuple'`` for ``return data, True`` (`#340 <https://github.com/roc-ops/gottp/issues/340>`_). gottp used to parse the value's text.
 * **A malformed** ``macro()`` **call** fails the compile, as Python TTP raises ``TypeError``. Match variable, input and output ``macro()`` take exactly one name, positional or as ``macro_name=``, so ``macro()``, ``macro('a', 'b')`` and input or output ``macro=""`` and ``macro="a, b"`` are errors. A group ``macro()`` takes any number of names and no keywords.

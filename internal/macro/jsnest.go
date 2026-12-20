@@ -3,7 +3,6 @@ package macro
 import (
 	"fmt"
 	"math"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -448,17 +447,11 @@ func skipRegexp(src string, i int) (int, int64) {
 			class = false
 		case '/':
 			if !class {
-				body := src[start:i]
+				most, _ := regexpDepth(src[start:i], math.MaxInt)
 				i++
-				flags := i
 				for i < len(src) && jsIdentPart(src[i]) {
 					i++
 				}
-				uni := rxNotUnicode
-				if strings.IndexByte(src[flags:i], 'u') >= 0 {
-					uni = rxUnicodeFlag
-				}
-				most, _ := regexpDepth(body, uni, math.MaxInt)
 				return i, int64(most)
 			}
 		case '\n', '\r', 0xE2:

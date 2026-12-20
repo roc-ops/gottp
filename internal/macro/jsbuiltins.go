@@ -53,29 +53,31 @@ func regexpNestError(at int) error {
 	return &limitError{fmt.Sprintf("regular expression nested too deeply for gottp to compile, at byte %d of its pattern (gottp's limit: %d nested groups or subtracted character classes, JSRegexpNest)", at, JSRegexpNest), ErrLimit}
 }
 
-// regexpNest is the byte of the pattern s, compiled with the u flag as
-// uni says, at which more than JSRegexpNest groups, or subtracted
-// classes, are open at once (regexpDepth), or -1: none for a pattern
-// no longer than that. regexp2 is handed s as goja converts it
-// (gojaEscapeInvalidUtf16), so its byte is of that; the two differ
-// only where s has unpaired surrogates or, with u, astral characters
-// before it.
-func regexpNest(s goja.String, uni rxUnicode) int {
+// regexpNest is the byte of the pattern s at which more than
+// JSRegexpNest groups, or subtracted classes, are open at once
+// (regexpDepth), or -1: none for a pattern no longer than that.
+// regexp2's depth is counted with the u flag and without it, whatever
+// flags s is compiled with now: a RegExp made from another with new
+// flags compiles its source again under them (PR #997 round 9).
+// regexp2 is handed s as goja converts it (gojaEscapeInvalidUtf16), so
+// its byte is of that; the two differ only where s has unpaired
+// surrogates or, with u, astral characters before it.
+func regexpNest(s goja.String) int {
 	if s.Length() <= JSRegexpNest {
 		return -1
 	}
 	p := s.String()
 	_, at := jsGroupDepth(p, JSRegexpNest)
 	if _, a := regexp2Bound(p, JSRegexpNest); a >= 0 {
-		if _, a := regexp2Exact(gojaEscapeInvalidUtf16(s), uni, JSRegexpNest); a >= 0 && (at < 0 || a < at) {
+		if _, a := regexp2Exact(gojaEscapeInvalidUtf16(s), rxEitherUnicode, JSRegexpNest); a >= 0 && (at < 0 || a < at) {
 			at = a
 		}
 	}
 	return at
 }
 
-// regexpDepth is how deep the pattern p, with the u flag as uni says,
-// nests as the parser that nests it more reads it, and the byte at
+// regexpDepth is how deep the pattern p nests as the parser that nests
+// it more reads it, with the u flag or without it, and the byte at
 // which that first passes limit, or -1. goja reads a pattern twice,
 // each time recursing in Go, past what Go's stack holds a fatal
 // error: its own parser first, which recurses once per group
@@ -84,11 +86,11 @@ func regexpNest(s goja.String, uni rxUnicode) int {
 // (regexp2Exact, PR #997 round 8). regexp2Bound, a quick bound on
 // that, rules most patterns out first: one it bounds at 1 nests no
 // class.
-func regexpDepth(p string, uni rxUnicode, limit int) (most, at int) {
+func regexpDepth(p string, limit int) (most, at int) {
 	most, at = jsGroupDepth(p, limit)
 	m2, at2 := regexp2Bound(p, limit)
 	if m2 > 1 {
-		m2, at2 = regexp2Exact(p, uni, limit)
+		m2, at2 = regexp2Exact(p, rxEitherUnicode, limit)
 	}
 	most = max(most, m2)
 	if at2 >= 0 && (at < 0 || at2 < at) {
@@ -251,6 +253,7 @@ var jsBuiltins struct {
 var jsTypes struct {
 	regexp, array reflect.Type
 	values        []int // arrayObject.values
+	rxSource      []int // regexpObject.source
 	// plain is *baseObject, an ordinary object's (one JSON.parse
 	// makes), or nil if goja's has another name.
 	plain reflect.Type
@@ -295,6 +298,11 @@ func jsBuiltinsPatched() (ok bool) {
 		return false
 	}
 	jsTypes.values = vf.Index
+	sf, found := jsTypes.regexp.Elem().FieldByName("source")
+	if !found || sf.Type != reflect.TypeOf((*goja.String)(nil)).Elem() {
+		return false
+	}
+	jsTypes.rxSource = sf.Index
 	// Each template's props, by name: a map of factories.
 	props := func(o *goja.Object) reflect.Value {
 		t := dyn(o).Elem().FieldByName("tmpl").Elem().FieldByName("props")
@@ -457,15 +465,31 @@ func (g *jsGuard) ensureRegExp() {
 	}
 }
 
-// checkPattern fails the call on a string pattern nested too deeply,
-// compiled with flags (rxUnicodeOf).
-func (g *jsGuard) checkPattern(p, flags goja.Value) {
+// checkPattern fails the call on a string pattern nested too deeply
+// (regexpNest).
+func (g *jsGuard) checkPattern(p goja.Value) {
 	s, ok := p.(goja.String)
 	if !ok {
 		return
 	}
-	if at := regexpNest(s, rxUnicodeOf(flags)); at >= 0 {
+	if at := regexpNest(s); at >= 0 {
 		g.fail(regexpNestError(at))
+	}
+}
+
+// checkRegExpFlags fails the call on o, one of goja's RegExps (or nil),
+// made into a new RegExp with flags: goja compiles o's source again
+// under them, so it is checked again (PR #997 round 9). regexpNest
+// counts each reading, so a source checked as its RegExp was made
+// passes again; this check stands if a RegExp is ever made some way
+// the guard doesn't see. Without flags goja copies o's compiled
+// pattern.
+func (g *jsGuard) checkRegExpFlags(o *goja.Object, flags goja.Value) {
+	if o == nil || goja.IsUndefined(flags) {
+		return
+	}
+	if src := jsRegExpOwnSource(o); src != nil {
+		g.checkPattern(src)
 	}
 }
 
@@ -526,14 +550,15 @@ func (g *jsGuard) regexpCall(call goja.FunctionCall) goja.Value {
 	o, ok := p.(*goja.Object)
 	flags := call.Argument(1)
 	if !ok || isRegExp(o) {
-		g.checkPattern(p, flags)
+		g.checkPattern(p)
+		g.checkRegExpFlags(o, flags)
 		return g.reCall(call)
 	}
 	if isRegexpLike(o) && goja.IsUndefined(flags) && o.Get("constructor") == goja.Value(g.reCtor) {
 		return o
 	}
 	src, fl := g.jsRegExpSource(o, flags)
-	g.checkPattern(src, fl)
+	g.checkPattern(src)
 	return g.reCall(goja.FunctionCall{This: call.This, Arguments: []goja.Value{src, fl}})
 }
 
@@ -550,7 +575,8 @@ func (g *jsGuard) regexpConstruct(args []goja.Value, newTarget *goja.Object) *go
 	}
 	o, ok := p.(*goja.Object)
 	if !ok || isRegExp(o) {
-		g.checkPattern(p, flags)
+		g.checkPattern(p)
+		g.checkRegExpFlags(o, flags)
 		return g.reNew(args, newTarget)
 	}
 	// goja reads the new object's prototype first.
@@ -559,7 +585,7 @@ func (g *jsGuard) regexpConstruct(args []goja.Value, newTarget *goja.Object) *go
 		proto, _ = newTarget.Get("prototype").(*goja.Object)
 	}
 	src, fl := g.jsRegExpSource(o, flags)
-	g.checkPattern(src, fl)
+	g.checkPattern(src)
 	rx := g.reNew([]goja.Value{src, fl}, nil)
 	if proto != nil {
 		if err := rx.SetPrototype(proto); err != nil {
@@ -579,10 +605,10 @@ func (g *jsGuard) guardCompile(orig func(goja.FunctionCall) goja.Value) func(goj
 		p := call.Argument(0)
 		if o, ok := p.(*goja.Object); ok && !isRegExp(o) {
 			src := o.ToString()
-			g.checkPattern(src, call.Argument(1))
+			g.checkPattern(src)
 			return orig(goja.FunctionCall{This: call.This, Arguments: []goja.Value{src, call.Argument(1)}})
 		}
-		g.checkPattern(p, call.Argument(1))
+		g.checkPattern(p)
 		return orig(call)
 	}
 }
@@ -638,7 +664,7 @@ func (g *jsGuard) tooDeepString(p goja.Value, sym *goja.Symbol) bool {
 	if !ok {
 		return false
 	}
-	at := regexpNest(s, rxNotUnicode)
+	at := regexpNest(s)
 	if at < 0 {
 		return false
 	}
@@ -667,7 +693,7 @@ func (g *jsGuard) guardMatch(orig func(goja.FunctionCall) goja.Value, sym *goja.
 			return v
 		}
 		src, fl := g.jsRegExpSource(o, goja.Undefined())
-		g.checkPattern(src, fl)
+		g.checkPattern(src)
 		return g.matchWith(g.reNew([]goja.Value{src, fl}, nil), sym, call.This, notFn)
 	}
 }
@@ -699,7 +725,7 @@ func (g *jsGuard) guardMatchAll(orig func(goja.FunctionCall) goja.Value) func(go
 			return v
 		}
 		src, fl := g.jsRegExpSource(o, g.vm.ToValue("g"))
-		g.checkPattern(src, fl)
+		g.checkPattern(src)
 		return g.matchWith(g.reNew([]goja.Value{src, fl}, nil), goja.SymMatchAll, call.This, "RegExp matcher is not a function")
 	}
 }
@@ -940,6 +966,17 @@ func jsArrayValues(o *goja.Object) []goja.Value {
 	vs := impl.Elem().FieldByIndex(jsTypes.values)
 	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
 	return vs.Interface().([]goja.Value)
+}
+
+// jsRegExpOwnSource is the source o, one of goja's RegExps, was
+// compiled from: what goja compiles again when a RegExp is made from
+// it with new flags, whatever its source property says.
+func jsRegExpOwnSource(o *goja.Object) goja.String {
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	s := impl.Elem().FieldByIndex(jsTypes.rxSource)
+	s = reflect.NewAt(s.Type(), unsafe.Pointer(s.UnsafeAddr())).Elem()
+	src, _ := s.Interface().(goja.String)
+	return src
 }
 
 // guardFlat is Array.prototype.flat's guard: with a depth past

@@ -18,12 +18,18 @@ import (
 // with a counter of how deep scanCharSet recurses, and returns a
 // function that has it parse patterns as goja has it (ECMAScript, plus
 // Unicode for u) and returns each one's deepest. It skips the test
-// where the module's source or the go command isn't there.
+// where the module's source or the go command isn't there, except in CI
+// (CI set, as GitHub Actions sets it), where it fails it: there the
+// check must run (PR #997 round 9 N2).
 func rx2Oracle(t *testing.T) func(pats []string, u []bool) []int {
 	t.Helper()
+	skip := t.Skipf
+	if os.Getenv("CI") != "" {
+		skip = t.Fatalf
+	}
 	gocmd, err := exec.LookPath("go")
 	if err != nil {
-		t.Skip("no go command to build regexp2's parser with")
+		skip("no go command to build regexp2's parser with")
 	}
 	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=")
 	cmd := exec.Command(gocmd, "list", "-m", "-f", "{{.Dir}}", "github.com/dlclark/regexp2")
@@ -31,7 +37,7 @@ func rx2Oracle(t *testing.T) func(pats []string, u []bool) []int {
 	out, err := cmd.Output()
 	dir := strings.TrimSpace(string(out))
 	if err != nil || dir == "" {
-		t.Skipf("regexp2's source isn't in the module cache: %v", err)
+		skip("regexp2's source isn't in the module cache: %v", err)
 	}
 	tmp := t.TempDir()
 	syn := filepath.Join(tmp, "syntax")
@@ -277,6 +283,29 @@ func rx2Short(p string) string {
 		return p[:120] + "..."
 	}
 	return p
+}
+
+// TestRegexp2ConversionShortcuts (PR #997 round 9): rxToUtf16 and
+// rxToUnicode, which skip goja's conversions where they would change
+// nothing, give what goja's do, on random patterns of the characters
+// those read: astral characters, \u escape pairs, lone surrogates,
+// backslashes and bytes that aren't UTF-8.
+func TestRegexp2ConversionShortcuts(t *testing.T) {
+	pieces := []string{"a", "[", "\\", "u", "\\u", "\\ud83d", "\\ude00", "\\ud83d\\ude00", "\\uD83D\\uDE00", "\\\\ud83d\\ude00", "😀", "é", "\xf0", "\xf4\x8f\xbf\xbf", "\xff", "0", "d83d", "{"}
+	rng := rand.New(rand.NewSource(9970))
+	for i := 0; i < 50000; i++ {
+		var b strings.Builder
+		for n := rng.Intn(14); n >= 0; n-- {
+			b.WriteString(pieces[rng.Intn(len(pieces))])
+		}
+		p := b.String()
+		if got, want := rxToUtf16(p), gojaRegexpToUtf16(p); got != want {
+			t.Fatalf("rxToUtf16(%q) = %q, goja's %q", p, got, want)
+		}
+		if got, want := rxToUnicode(p), gojaRegexpToUnicode(p); got != want {
+			t.Fatalf("rxToUnicode(%q) = %q, goja's %q", p, got, want)
+		}
+	}
 }
 
 // TestRegexp2Conversions: what regexp2Exact reads is what goja hands

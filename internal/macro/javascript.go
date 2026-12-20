@@ -107,7 +107,7 @@ func validateJS(sources ...string) (err error) {
 
 // enginePanic is the error of x, a Go panic that came out of goja where
 // gottp runs JavaScript (a macro call and a block's validation, which
-// recover it): a value goja panics with, not a JavaScript exception a
+// recover it), matching ErrEnginePanic: a value goja panics with, not a JavaScript exception a
 // script can catch. goja panics so when it compiles a
 // pattern its Go regexp took again with regexp2, for a match from past
 // 0 or of a string that isn't ASCII, and regexp2 rejects it ([!-[a]):
@@ -123,10 +123,15 @@ func validateJS(sources ...string) (err error) {
 // stack from that.
 func enginePanic(x any) error {
 	if e, ok := x.(error); ok {
-		return fmt.Errorf("goja, the JavaScript engine, panicked: %w", e)
+		return fmt.Errorf("%w: %w", ErrEnginePanic, e)
 	}
-	return fmt.Errorf("goja, the JavaScript engine, panicked: %v", x)
+	return fmt.Errorf("%w: %v", ErrEnginePanic, x)
 }
+
+// ErrEnginePanic is the error (errors.Is) a JavaScript macro call, or a
+// block's validation, fails with when goja panics with a Go value
+// (enginePanic) rather than throwing (PR #997 round 9 N1).
+var ErrEnginePanic = errors.New("goja, the JavaScript engine, panicked")
 
 // ExecuteMacro executes a JavaScript macro function
 func (e *JavaScriptEngine) ExecuteMacro(name string, data interface{}, ttpContext map[string]interface{}) (interface{}, error) {

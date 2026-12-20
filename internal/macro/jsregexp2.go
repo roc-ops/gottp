@@ -2,6 +2,7 @@ package macro
 
 import (
 	"math"
+	"strings"
 	"unicode"
 	_ "unsafe" // go:linkname
 
@@ -38,24 +39,6 @@ const (
 	rxEitherUnicode
 )
 
-// rxUnicodeOf is the reading flags (a RegExp's flags argument) gives: a
-// string's has the u flag if it has a u, undefined (or none) has none,
-// and anything else, which goja converts when it compiles, may have it.
-func rxUnicodeOf(flags goja.Value) rxUnicode {
-	if flags == nil || goja.IsUndefined(flags) {
-		return rxNotUnicode
-	}
-	if s, ok := flags.(goja.String); ok {
-		for i := 0; i < s.Length(); i++ {
-			if s.CharAt(i) == 'u' {
-				return rxUnicodeFlag
-			}
-		}
-		return rxNotUnicode
-	}
-	return rxEitherUnicode
-}
-
 // goja's conversions of a pattern before it compiles one: a string
 // value's unpaired surrogates written as \u escapes, then, without the
 // u flag, its astral characters as \u escape pairs, or with it, its \u
@@ -70,6 +53,28 @@ func gojaRegexpToUtf16(p string) string
 //go:linkname gojaRegexpToUnicode github.com/dop251/goja.convertRegexpToUnicode
 func gojaRegexpToUnicode(p string) string
 
+// rxToUtf16 is gojaRegexpToUtf16(p), which changes only a character
+// past U+FFFF (its UTF-8 starts with a byte from 0xF0), without the
+// copy and the decoding for a pattern that has none (PR #997 round 9:
+// a pattern long enough to count is megabytes).
+func rxToUtf16(p string) string {
+	for b := byte(0xF0); b <= 0xF4; b++ {
+		if strings.IndexByte(p, b) >= 0 {
+			return gojaRegexpToUtf16(p)
+		}
+	}
+	return p
+}
+
+// rxToUnicode is gojaRegexpToUnicode(p), which changes only a \u
+// escape pair, without the decoding for a pattern that has no \u.
+func rxToUnicode(p string) string {
+	if strings.Contains(p, `\u`) {
+		return gojaRegexpToUnicode(p)
+	}
+	return p
+}
+
 // regexp2Exact is how deep regexp2 recurses parsing p, a pattern as
 // goja has it before the u flag's conversion, read as uni says (the
 // deeper reading for either), and the byte, of the pattern regexp2 is
@@ -77,15 +82,21 @@ func gojaRegexpToUnicode(p string) string
 // it stops reading.
 func regexp2Exact(p string, uni rxUnicode, limit int) (most, at int) {
 	at = -1
+	var prev string
+	var runes []rune
 	for _, u := range [...]bool{false, true} {
 		if u && uni == rxNotUnicode || !u && uni == rxUnicodeFlag {
 			continue
 		}
-		q := gojaRegexpToUtf16(p)
+		q := rxToUtf16(p)
 		if u {
-			q = gojaRegexpToUnicode(p)
+			q = rxToUnicode(p)
 		}
-		m, a := regexp2Depth2(q, u, limit)
+		// Both readings are usually of p as it is: its runes once.
+		if runes == nil || q != prev {
+			prev, runes = q, []rune(q)
+		}
+		m, a := regexp2DepthRunes(runes, u, limit)
 		most = max(most, m)
 		if a >= 0 && (at < 0 || a < at) {
 			at = a
@@ -98,8 +109,14 @@ func regexp2Exact(p string, uni rxUnicode, limit int) (most, at int) {
 // goja hands it (with the Unicode option if u), and the byte of p of
 // the [ at which that first passes limit, or -1.
 func regexp2Depth2(p string, u bool, limit int) (most, at int) {
+	return regexp2DepthRunes([]rune(p), u, limit)
+}
+
+// regexp2DepthRunes is regexp2Depth2 of the pattern whose runes are
+// pat, which it doesn't change.
+func regexp2DepthRunes(pat []rune, u bool, limit int) (most, at int) {
 	s := rx2Scan{limit: limit, at: -1, caps: map[int]bool{}}
-	s.pat = []rune(p)
+	s.pat = pat
 	if u {
 		s.top = rx2U
 	}
