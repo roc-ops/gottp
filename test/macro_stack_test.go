@@ -38,8 +38,18 @@ func stackChild(t *testing.T) bool {
 // stackChildFor is stackChild with the child given limit, not a minute.
 func stackChildFor(t *testing.T, limit time.Duration) bool {
 	t.Helper()
+	return stackChildStack(t, limit, 64<<20)
+}
+
+// stackChildStack is stackChildFor with a Go stack of stack bytes, or Go's
+// default (1 GB) for 0: a test that valid input runs needs the stack a
+// host has, as a race build's frames are larger.
+func stackChildStack(t *testing.T, limit time.Duration, stack int) bool {
+	t.Helper()
 	if os.Getenv(stackChildEnv) == t.Name() {
-		debug.SetMaxStack(64 << 20)
+		if stack > 0 {
+			debug.SetMaxStack(stack)
+		}
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
@@ -327,7 +337,9 @@ func TestMacroRegexpNestNoCrash(t *testing.T) {
 // 200,000 classes in classes is under both counts, and "-[" before a ]
 // opens no class that can hold another.
 func TestMacroRegexpNestValid(t *testing.T) {
-	if !stackChildFor(t, 2*time.Minute) {
+	// Go's default stack: under -race, regexp2's 200,000 subtracted
+	// classes need more than 64 MB.
+	if !stackChildStack(t, 2*time.Minute, 0) {
 		return
 	}
 	for _, body := range []string{
