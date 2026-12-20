@@ -534,11 +534,14 @@ goja's parser overflowed Go's stack at about 480,000. A source shorter than
 100,000 bytes is not scanned for it. With or without ``Sandbox``, ``flat`` of
 an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
-pattern with more than 250,000 nested groups given to ``new RegExp``,
+pattern nested more than 250,000 deep in groups and character classes
+(``[a-[b]]`` is a level) given to ``new RegExp``,
 ``RegExp``, ``compile``, ``match``, ``matchAll`` or ``search`` fails it with
-an error naming ``JSRegexpNest``; and ``JSON.parse`` of a text nested more
-than 1,048,576 deep fails it with ``RecursionError``: goja overflowed Go's
-stack on each. With the memory checks (``Sandbox`` or ``ParseAlloc``),
+an error naming ``JSRegexpNest``; ``JSON.parse`` of a text nested more
+than 1,048,576 deep fails it with ``RecursionError``, as does a reviver
+whose walk goes more than 1,048,576 levels deep (``JSON values revived``):
+goja overflowed Go's stack on each. A block's top-level code is checked as
+a macro's body is: what it gives ``eval``, ``Function`` or a ``RegExp``. With the memory checks (``Sandbox`` or ``ParseAlloc``),
 ``JSON.stringify`` of a value nested more than 1,000 deep fails with
 ``RecursionError`` (``values stringified 1000 deep``) too. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
 steps, so a recursion can go a little past ``MaxDepth``, and a call inside

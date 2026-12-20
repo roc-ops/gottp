@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -156,6 +157,12 @@ func TestJSBuiltinsExact(t *testing.T) {
 		 T(function () { return JSON.stringify(Array.prototype.flat.call(p, Infinity)); });`,
 		`var r = Proxy.revocable([], {}); var a = [r.proxy]; r.revoke(); T(function () { return a.flat(Infinity); });`,
 		`T(function () { return [].flat.length + [].flat.name; });`,
+		// A species' object that isn't an array (PR #997 round 4).
+		`T(function () { var a = [1,[2]]; a.constructor = {[Symbol.species]: function () { var o = {}; Object.defineProperty(o, 'length', {get(){ L('len'); return 0; }}); return o; }}; return JSON.stringify(a.flat(Infinity)); });`,
+		`T(function () { var a = [1,[2]]; a.constructor = {[Symbol.species]: function () { return {length: 1e12}; }}; var r = a.flat(Infinity); return r.length + JSON.stringify(r); });`,
+		`T(function () { var a = [1,[2,[3]]]; a.constructor = {[Symbol.species]: function () { return {x: [1], 4294967295: [2], '01': [3]}; }}; return JSON.stringify(a.flat(Infinity)); });`,
+		`T(function () { var a = [1,[2]]; a.constructor = {[Symbol.species]: function () { return new Uint8Array(4); }}; return JSON.stringify(a.flat(Infinity)); });`,
+		`T(function () { var a = [1,[2]]; a.constructor = {[Symbol.species]: function () { var r = []; r[100] = 0; return r; }}; return JSON.stringify(a.flat(Infinity)); });`,
 		// JSON.parse.
 		`T(function () { return JSON.stringify(JSON.parse(spy('t', '[1,{"a":[2]}]'))); });`,
 		`T(function () { return JSON.stringify(JSON.parse('{"a":[1,"[["]}', function (k, v) { L('rev', k); return v; })); });`,
@@ -165,6 +172,29 @@ func TestJSBuiltinsExact(t *testing.T) {
 		`T(function () { return JSON.parse(12) + JSON.parse(null) + JSON.parse(true); });`,
 		`T(function () { return JSON.parse('"\\u005b[["').length; });`,
 		`T(function () { return JSON.stringify(JSON.parse('[' .repeat(2000) + ']'.repeat(2000)).length); });`,
+		// JSON.parse's reviver walk (PR #997 round 4).
+		`T(function () { return JSON.stringify(JSON.parse('{"a":[1,{"b":2,"c":[3]}],"d":{"e":null},"\u00e9":[]}', function (k, v) { L('rev', typeof k, k, JSON.stringify(v), Array.isArray(this)); return k === 'b' ? undefined : v; })); });`,
+		`T(function () { var done = false; return JSON.stringify(JSON.parse('[0,0,0]', function (k, v) { L('rev', k, JSON.stringify(v)); if (k === '0' && !done) { done = true; this[1] = [7, [8, {x: 9}]]; this.extra = 1; } return v; })); });`,
+		`T(function () { return JSON.stringify(JSON.parse('{"a":0,"b":0}', function (k, v) { L('rev', k, JSON.stringify(v)); if (k === 'a') { this.z = [1]; delete this.b; } return v; })); });`,
+		`T(function () { return JSON.stringify(JSON.parse('[0,1,2,3]', function (k, v) { L('rev', k, v); if (k === '0') this.length = 2; if (k === '') L('keys', Object.keys(this).join(), Object.getPrototypeOf(this) === Object.prototype); return v; })); });`,
+		`T(function () { return JSON.stringify(JSON.parse('[0,1]', function (k, v) { if (k === '0') Object.defineProperty(this, '1', { get: function () { L('g'); return [5]; }, configurable: true }); return v; })); });`,
+		`T(function () { return JSON.stringify(JSON.parse('[0,[1],2]', function (k, v) { if (k === '0') Object.defineProperty(this, '1', { value: [5], configurable: false, writable: false }); return k === '1' ? 'r' : k === '2' ? undefined : v; })); });`,
+		`T(function () { return JSON.stringify(JSON.parse('{"a":0,"b":[1],"c":2}', function (k, v) { if (k === 'a') Object.freeze(this); return k === 'c' ? undefined : typeof v === 'number' ? v + 1 : v; })); });`,
+		`T(function () { return JSON.parse('[0,[1]]', function (k, v) { if (k === '1') throw new Error('rev ' + v); return v; }); });`,
+		`T(function () { try { JSON.parse('[0]', function () { throw 7; }); } catch (e) { return 'caught ' + e; } });`,
+		`T(function () { return JSON.stringify(JSON.parse('[1,[2]]', new Proxy(function (k, v) { L('rev', k); return v; }, { apply: function (f, t, a) { L('apply', a[0]); return f.apply(t, a); } }))); });`,
+		`T(function () { return JSON.stringify(JSON.parse('[1,2]', function (k, v) { return this === undefined ? 'u' : v; }.bind(5))); });`,
+		`T(function () { return JSON.parse('[1]', class C {}); });`,
+		`T(function () { return JSON.parse('[1]', null); });`,
+		`T(function () { return JSON.parse('[1]', {}).length; });`,
+		`var tr = function (n) { return { get: function (o, k) { L(n, 'get', String(k)); return o[k]; }, ownKeys: function (o) { L(n, 'ownKeys'); return Reflect.ownKeys(o); }, getOwnPropertyDescriptor: function (o, k) { L(n, 'gopd', String(k)); return Reflect.getOwnPropertyDescriptor(o, k); }, defineProperty: function (o, k, d) { L(n, 'define', String(k), JSON.stringify(d)); return Reflect.defineProperty(o, k, d); }, deleteProperty: function (o, k) { L(n, 'delete', String(k)); return Reflect.deleteProperty(o, k); } }; };
+		 T(function () { var done = false; return JSON.stringify(JSON.parse('[0,0]', function (k, v) { if (k === '0' && !done) done = this[1] = new Proxy({ x: 1, y: [2] }, tr('o')); return k === 'x' ? undefined : v; })); });
+		 T(function () { var done = false; return JSON.stringify(JSON.parse('[0,0]', function (k, v) { if (k === '0' && !done) done = this[1] = new Proxy([1, [2], 3], tr('a')); return k === '0' && Array.isArray(this) && this.length === 3 ? 9 : v; })); });
+		 T(function () { var done = false; return JSON.stringify(JSON.parse('[0,0]', function (k, v) { if (k === '0' && !done) done = this[1] = new Proxy([1, 2], { get: function (o, k) { L('get', String(k)); return k === 'length' ? { valueOf: function () { L('valueOf'); return 3; } } : o[k]; } }); return v; })); });`,
+		`T(function () { var ok = Object.keys, ia = Array.isArray, rd = Reflect.defineProperty; Object.keys = function () { L('keys'); return []; }; Array.isArray = function () { L('isArray'); return false; }; Reflect.defineProperty = function () { L('define'); return false; };
+		 try { return JSON.stringify(JSON.parse('{"a":[1,{"b":2}]}', function (k, v) { return typeof v === 'number' ? v * 2 : v; })); } finally { Object.keys = ok; Array.isArray = ia; Reflect.defineProperty = rd; } });`,
+		`T(function () { var r = Proxy.revocable([], {}); var a = [0, 0]; return JSON.parse('[0,0]', function (k, v) { if (k === '0') { this[1] = r.proxy; r.revoke(); } return v; }); });`,
+		`T(function () { return JSON.stringify(JSON.parse('[' .repeat(3000) + ']'.repeat(3000), function (k, v) { return v; })).length; });`,
 	}
 	for _, c := range cases {
 		script := jsLogPrelude + c + "\nlog.join('\\n');"
@@ -182,30 +212,34 @@ func TestJSBuiltinsExact(t *testing.T) {
 // depth, with and without the Sandbox, and a script can't catch it
 // to go on.
 func TestJSBuiltinsLowLimits(t *testing.T) {
-	defer func(n, j int) { JSRegexpNest, JSJoinNest = n, j }(JSRegexpNest, JSJoinNest)
-	JSRegexpNest, JSJoinNest = 4, 10
+	defer func(n, j, r int) { JSRegexpNest, JSJoinNest, jsonReviveDeepest = n, j, r }(JSRegexpNest, JSJoinNest, jsonReviveDeepest)
+	JSRegexpNest, JSJoinNest, jsonReviveDeepest = 4, 10, 10
 	const p = "var p = '((((((a))))))'; "
 	for _, tc := range []struct{ body, want string }{
-		{p + "new RegExp(p)", "4 nested groups, JSRegexpNest"},
-		{p + "RegExp(p)", "4 nested groups, JSRegexpNest"},
-		{p + "new RegExp({ toString: function () { return p; } })", "4 nested groups, JSRegexpNest"},
-		{p + "new RegExp({ [Symbol.match]: true, source: p })", "4 nested groups, JSRegexpNest"},
-		{p + "RegExp({ [Symbol.match]: true, source: p, constructor: Object })", "4 nested groups, JSRegexpNest"},
-		{p + "Reflect.construct(RegExp, [p], Object)", "4 nested groups, JSRegexpNest"},
-		{p + "class R extends RegExp {} new R(p)", "4 nested groups, JSRegexpNest"},
-		{p + "/a/.constructor(p)", "4 nested groups, JSRegexpNest"},
-		{p + "/a/.compile(p)", "4 nested groups, JSRegexpNest"},
-		{p + "'a'.match(p)", "4 nested groups, JSRegexpNest"},
-		{p + "'a'.search({ toString: function () { return p; } })", "4 nested groups, JSRegexpNest"},
-		{p + "'a'.matchAll(p)", "4 nested groups, JSRegexpNest"},
-		{p + "'a'.matchAll({ [Symbol.match]: true, flags: 'g', source: p })", "4 nested groups, JSRegexpNest"},
-		{p + "try { new RegExp(p); } catch (e) {} 'caught'", "4 nested groups, JSRegexpNest"},
+		{p + "new RegExp(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "RegExp(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "new RegExp({ toString: function () { return p; } })", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "new RegExp({ [Symbol.match]: true, source: p })", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "RegExp({ [Symbol.match]: true, source: p, constructor: Object })", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "Reflect.construct(RegExp, [p], Object)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "class R extends RegExp {} new R(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "/a/.constructor(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "/a/.compile(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "'a'.match(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "'a'.search({ toString: function () { return p; } })", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "'a'.matchAll(p)", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "'a'.matchAll({ [Symbol.match]: true, flags: 'g', source: p })", "4 nested groups and character classes, JSRegexpNest"},
+		{p + "try { new RegExp(p); } catch (e) {} 'caught'", "4 nested groups and character classes, JSRegexpNest"},
 		{"var a = [1]; a.push(a); a.flat(Infinity)", "arrays flattened 10 deep"},
 		{"var a = [1]; a.push(a); a.flat(50)", "arrays flattened 10 deep"},
 		{"var a = [1]; a.push(a); a.flat({ valueOf: function () { return 1e9; } })", "arrays flattened 10 deep"},
 		{"var a = [1]; a.push(new Proxy(a, {})); a.flat(Infinity)", "arrays flattened 10 deep"},
 		{"var c = 1; for (var k = 0; k < 20; k++) c = [c]; c.flat(Infinity)", "arrays flattened 10 deep"},
 		{"var a = [1]; a.push(a); try { a.flat(Infinity); } catch (e) {} 'caught'", "arrays flattened 10 deep"},
+		{"var cyc = []; cyc[0] = cyc; JSON.parse('[0,0]', function (k, v) { if (k === '0') this[1] = cyc; return v; })", "JSON values revived 10 deep"},
+		{"var o = {}; o.a = o; JSON.parse('{\"x\":0,\"y\":0}', function (k, v) { if (k === 'x') this.y = o; return v; })", "JSON values revived 10 deep"},
+		{"JSON.parse('['.repeat(11) + ']'.repeat(11), function (k, v) { return v; })", "JSON values revived 10 deep"},
+		{"var cyc = []; cyc[0] = cyc; try { JSON.parse('[0,0]', function (k, v) { if (k === '0') this[1] = cyc; return v; }); } catch (e) {} 'caught'", "JSON values revived 10 deep"},
 	} {
 		for _, sandbox := range []bool{false, true} {
 			got := jsLog(t, tc.body, true, sandbox)
@@ -220,6 +254,7 @@ func TestJSBuiltinsLowLimits(t *testing.T) {
 		"'a'.match('(((a)))')[0]",
 		"var c = 1; for (var k = 0; k < 9; k++) c = [c]; c.flat(Infinity)[0]",
 		"[[[1]]].flat(20)[0]",
+		"JSON.parse('['.repeat(10) + ']'.repeat(10), function (k, v) { return v; }).length",
 	} {
 		for _, sandbox := range []bool{false, true} {
 			if got := jsLog(t, body, true, sandbox); strings.HasPrefix(got, "error") {
@@ -268,9 +303,49 @@ func TestRegexpNest(t *testing.T) {
 		{`[\]((((]a`, -1},
 		{"(a)(b)(c)(d)", -1},
 		{"(?:(?=(a)))", 6},
+		{"[!-[!-[!]]]", 6},
+		{"([!-[!]])", 4},
+		{"[a-[b-[c]]]", 6},
+		{`[\d-[\d-[c]]]`, 8},
+		{"[-[-[-[a]", -1},
+		{"[^-[^-[a]", -1},
 	} {
 		if got := regexpNest(tc.p); got != tc.want {
 			t.Errorf("regexpNest(%q) = %d, want %d", tc.p, got, tc.want)
+		}
+	}
+}
+
+// TestRegexpDepth (PR #997 round 4): a class subtracted from a class is
+// a level, as regexp2 parses it (it recurses for each): a [ after an
+// unescaped - that isn't the class's first character; any other [ in a
+// class, and a ( or ) there, is a character.
+func TestRegexpDepth(t *testing.T) {
+	for _, tc := range []struct {
+		p    string
+		want int
+	}{
+		{"", 0},
+		{"a(b)", 1},
+		{"[a]", 1},
+		{"[]", 1},
+		{"[a-[b]]", 2},
+		{"[a-z-[b]]", 2},
+		{`[\d-[b]]`, 2},
+		{`[\w-[\d-[b]]]`, 3},
+		{"[!-[!-[!-[!]]]]", 4},
+		{"([a-[b]])", 3},
+		{"[[[[a]", 1},
+		{"[-[a]", 1},
+		{"[^-[a]", 1},
+		{`[a\-[b]`, 1},
+		{"[a-[^b-[c]]]", 3},
+		{"[(((]", 1},
+		{"[a-[b]](c)", 2},
+		{`\[a-[b]`, 1},
+	} {
+		if got, _ := regexpDepth(tc.p, 1<<30); got != tc.want {
+			t.Errorf("regexpDepth(%q) = %d, want %d", tc.p, got, tc.want)
 		}
 	}
 }
@@ -330,5 +405,34 @@ func TestMaybeRegexpCacheSmall(t *testing.T) {
 	}
 	if v, ok := jsRegexpLiterals.Load(small); !ok || !v.(bool) {
 		t.Error("a small source wasn't cached")
+	}
+}
+
+// TestMaybeRegexpCacheBudget (PR #997 round 4): the literal cache keeps
+// at most jsRegexpLiteralBudget bytes of sources; past it a source is
+// scanned each time, not kept.
+func TestMaybeRegexpCacheBudget(t *testing.T) {
+	defer func(b int64) { jsRegexpLiteralBudget = b }(jsRegexpLiteralBudget)
+	jsRegexpLiteralBudget = jsRegexpLiteralBytes.Load() + 100<<10
+	src := func(i int) string { return fmt.Sprintf("var re%d = /budget/; //%s", i, strings.Repeat("x", 30<<10)) }
+	for i := 0; i < 10; i++ {
+		if !maybeRegexp(src(i), true) {
+			t.Fatal("literal missed")
+		}
+	}
+	if b := jsRegexpLiteralBytes.Load(); b > jsRegexpLiteralBudget {
+		t.Errorf("cache holds %d bytes, over its budget of %d", b, jsRegexpLiteralBudget)
+	}
+	kept := 0
+	for i := 0; i < 10; i++ {
+		if _, ok := jsRegexpLiterals.Load(src(i)); ok {
+			kept++
+		}
+	}
+	if kept != 3 {
+		t.Errorf("%d sources of 30 KiB kept in 100 KiB, want 3", kept)
+	}
+	if !maybeRegexp(src(9), true) || maybeRegexp("var d = 1 / 2; //"+strings.Repeat("y", 30<<10), true) {
+		t.Error("a source past the budget scanned wrong")
 	}
 }

@@ -48,39 +48,81 @@ var JSRegexpNest = 250_000
 
 // regexpNestError is a pattern nested past JSRegexpNest, at byte at.
 func regexpNestError(at int) error {
-	return &limitError{fmt.Sprintf("regular expression nested too deeply for gottp to compile, at byte %d of its pattern (gottp's limit: %d nested groups, JSRegexpNest)", at, JSRegexpNest), ErrLimit}
+	return &limitError{fmt.Sprintf("regular expression nested too deeply for gottp to compile, at byte %d of its pattern (gottp's limit: %d nested groups and character classes, JSRegexpNest)", at, JSRegexpNest), ErrLimit}
 }
 
 // regexpNest is the byte of p at which more than JSRegexpNest groups
-// are open at once, or -1: none for a pattern no longer than that.
+// and classes are open at once (regexpDepth), or -1: none for a pattern
+// no longer than that.
 func regexpNest(p string) int {
 	if len(p) <= JSRegexpNest {
 		return -1
 	}
-	class := false
-	depth := 0
+	_, at := regexpDepth(p, JSRegexpNest)
+	return at
+}
+
+// regexpDepth is the most groups and character classes the pattern p
+// has open at once, as goja's regexp2 parses it, and the byte at which
+// that first passes limit, or -1. regexp2 recurses once per group as it
+// compiles a pattern, and once per class subtracted from a class (a [
+// after an unescaped - that isn't a class's first character: [a-[b]],
+// [\d-[b]]) as it parses one (PR #997 round 4): past what Go's stack
+// holds, a fatal error. A [ inside a class otherwise, and a ( or ), are
+// characters there; ] ends the innermost class (ECMAScript: [] is an
+// empty class).
+func regexpDepth(p string, limit int) (most, at int) {
+	at = -1
+	groups, classes := 0, 0
+	first, dash, opened := false, false, false
 	for i := 0; i < len(p); i++ {
-		switch p[i] {
-		case '\\':
-			i++
-		case '[':
-			class = true
-		case ']':
-			class = false
-		case '(':
-			if !class {
-				depth++
-				if depth > JSRegexpNest {
-					return i
+		c := p[i]
+		if classes == 0 {
+			switch c {
+			case '\\':
+				i++
+			case '[':
+				classes, first, dash = 1, true, false
+				if i+1 < len(p) && p[i+1] == '^' {
+					i++
+				}
+			case '(':
+				groups++
+			case ')':
+				if groups > 0 {
+					groups--
 				}
 			}
-		case ')':
-			if !class && depth > 0 {
-				depth--
+		} else {
+			switch {
+			case c == '\\':
+				i++
+				dash = false
+			case c == ']':
+				classes--
+				dash = false
+			case c == '[' && dash:
+				classes++
+				dash = false
+				if i+1 < len(p) && p[i+1] == '^' {
+					i++
+				}
+				opened = true
+			case c == '-':
+				dash = !first
+			default:
+				dash = false
+			}
+			first, opened = opened, false
+		}
+		if d := groups + classes; d > most {
+			most = d
+			if most > limit && at < 0 {
+				at = i
 			}
 		}
 	}
-	return -1
+	return most, at
 }
 
 // jsonNest is the most arrays and objects a JSON text has open at
@@ -617,8 +659,135 @@ func (g *jsGuard) guardJSONParse(orig func(goja.FunctionCall) goja.Value) func(g
 		if s, ok := t.(goja.String); ok && jsonNest(s, jsonDeepest) >= 0 {
 			g.fail(nestErrorOf("JSON text nested", jsonDeepest, g.sandbox))
 		}
+		if r, ok := call.Argument(1).(*goja.Object); ok {
+			if reviver, ok := goja.AssertFunction(r); ok {
+				v := orig(goja.FunctionCall{This: call.This, Arguments: []goja.Value{t}})
+				return g.revive(reviver, v)
+			}
+		}
 		return orig(call)
 	}
+}
+
+// jsonReviveDeepest is how deep JSON.parse's reviver walk may go: the
+// text's own limit, jsonDeepest (a variable for the tests).
+var jsonReviveDeepest = jsonDeepest
+
+// goja's own operations, as its reviver walk uses them: unchanged by
+// what a script does to the built-ins.
+//
+//go:linkname gojaCreateDataProperty github.com/dop251/goja.createDataProperty
+func gojaCreateDataProperty(o *goja.Object, p, v goja.Value)
+
+//go:linkname gojaGet github.com/dop251/goja.(*Object).get
+func gojaGet(o *goja.Object, p, receiver goja.Value) goja.Value
+
+//go:linkname gojaDelete github.com/dop251/goja.(*Object).delete
+func gojaDelete(o *goja.Object, n goja.Value, throw bool) bool
+
+//go:linkname gojaObjectKeys github.com/dop251/goja.(*Runtime).object_keys
+func gojaObjectKeys(r *goja.Runtime, call goja.FunctionCall) goja.Value
+
+// reviveFrame is a value the reviver walk is in: the property name of
+// holder that it was read from, and, for an object, its names (nil for
+// an array, of n elements) and the next one to walk (i).
+type reviveFrame struct {
+	holder *goja.Object
+	name   goja.Value
+	value  goja.Value
+	obj    *goja.Object
+	keys   []goja.Value
+	n, i   int64
+}
+
+// revive is JSON.parse's reviver walk of value (InternalizeJSONProperty),
+// as goja's own (builtinJSON_reviveWalk) does it, in the same order, but
+// on a stack of its own: goja's recursed in Go, and a reviver that puts
+// a value holding itself where the walk goes next recursed until the
+// process ended (PR #997 round 4). Past jsonReviveDeepest levels the
+// call fails, as a text nested that deep does.
+func (g *jsGuard) revive(reviver goja.Callable, value goja.Value) goja.Value {
+	vm := g.vm
+	root := vm.NewObject()
+	empty := vm.ToValue("")
+	gojaCreateDataProperty(root, empty, value)
+	stack := []reviveFrame{{holder: root, name: empty}}
+	start := func(f *reviveFrame) {
+		f.value = gojaGet(f.holder, f.name, nil)
+		if f.value == nil {
+			f.value = goja.Undefined()
+		}
+		o, ok := f.value.(*goja.Object)
+		if !ok {
+			return
+		}
+		if len(stack) > jsonReviveDeepest {
+			g.fail(nestErrorOf("JSON values revived", jsonReviveDeepest, g.sandbox))
+		}
+		f.obj = o
+		if g.isArray(o) {
+			f.n = jsToLength(o.Get("length"))
+			return
+		}
+		ks := gojaObjectKeys(vm, goja.FunctionCall{Arguments: []goja.Value{o}}).(*goja.Object)
+		f.keys = jsArrayValues(ks)
+		f.n = int64(len(f.keys))
+	}
+	start(&stack[0])
+	for {
+		f := &stack[len(stack)-1]
+		if f.obj != nil && f.i < f.n {
+			var name goja.Value
+			if f.keys != nil {
+				name = f.keys[f.i]
+			} else {
+				name = vm.ToValue(strconv.FormatInt(f.i, 10))
+			}
+			f.i++
+			stack = append(stack, reviveFrame{holder: f.obj, name: name})
+			start(&stack[len(stack)-1])
+			continue
+		}
+		v, err := reviver(f.holder, f.name, f.value)
+		if err != nil {
+			panic(err)
+		}
+		if len(stack) == 1 {
+			return v
+		}
+		holder, name := f.holder, f.name
+		stack[len(stack)-1] = reviveFrame{}
+		stack = stack[:len(stack)-1]
+		if v == goja.Undefined() {
+			gojaDelete(holder, name, false)
+		} else {
+			gojaCreateDataProperty(holder, name, v)
+		}
+	}
+}
+
+// jsToLength is goja's toLength: v as an integer from 0 to 2^53-1.
+func jsToLength(v goja.Value) int64 {
+	if v == nil {
+		return 0
+	}
+	i := v.ToInteger()
+	if i < 0 {
+		return 0
+	}
+	if i >= 1<<53 {
+		return 1<<53 - 1
+	}
+	return i
+}
+
+// jsArrayValues is the elements of o, an array goja made (a slice of
+// it: not to be changed).
+func jsArrayValues(o *goja.Object) []goja.Value {
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	vs := impl.Elem().FieldByIndex(jsTypes.values)
+	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
+	return vs.Interface().([]goja.Value)
 }
 
 // guardFlat is Array.prototype.flat's guard: a depth past JSJoinNest
@@ -681,7 +850,11 @@ func (g *jsGuard) guardFlat(orig func(goja.FunctionCall) goja.Value) func(goja.F
 	}
 }
 
-// flatCheck fails the call when v, flat's result, holds an array.
+// flatCheck fails the call when v, flat's result, holds an array. One
+// a species made that isn't goja's array is checked at the elements it
+// has (its own enumerable index properties, which flat wrote): not up to
+// its length, which flat doesn't set, and which may be anything (PR #997
+// round 4).
 func (g *jsGuard) flatCheck(v goja.Value) {
 	o, ok := v.(*goja.Object)
 	if !ok {
@@ -692,23 +865,34 @@ func (g *jsGuard) flatCheck(v goja.Value) {
 			g.fail(nestErrorOf("arrays flattened", JSJoinNest, g.sandbox))
 		}
 	}
-	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
-	if impl.Type() == jsTypes.array {
-		vs := impl.Elem().FieldByIndex(jsTypes.values)
-		vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
-		for _, e := range vs.Interface().([]goja.Value) {
+	if jsSelf(o) == jsTypes.array {
+		for _, e := range jsArrayValues(o) {
 			check(e)
 		}
 		return
 	}
-	n := o.Get("length")
-	if n == nil {
-		return
+	ks := gojaObjectKeys(g.vm, goja.FunctionCall{Arguments: []goja.Value{o}}).(*goja.Object)
+	for _, k := range jsArrayValues(ks) {
+		if jsIndex(k.String()) {
+			check(gojaGet(o, k, nil))
+		}
 	}
-	l := n.ToInteger()
-	for i := int64(0); i < l; i++ {
-		check(o.Get(strconv.FormatInt(i, 10)))
+}
+
+// jsIndex reports whether k is an array index's name: 0 to 2^32-2, with
+// no leading zero.
+func jsIndex(k string) bool {
+	if k == "" || len(k) > 10 || len(k) > 1 && k[0] == '0' {
+		return false
 	}
+	n := uint64(0)
+	for i := 0; i < len(k); i++ {
+		if k[i] < '0' || k[i] > '9' {
+			return false
+		}
+		n = n*10 + uint64(k[i]-'0')
+	}
+	return n < 1<<32-1
 }
 
 // isArray is goja's IsArray: through a Proxy to its target.
@@ -724,14 +908,17 @@ func (g *jsGuard) isArray(o *goja.Object) bool {
 }
 
 // jsRegexpLiterals caches whether a registered source may hold a
-// regular expression literal (jsMaybeRegexp), up to jsRegexpLiteralMost
-// sources of at most jsRegexpLiteralLen bytes each: the cache keeps its
-// keys for the life of the process, so a large source isn't kept.
+// regular expression literal (jsMaybeRegexp): sources of at most
+// jsRegexpLiteralLen bytes each, up to jsRegexpLiteralBudget bytes of
+// them in all, each counted with what the map keeps besides it
+// (jsRegexpLiteralEntry). The cache keeps its keys for the life of the process, so
+// a large source isn't kept, nor more than a few MiB (PR #997 round 4).
 var (
-	jsRegexpLiterals    sync.Map
-	jsRegexpLiteralN    atomic.Int64
-	jsRegexpLiteralMost = int64(4096)
-	jsRegexpLiteralLen  = 64 << 10
+	jsRegexpLiterals      sync.Map
+	jsRegexpLiteralBytes  atomic.Int64
+	jsRegexpLiteralBudget = int64(4 << 20)
+	jsRegexpLiteralLen    = 64 << 10
+	jsRegexpLiteralEntry  = int64(128)
 )
 
 // maybeRegexp is jsMaybeRegexp of src, cached when cache is set.
@@ -743,11 +930,13 @@ func maybeRegexp(src string, cache bool) bool {
 		return v.(bool)
 	}
 	r := jsMaybeRegexp(src)
-	if jsRegexpLiteralN.Load() < jsRegexpLiteralMost {
+	n := int64(len(src)) + jsRegexpLiteralEntry
+	if jsRegexpLiteralBytes.Add(n) <= jsRegexpLiteralBudget {
 		if _, loaded := jsRegexpLiterals.LoadOrStore(src, r); !loaded {
-			jsRegexpLiteralN.Add(1)
+			return r
 		}
 	}
+	jsRegexpLiteralBytes.Add(-n)
 	return r
 }
 
@@ -769,9 +958,7 @@ func jsMaybeRegexp(src string) bool {
 		c := src[i]
 		switch {
 		case c == '/' && i+1 < n && src[i+1] == '/':
-			for i < n && src[i] != '\n' && src[i] != '\r' {
-				i++
-			}
+			i = jsLineEnd(src, i)
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			j := strings.Index(src[i+2:], "*/")
 			if j < 0 {

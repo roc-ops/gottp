@@ -2,6 +2,7 @@ package macro
 
 import (
 	"fmt"
+	"math"
 	"unicode"
 	"unicode/utf8"
 )
@@ -82,9 +83,7 @@ func jsSourceNest(src string) int {
 	n := len(src)
 	i := 0
 	if n >= 2 && src[0] == '#' && src[1] == '!' {
-		for i < n && src[i] != '\n' && src[i] != '\r' {
-			i++
-		}
+		i = jsLineEnd(src, i)
 	}
 	// startTok begins a token of kind k at i: a line break before it
 	// ends the statement where the previous token can end one and this
@@ -114,14 +113,12 @@ func jsSourceNest(src string) int {
 				continue
 			}
 		case c == '/' && i+1 < n && src[i+1] == '/':
-			for i < n && src[i] != '\n' && src[i] != '\r' {
-				i++
-			}
+			i = jsLineEnd(src, i)
 			continue
 		case c == '/' && i+1 < n && src[i+1] == '*':
 			i += 2
 			for i < n && !(src[i] == '*' && i+1 < n && src[i+1] == '/') {
-				if src[i] == '\n' || src[i] == '\r' {
+				if jsLineTerminatorAt(src, i) > 0 {
 					newline = true
 				}
 				i++
@@ -235,8 +232,9 @@ func jsSourceNest(src string) int {
 			// A regular expression literal: after an operator, an open
 			// bracket, a keyword or the start, as the parser reads it.
 			// goja's regular expression parser recurses a group at a
-			// time too: each group open at once counts 1 while the
-			// literal is read.
+			// time too, and regexp2 a group or a class subtracted from
+			// a class (regexpDepth): each open at once counts 1 while
+			// the literal is read.
 			startTok(kindLiteral, "")
 			var groups int64
 			i, groups = skipRegexp(src, i+1)
@@ -369,6 +367,29 @@ func jsPunctuator(s string) string {
 	return s[:1]
 }
 
+// jsLineTerminatorAt is the size of the line terminator at src[i] (LF,
+// CR, U+2028 or U+2029, as goja's lexer ends a line), or 0.
+func jsLineTerminatorAt(src string, i int) int {
+	switch src[i] {
+	case '\n', '\r':
+		return 1
+	case 0xE2:
+		if i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xA8 || src[i+2] == 0xA9) {
+			return 3
+		}
+	}
+	return 0
+}
+
+// jsLineEnd is the offset of the first line terminator at or after i
+// (jsLineTerminatorAt), or len(src): where a // comment ends.
+func jsLineEnd(src string, i int) int {
+	for i < len(src) && jsLineTerminatorAt(src, i) == 0 {
+		i++
+	}
+	return i
+}
+
 // skipQuoted returns the offset just past the string literal at i.
 func skipQuoted(src string, i int) int {
 	q := src[i]
@@ -410,11 +431,11 @@ func skipTemplate(src string, i int) (int, bool) {
 }
 
 // skipRegexp returns the offset just past the regular expression
-// literal whose body starts at i, and the most groups open at once in it
-// (a ( outside a class and not escaped).
+// literal whose body starts at i, and the most groups and classes open
+// at once in it (regexpDepth).
 func skipRegexp(src string, i int) (int, int64) {
+	start := i
 	class := false
-	var depth, most int64
 	for i < len(src) {
 		switch src[i] {
 		case '\\':
@@ -424,27 +445,21 @@ func skipRegexp(src string, i int) (int, int64) {
 			class = true
 		case ']':
 			class = false
-		case '(':
-			if !class {
-				depth++
-				most = max(most, depth)
-			}
-		case ')':
-			if !class && depth > 0 {
-				depth--
-			}
 		case '/':
 			if !class {
+				most, _ := regexpDepth(src[start:i], math.MaxInt)
 				i++
 				for i < len(src) && jsIdentPart(src[i]) {
 					i++
 				}
-				return i, most
+				return i, int64(most)
 			}
-		case '\n', '\r':
-			return i, most // unterminated: goja rejects it
+		case '\n', '\r', 0xE2:
+			if jsLineTerminatorAt(src, i) > 0 {
+				return i, 0 // unterminated: goja rejects it
+			}
 		}
 		i++
 	}
-	return i, most
+	return i, 0
 }

@@ -241,16 +241,26 @@ func stackRepro(t *testing.T, bodies []string, check func(t *testing.T, sandbox 
 	}
 }
 
-// TestMacroRegexpNestNoCrash (#975, PR #997 round 1): a pattern nested
-// past JSRegexpNest (250,000 groups), compiled as the macro runs, fails
-// the macro on gottp's limit, by each way a script compiles one:
-// goja's compile overflowed Go's stack.
+// TestMacroRegexpNestNoCrash (#975, PR #997 rounds 1 and 4): a pattern
+// nested past JSRegexpNest (250,000 groups and classes), compiled as the
+// macro runs, fails the macro on gottp's limit, by each way a script
+// compiles one: goja's compile overflowed Go's stack. 1,000,000 deep is
+// past what the child's 64 MB stack holds, so a regression crashes it.
+// A class subtracted from a class ([a-[b]], which regexp2 parses
+// recursively) is a level too.
 func TestMacroRegexpNestNoCrash(t *testing.T) {
 	if !stackChild(t) {
 		return
 	}
-	const deep = "var p = '('.repeat(300000) + 'a' + ')'.repeat(300000); "
+	const deep = "var p = '('.repeat(1000000) + 'a' + ')'.repeat(1000000); "
+	const sub = "var p = '(?=a)\\\\1(a)' + '[!-'.repeat(1000000) + '!' + ']'.repeat(1000000); "
+	const subD = "var p = '(?=a)\\\\1(a)[' + '\\\\d-['.repeat(1000000) + '!' + ']'.repeat(1000001); "
 	stackRepro(t, []string{
+		sub + "data.j = new RegExp(p).test('a');",
+		subD + "data.j = new RegExp(p).test('a');",
+		sub + "data.j = 'a'.match(p);",
+		// Each under the limit, but not together.
+		"var p = '(?=a)\\\\1(a)' + '('.repeat(200000) + '[!-'.repeat(200000) + '!' + ']'.repeat(200000) + ')'.repeat(200000); data.j = new RegExp(p).test('a');",
 		deep + "data.j = new RegExp(p);",
 		deep + "data.j = RegExp(p, 'g');",
 		deep + "data.j = new RegExp({ toString: function () { return p; } });",
@@ -377,6 +387,8 @@ func TestMacroNestValid(t *testing.T) {
 		{"flat", "var a = [1]; for (var k = 0; k < 999; k++) a = [a]; data.j = a.flat(Infinity).join() + [[1, [2, [3]]]].flat(Infinity).join();", "11,2,3"},
 		{"flat depth", "data.j = JSON.stringify([[[[1]]]].flat(2)) + JSON.stringify([[[1]]].flat('1')) + JSON.stringify([[1]].flat(undefined));", "[[1]][[1]][[1]]"},
 		{"JSON", "data.j = JSON.parse('['.repeat(5000) + ']'.repeat(5000)).length;", "1"},
+		{"reviver", "data.j = JSON.parse('['.repeat(5000) + ']'.repeat(5000), function (k, v) { return v; }).length;", "1"},
+		{"reviver edits", "data.j = JSON.stringify(JSON.parse('{\"a\":[1,2,{\"b\":3}],\"c\":4}', function (k, v) { return v === 2 ? undefined : typeof v === 'number' ? v * 10 : v; }));", `{"a":[10,null,{"b":30}],"c":40}`},
 	} {
 		for _, sandbox := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s sandbox %v", tc.name, sandbox), func(t *testing.T) {

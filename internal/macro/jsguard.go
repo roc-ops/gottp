@@ -32,9 +32,10 @@ type jsGuard struct {
 	vm      *goja.Runtime
 	stops   *jsStops
 	sandbox bool
-	// trusted is set while the call runs its registered sources, which
-	// were checked as they were registered (validateJS).
-	trusted bool
+	// trusted is the registered source the call is running, checked as
+	// it was registered (validateJS): its own text isn't checked again,
+	// but what it runs (eval, Function, a RegExp) is.
+	trusted string
 	depth   int   // the joins running, one inside another
 	pending error // the limit hit
 	// regexp is set once the VM's RegExp is guarded (ensureRegExp):
@@ -72,8 +73,8 @@ func (g *jsGuard) run(source string) (goja.Value, error) {
 	if !g.regexp && maybeRegexp(source, true) {
 		g.ensureRegExp()
 	}
-	g.trusted = true
-	defer func() { g.trusted = false }()
+	g.trusted = source
+	defer func() { g.trusted = "" }()
 	return g.vm.RunString(source)
 }
 
@@ -90,7 +91,7 @@ func (g *jsGuard) fail(err error) {
 
 // checkSource is the parser hook: a source goja is about to compile.
 func (g *jsGuard) checkSource(src string) {
-	if g.trusted {
+	if src == g.trusted {
 		return
 	}
 	if at := jsSourceNest(src); at >= 0 {

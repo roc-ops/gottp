@@ -312,3 +312,60 @@ func TestJSRegisterSourceNest(t *testing.T) {
 		}
 	})
 }
+
+// A block's top-level code is checked as a macro's body is: a source it
+// gives eval or Function, or a pattern it compiles, nested past gottp's
+// limits fails as the block is registered, and as a call runs the block,
+// with the Sandbox and without; only the block's own text, checked as it
+// was registered, isn't checked again (PR #997 round 4, M1). Before,
+// the whole run was trusted, and goja's parser and regexp compile
+// overflowed Go's stack. A // comment ends at U+2028 and U+2029, as
+// goja's lexer ends it (M2).
+func TestJSRegisterTopLevel(t *testing.T) {
+	if !inChild(t) {
+		return
+	}
+	const deepRe = "'('.repeat(2000000) + ')'.repeat(2000000)"
+	for _, tc := range []struct{ src, want string }{
+		{`var s = "[".repeat(2000000) + "]".repeat(2000000); eval(s);`, "JSSourceNest"},
+		{`(0, eval)("(".repeat(2000000) + "1" + ")".repeat(2000000));`, "JSSourceNest"},
+		{`Function("return " + "[".repeat(2000000) + "]".repeat(2000000));`, "JSSourceNest"},
+		{`function f() { eval("[".repeat(2000000) + "]".repeat(2000000)); } f();`, "JSSourceNest"},
+		{"var re = eval(String.fromCharCode(47,97,47)); re.constructor(" + deepRe + ");", "JSRegexpNest"},
+		{"var re = 1; // x\u2028re = /a/; re.constructor(" + deepRe + ");", "JSRegexpNest"},
+		{"var re = 1; // x\u2029re = /a/; re.constructor(" + deepRe + ");", "JSRegexpNest"},
+		{"// x\u2028var d = " + strings.Repeat("(", 2000000) + "1" + strings.Repeat(")", 2000000) + ";", "JSSourceNest"},
+	} {
+		src := tc.src + "\nfunction m(d) { return d; }"
+		name := tc.src
+		if len(name) > 60 {
+			name = name[:60]
+		}
+		t.Run(name, func(t *testing.T) {
+			err := NewJavaScriptEngine().RegisterMacroSource(src)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !errors.Is(err, ErrLimit) {
+				t.Fatalf("registered: error %.300v, want the limit %s", err, tc.want)
+			}
+			// As a call runs it: the block's text was checked as it was
+			// registered, but what it runs is checked again.
+			if tc.want == "JSSourceNest" && strings.HasPrefix(tc.src, "//") {
+				return // the block's own text, refused as it is registered
+			}
+			for _, sandbox := range []bool{false, true} {
+				vm := goja.New()
+				g := newJSGuard(vm, sandbox)
+				if err := g.guardJoins(); err != nil {
+					t.Fatal(err)
+				}
+				_, err := g.run(src)
+				if e := g.err(); e != nil {
+					err = e
+				}
+				g.release()
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("run, sandbox %v: error %.300v, want the limit %s", sandbox, err, tc.want)
+				}
+			}
+		})
+	}
+}
