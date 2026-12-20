@@ -725,16 +725,18 @@ func (g *jsGuard) isArray(o *goja.Object) bool {
 
 // jsRegexpLiterals caches whether a registered source may hold a
 // regular expression literal (jsMaybeRegexp), up to jsRegexpLiteralMost
-// sources.
+// sources of at most jsRegexpLiteralLen bytes each: the cache keeps its
+// keys for the life of the process, so a large source isn't kept.
 var (
 	jsRegexpLiterals    sync.Map
 	jsRegexpLiteralN    atomic.Int64
 	jsRegexpLiteralMost = int64(4096)
+	jsRegexpLiteralLen  = 64 << 10
 )
 
 // maybeRegexp is jsMaybeRegexp of src, cached when cache is set.
 func maybeRegexp(src string, cache bool) bool {
-	if !cache {
+	if !cache || len(src) > jsRegexpLiteralLen {
 		return jsMaybeRegexp(src)
 	}
 	if v, ok := jsRegexpLiterals.Load(src); ok {

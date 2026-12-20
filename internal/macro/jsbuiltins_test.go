@@ -312,3 +312,23 @@ func TestJSMaybeRegexp(t *testing.T) {
 		}
 	}
 }
+
+// TestMaybeRegexpCacheSmall: the literal cache keeps its keys for the
+// life of the process, so it keeps no large source (a kept source of
+// megabytes raised the heap's GC goal and with it later parses' peaks).
+func TestMaybeRegexpCacheSmall(t *testing.T) {
+	big := "var a = 1 / 2; //" + strings.Repeat("x", jsRegexpLiteralLen)
+	small := "var b = /cache-small/;"
+	if maybeRegexp(big, true) {
+		t.Error("a division taken for a literal")
+	}
+	if !maybeRegexp(small, true) {
+		t.Error("literal missed")
+	}
+	if _, ok := jsRegexpLiterals.Load(big); ok {
+		t.Error("a source over jsRegexpLiteralLen was cached")
+	}
+	if v, ok := jsRegexpLiterals.Load(small); !ok || !v.(bool) {
+		t.Error("a small source wasn't cached")
+	}
+}
