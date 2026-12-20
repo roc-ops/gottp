@@ -309,6 +309,12 @@ func TestRegexpNest(t *testing.T) {
 		{`[\d-[\d-[c]]]`, 8},
 		{"[-[-[-[a]", -1},
 		{"[^-[^-[a]", -1},
+		// PR #997 round 6: JavaScript ends the class at the first ],
+		// so the groups after it count.
+		{"[0-[]((a))", -1},
+		{"[0-[](((a)))", 7},
+		{"[!--[](((a)))", 8},
+		{"[0-[]]]](((a)))", 10},
 	} {
 		if got := regexpNest(tc.p); got != tc.want {
 			t.Errorf("regexpNest(%q) = %d, want %d", tc.p, got, tc.want)
@@ -343,6 +349,10 @@ func TestRegexpDepth(t *testing.T) {
 		{"[(((]", 1},
 		{"[a-[b]](c)", 2},
 		{`\[a-[b]`, 1},
+		// PR #997 round 6: the deeper of goja's two readings.
+		{"[0-[]((b))", 2},
+		{"[!--[](((b)))", 3},
+		{"[0-[](((b)))]", 3},
 	} {
 		if got, _ := regexpDepth(tc.p, 1<<30); got != tc.want {
 			t.Errorf("regexpDepth(%q) = %d, want %d", tc.p, got, tc.want)

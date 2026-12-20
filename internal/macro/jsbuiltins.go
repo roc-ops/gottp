@@ -39,8 +39,10 @@ import (
 // would, reading what goja reads in the same order, and goja is given
 // the string: a getter or toString runs once (jsRegExpSource).
 
-// JSRegexpNest is the most groups a regular expression's pattern,
-// compiled as a JavaScript macro runs, may have open at once: past it
+// JSRegexpNest is the most groups (and, as regexp2 reads a pattern,
+// classes subtracted from a class) a regular expression's pattern,
+// compiled as a JavaScript macro runs, may have open at once
+// (regexpDepth): past it
 // the compile would overflow the host's stack (#975). It is above what
 // a pattern in a macro's source can have (JSSourceNest), plus the one
 // group the Sandbox wraps a pattern in.
@@ -62,16 +64,70 @@ func regexpNest(p string) int {
 	return at
 }
 
-// regexpDepth is the most groups and character classes the pattern p
-// has open at once, as goja's regexp2 parses it, and the byte at which
-// that first passes limit, or -1. regexp2 recurses once per group as it
+// regexpDepth is how deep the pattern p nests as the parser that nests
+// it more reads it, and the byte at which that first passes limit, or
+// -1. goja reads a pattern twice, each time recursing in Go, past what
+// Go's stack holds a fatal error: its own parser first, which
+// recurses once per group (jsGroupDepth), then, for a pattern Go's
+// regexp can't run, regexp2, which reads classes by other rules
+// (regexp2Depth). Each is checked by its own rules (PR #997 round 6):
+// a [ after a - ends no JavaScript class, so a count by regexp2's rules
+// alone missed the groups after [0-[].
+func regexpDepth(p string, limit int) (most, at int) {
+	most, at = jsGroupDepth(p, limit)
+	m2, at2 := regexp2Depth(p, limit)
+	most = max(most, m2)
+	if at2 >= 0 && (at < 0 || at2 < at) {
+		at = at2
+	}
+	return most, at
+}
+
+// jsGroupDepth is the most groups the pattern p has open at once, as
+// goja's own parser (parser.TransformRegExp) reads it, and the byte at
+// which that first passes limit, or -1. A class runs from [ to the first
+// ] not escaped ([] and [^] included), and a ( or ) in it is a
+// character.
+func jsGroupDepth(p string, limit int) (most, at int) {
+	at = -1
+	class := false
+	depth := 0
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\':
+			i++
+		case '[':
+			class = true
+		case ']':
+			class = false
+		case '(':
+			if !class {
+				depth++
+				if depth > most {
+					most = depth
+					if most > limit && at < 0 {
+						at = i
+					}
+				}
+			}
+		case ')':
+			if !class && depth > 0 {
+				depth--
+			}
+		}
+	}
+	return most, at
+}
+
+// regexp2Depth is the most groups and character classes the pattern p
+// has open at once, as regexp2 parses it, and the byte at which that
+// first passes limit, or -1. regexp2 recurses once per group as it
 // compiles a pattern, and once per class subtracted from a class (a [
 // after an unescaped - that isn't a class's first character: [a-[b]],
-// [\d-[b]]) as it parses one (PR #997 round 4): past what Go's stack
-// holds, a fatal error. A [ inside a class otherwise, and a ( or ), are
-// characters there; ] ends the innermost class (ECMAScript: [] is an
-// empty class).
-func regexpDepth(p string, limit int) (most, at int) {
+// [\d-[b]]) as it parses one (PR #997 round 4). A [ inside a class
+// otherwise, and a ( or ), are characters there; ] ends the innermost
+// class.
+func regexp2Depth(p string, limit int) (most, at int) {
 	at = -1
 	groups, classes := 0, 0
 	first, dash, opened := false, false, false

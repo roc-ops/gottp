@@ -531,11 +531,13 @@ brackets deep fails with an error naming gottp's limit (``JSSourceNest``,
 matching ``gottp.ErrMacroLimit``), the block at the compile, with or
 without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
 goja's parser overflowed Go's stack at about 480,000. A source shorter than
-100,000 bytes is not scanned for it. With or without ``Sandbox``, ``flat`` of
+100,000 bytes is not scanned for it. In a regular expression literal, the
+groups and classes it nests count, as for ``JSRegexpNest`` below. With or without ``Sandbox``, ``flat`` of
 an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
-pattern nested more than 250,000 deep in groups and character classes
-(``[a-[b]]`` is a level) given to ``new RegExp``,
+pattern nested more than 250,000 deep (groups as JavaScript reads it, where a
+class ends at its first ``]``; or groups and classes as regexp2 reads it,
+where ``[a-[b]]`` is a level) given to ``new RegExp``,
 ``RegExp``, ``compile``, ``match``, ``matchAll`` or ``search`` fails it with
 an error naming ``JSRegexpNest``; ``JSON.parse`` of a text nested more
 than 1,048,576 deep fails it with ``RecursionError``, as does a reviver

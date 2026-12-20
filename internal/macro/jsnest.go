@@ -233,8 +233,8 @@ func jsSourceNest(src string) int {
 			// bracket, a keyword or the start, as the parser reads it.
 			// goja's regular expression parser recurses a group at a
 			// time too, and regexp2 a group or a class subtracted from
-			// a class (regexpDepth): each open at once counts 1 while
-			// the literal is read.
+			// a class: each open at once, by the reading that nests it
+			// more (regexpDepth), counts 1 while the literal is read.
 			startTok(kindLiteral, "")
 			var groups int64
 			i, groups = skipRegexp(src, i+1)

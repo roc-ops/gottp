@@ -143,6 +143,9 @@ func TestMacroDeepSourceNoCrash(t *testing.T) {
 		"data.j = eval('[' + '[1, '.repeat(300000) + ']'.repeat(300001));",
 		"data.j = eval('x => '.repeat(300000) + '1');",
 		"data.j = eval('/' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
+		// PR #997 round 6: JavaScript ends a class at its first ].
+		"data.j = eval('/[0-[]' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
+		"data.j = eval('/[!--[]' + '('.repeat(600000) + 'a' + ')'.repeat(600000) + '/');",
 	} {
 		for _, l := range stackLimits {
 			t.Run(l.name+" "+body, func(t *testing.T) {
@@ -165,6 +168,8 @@ func TestMacroDeepSourceNoCrash(t *testing.T) {
 		"function m(data) { data.j = " + strings.Repeat("[", 300000) + strings.Repeat("]", 300000) + "; return data; }",
 		"function m(data) { data.j = " + strings.Repeat("!", 3000000) + "1; return data; }",
 		"function m(data) { data.j = /" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
+		"function m(data) { data.j = /[0-[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
+		"function m(data) { data.j = /[!--[]" + strings.Repeat("(", 600000) + "a" + strings.Repeat(")", 600000) + "/; return data; }",
 	} {
 		for _, lang := range []string{"js", "javascript"} {
 			for _, sandbox := range []bool{false, true} {
@@ -199,6 +204,9 @@ func TestMacroDeepSourceValid(t *testing.T) {
 		{"eval", "data.j = eval('('.repeat(" + fmt.Sprint(d) + ") + '1' + ')'.repeat(" + fmt.Sprint(d) + "));", "1"},
 		{"Function", "data.j = Function('return ' + '['.repeat(" + fmt.Sprint(d) + ") + ']'.repeat(" + fmt.Sprint(d) + "))().length;", "1"},
 		{"strings and comments", "/* " + strings.Repeat("(", 200000) + " */ data.j = '" + strings.Repeat("[", 200000) + "'.length;", "200000"},
+		// PR #997 round 6: a class JavaScript ends at its first ].
+		{"class [0-[]", "var r = new RegExp('[0-[]' + '('.repeat(300) + 'b' + ')'.repeat(300)); data.j = r.test('0b') + '|' + r.test('[b') + '|' + /[0-[]x/.test('Ax') + '|' + /[0-[](((b)))/.test('-b');", "true|true|true|false"},
+		{"class [!--[] regexp2", "var r = new RegExp('(?=a)\\\\1(a)[!--[]' + '('.repeat(5) + 'b' + ')'.repeat(5)); data.j = r.test('ab') + '|' + r.test('a[b');", "false|true"},
 	} {
 		for _, sandbox := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s sandbox %v", tc.name, sandbox), func(t *testing.T) {
@@ -282,6 +290,11 @@ func TestMacroRegexpNestNoCrash(t *testing.T) {
 		deep + "data.j = 'a'.split(new RegExp(p));",
 		deep + "try { new RegExp(p); } catch (e) {} data.j = 'caught';",
 		deep + "data.j = eval('new RegExp(p)');",
+		// PR #997 round 6: JavaScript ends a class at its first ], so
+		// the groups after [0-[] nest goja's own parser.
+		"var p = '[0-[]' + '('.repeat(1000000) + 'b' + ')'.repeat(1000000); data.j = new RegExp(p);",
+		"var p = '[!--[]' + '('.repeat(1000000) + 'b' + ')'.repeat(1000000); data.j = new RegExp(p);",
+		"var p = '(?=a)\\\\1(a)[0-[]' + '('.repeat(1000000) + 'b' + ')'.repeat(1000000); data.j = new RegExp(p);",
 	}, func(t *testing.T, sandbox bool, err error) {
 		if !strings.Contains(err.Error(), "regular expression nested too deeply") || !strings.Contains(err.Error(), "JSRegexpNest") {
 			t.Errorf("error %v, want the limit JSRegexpNest", err)
