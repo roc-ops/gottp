@@ -22,9 +22,9 @@ import (
 // regexp literal after one is seen, and so is the nesting after one.
 //
 // A block whose own text nests too deeply fails the compile; one whose
-// top-level code fails is refused as it is registered, and its macro
-// skipped (TestJSRegisterTopLevel checks the error); a failure in the
-// macro's body fails the parse on the limit.
+// top-level code fails is refused as it is registered, and each parse
+// fails with its error, naming the block (PR #997 round 7); a failure in
+// the macro's body fails the parse on the limit.
 func TestMacroTopLevelNoCrash(t *testing.T) {
 	if !stackChild(t) {
 		return
@@ -63,12 +63,9 @@ func TestMacroTopLevelNoCrash(t *testing.T) {
 					t.Fatalf("compile: %.300v", err)
 				}
 				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
-				if tc.top != "" {
-					// The block was refused: m is skipped.
-					if err != nil || strings.Contains(fmt.Sprint(res), "j:") {
-						t.Fatalf("got %.200v, %v; want the block refused", res, err)
-					}
-					return
+				if tc.top != "" && (err == nil || !strings.Contains(err.Error(), `<macro language="js"> block 1`)) {
+					// The block was refused: the parse fails, naming it.
+					t.Fatalf("got %.200v, %.300v; want the block's error", res, err)
 				}
 				if err == nil {
 					t.Fatalf("no error: %.200v", res)
