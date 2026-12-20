@@ -9454,8 +9454,10 @@
      *   right over a rule line of two or more dash runs, each of its
      *   words inside one run and each run holding one of its words or
      *   more: each run is one column;
-     * - its rows are the lines at its indent up to a blank line or a
-     *   shallower line (deeper lines skipped), with no tab, each read by
+     * - its rows are the lines at its indent up to a blank line, a
+     *   shallower line, the next rule line or the header line right
+     *   above it (another table's, #999 review), deeper lines skipped,
+     *   with no tab, each read by
      *   a line of one word per part (simParts' fixed) whose words are
      *   each inside one run, so each part is in one column;
      * - a row is in doubt when its line reads two words side by side in
@@ -9467,7 +9469,13 @@
      *   only where another full row of its group in the block reads that
      *   run as fixed text only too (a column frozen: "IVL" in each row,
      *   or one line per row, "guest" and "Trusted Wifi"). One such row
-     *   alone (a footer, "Total 3") is not in doubt.
+     *   alone (a footer, "Total 3") is not in doubt by the last rule;
+     *   a footer read in a group with a row of an empty cell can be by
+     *   the second, the doubt then naming the footer's line;
+     * - a row is read by each line of its groups that matches it, and is
+     *   not in doubt when one of them reads it with none of these
+     *   faults (a stray line of fixed text built from one row, beside
+     *   the line that reads them all).
      * A header cell of two or more words over one run ("Port State" over
      * "Gi1 up") may be two columns that share a rule, and a row read in
      * its columns is a reading by position: both are left as they were.
@@ -9501,6 +9509,9 @@
             const rows = [];
             for (let j = i + 2; j < lines.length && lines[j].kind !== 'blank'; j++) {
                 const L = lines[j];
+                // (A rule line, or the header line right above one, starts
+                // another table: its rows are its own, #999 review.)
+                if (RULE.test(L.raw) || (lines[j + 1] && RULE.test(lines[j + 1].raw))) break;
                 const own = L.raw.match(/^[ \t]*/)[0];
                 if (/\t/.test(own) || own.length > ind) continue;
                 if (own.length < ind) break;
@@ -9508,10 +9519,18 @@
                 const toks = simLine(L.raw).toks;
                 const at = toks.map(runOf);
                 if (at.some(c => c < 0)) continue;
-                by.get(L).forEach(({ tl, g }) => {
+                // (Each line of its groups that reads it, not only the
+                // lines built from it: a stray line built from a row
+                // leaves the row to the line that reads the others,
+                // fz303.)
+                const reads = [];
+                by.get(L).forEach(({ g }) => g.lines.forEach(tl => {
+                    if (!reads.some(r => r.tl === tl && r.g === g)) reads.push({ tl, g });
+                }));
+                reads.forEach(({ tl, g }) => {
                     const sp = simParts(tl);
                     if (sp.fixed !== sp.parts.length || sp.parts.length !== toks.length || !simMatch(tl, L.raw)) return;
-                    rows.push({ L, tl, g, at, vars: sp.parts.map(p => p.lit === undefined) });
+                    rows.push({ L, j, tl, g, at, vars: sp.parts.map(p => p.lit === undefined) });
                 });
             }
             // (The runs a full row, one with a word in each run, reads as
@@ -9520,12 +9539,38 @@
                 if (new Set(x.at).size !== runs.length) return [];
                 return runs.map((_, c) => c).filter(c => x.at.every((d, k) => d !== c || !x.vars[k]));
             };
-            const frozen = x => fixedRuns(x).some(c => rows.some(y => y.L !== x.L && y.g === x.g && fixedRuns(y).includes(c)));
+            // (Per group and run: the lines that read a value in it, and
+            // the rows of full rows that read it as fixed text only; so
+            // each check is a look-up, not a scan of the rows.)
+            const gid = new Map();
+            const key = (g, c) => {
+                if (!gid.has(g)) gid.set(g, gid.size);
+                return gid.get(g) + ':' + c;
+            };
+            const capt = new Map(), frz = new Map();
+            const add = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
+            rows.forEach(x => {
+                x.fixed = fixedRuns(x);
+                x.at.forEach((c, k) => { if (x.vars[k]) add(capt, key(x.g, c), x.tl); });
+                x.fixed.forEach(c => add(frz, key(x.g, c), x.L));
+            });
+            const capturedElsewhere = (x, c) => {
+                const set = capt.get(key(x.g, c));
+                return !!set && (set.size > 1 || !set.has(x.tl));
+            };
+            // (A row's line is in doubt for its group only when no line of
+            // the group reads it apart from these: another line of the
+            // group that reads it with no fault reads the row, fz303.)
+            const faulty = new Map();
             rows.forEach(x => {
                 const split = x.at.some((c, k) => k > 0 && c === x.at[k - 1] && heads[c] === 1 && x.vars[k] && x.vars[k - 1]);
-                const fixedOff = x.at.some((c, k) => !x.vars[k] && rows.some(y => y.g === x.g && y.tl !== x.tl && y.at.some((d, m) => d === c && y.vars[m])));
-                if (split || fixedOff || frozen(x)) ctx.doubts.push({ L: x.L, g: x.g });
+                const fixedOff = x.at.some((c, k) => !x.vars[k] && capturedElsewhere(x, c));
+                const frozen = x.fixed.some(c => frz.get(key(x.g, c)).size > 1);
+                const k = key(x.g, x.j);
+                if (!faulty.has(k)) faulty.set(k, { x, all: true });
+                if (!(split || fixedOff || frozen)) faulty.get(k).all = false;
             });
+            faulty.forEach(({ x, all }) => { if (all) ctx.doubts.push({ L: x.L, g: x.g }); });
         }));
     }
 

@@ -190,3 +190,51 @@ test('#770 5: a header cell of two words over one dash run, two values under it,
     const { r, fail } = await check(bridge, samples);
     assert.equal(r.gate1.passed, true, fail);
 }));
+
+// #999 review M1: a second table right under the first, with no blank
+// line between (or a title or a footer between), has its own header and
+// rule: its rows are never measured against the first table's runs.
+const SECOND = ['Vlan Name  State', '---- ----- ------', '10   users active', '20   voice active'];
+const stacked = {
+    'no line between': ['Description                    Status', '-----------------------------  ------', 'uplink                         up', 'spare                          down', ...SECOND],
+    'a title between': ['Interface                  Status', '-------------------------  ------', 'GigabitEthernet1/0/1       up', 'GigabitEthernet1/0/2       down', 'VLANs:', ...SECOND],
+    'a footer between': ['Interface                  Status', '-------------------------  ------', 'GigabitEthernet1/0/1       up', 'GigabitEthernet1/0/2       down', 'Total: 2', ...SECOND],
+    'other widths': ['Port          Status', '------------  ------', 'Gi1/1         up', 'Gi1/2         down', 'Gi1/3         up', 'Vlan Name     State', '---- -------  -----', '10   users    active', '20   voice    active', '30   lab      suspend'],
+};
+for (const [form, ls] of Object.entries(stacked)) {
+    test(`#770 5: two tables stacked, ${form}, each read in its own columns, pass`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([lines(...ls)]));
+        assert.equal(r.gate1.passed, true, fail);
+        const recs = records(r.samples[0].output);
+        assert.ok(recs.some(x => Object.values(x).includes('users') && Object.values(x).includes(10)), fail);
+    }));
+}
+
+// #999 review M2: a stray line built from one row reads it as fixed text,
+// but another line of its group reads that row in its columns and so
+// reads it right; the row is not in doubt.
+test('#770 5: a row another line of its group reads in its columns is not in doubt', withEngine(async (t, bridge) => {
+    for (const child of ['\t', '  ']) {
+        const ls = ['Mode     Id     Peer  Zone', '-------- ------ ----- -------',
+            '2771     camera users edge', child + 'desc: dmz',
+            '2853     backup guest dmz', child + 'Members: edge',
+            '138      dmz    mgmt  lab', child + 'desc: NONE',
+            '1335     backup mgmt  backup', child + 'Port Members: 1/1,2/5',
+            '2604     edge   guest backup', child + 'Port Members: dmz'];
+        const { r, fail } = await check(bridge, named([lines(...ls)]));
+        assert.equal(r.gate1.passed, true, fail);
+        const recs = records(r.samples[0].output);
+        assert.ok(recs.some(x => Object.values(x).includes(2771) && Object.values(x).includes('camera')), fail);
+    }
+}));
+
+// #999 review S4: a row with an empty cell read into the group of a
+// "Total: 3" footer: gate 1 fails, and the doubt can land on the footer's
+// line (the line read as fixed text where another line captures), not
+// the row's.
+test('#770 5: a row with an empty cell beside a footer fails gate 1', withEngine(async (t, bridge) => {
+    const samples = named([lines('switch# show table', 'Port       Name', '---------  --------------', 'Gi1/1      uplink', 'Gi1/2      lab', 'Gi1/3', 'Total: 3')]);
+    const { r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+}));
