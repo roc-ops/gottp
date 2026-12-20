@@ -250,6 +250,74 @@ Slot 2
     assert.ok(!/FIA|\*\*/.test(group(tpl, 'slot')), tpl);
 });
 
+// Look-alike: a closing footer led by the start's word ("Slot summary: 1
+// failed") isn't the next section: it heads no deeper lines. A run past
+// the blank line that ends at it is a footer's, so the old reading stays
+// (review of #1006).
+test('a footer line led by the start\'s word doesn\'t end a run: the indented line above it stays out (guard, #769)', () => {
+    const one = `Slot 1
+  Status: ok
+  Temp: 41
+Slot 2
+  Status: failed
+  Temp: 55
+
+  Total slots: 2
+Slot summary: 1 failed
+`;
+    const two = `Slot 1
+  Status: ok
+  Temp: 40
+Slot 2
+  Status: ok
+  Temp: 44
+Slot 3
+  Status: ok
+  Temp: 47
+
+  Total slots: 3
+Slot summary: 0 failed
+`;
+    for (const samples of [[one], [one, two]]) {
+        const tpl = gc.heuristicTemplate(list(samples));
+        assert.ok(!/Total/.test(group(tpl, 'slot')), tpl);
+    }
+    const ifs = `Interface Gi0/1
+  Status: up
+  MTU: 1500
+Interface Gi0/2
+  Status: down
+  MTU: 9000
+
+  Errors in last hour: 0
+Interface totals: 2 up 0 down
+`;
+    const tpl = gc.heuristicTemplate(list([ifs]));
+    assert.ok(!/Errors/.test(group(tpl, 'interface')), tpl);
+});
+
+// Look-alike: a summary block led by the start's word, with deeper lines
+// of its own ("Slot summary:" over "  failed: 1"), heads deeper lines like
+// a section but isn't laid out as one: its first line isn't the sections'
+// first line. A run ending at it is a footer's, and no section of that
+// start goes on (the indented "Total slots" stays out of slot 2).
+test('a summary block led by the start\'s word, laid out unlike the sections, ends no run (guard, #769)', () => {
+    const s = `Slot 1
+  Status: ok
+
+  Temp: 41
+Slot 2
+  Status: failed
+  Temp: 55
+
+  Total slots: 2
+Slot summary:
+  failed: 1
+`;
+    const tpl = gc.heuristicTemplate(list([s]));
+    assert.ok(!/Total/.test(group(tpl, 'slot')), tpl);
+});
+
 // ------------------------------------------------------------- known limits
 
 // A lone section (or the last one) past a blank line: its lines and a
@@ -265,3 +333,31 @@ test('a lone section\'s lines past a blank line are its own (#769)', { todo: 'kn
     const tpl = gc.heuristicTemplate(list([s]));
     assert.ok(/Temp/.test(group(tpl, 'slot')), tpl);
 });
+
+// An indented footer in a new input that repeats a label of the lines
+// past a blank line (the samples had none): by position it is the last
+// section's line, so it lands in the last record. Nothing in the samples
+// tells them apart (review of #1006, finding B). Twin: "deeper lines past
+// a blank line after the last section: no section of that start goes on"
+// (the same footer in a sample keeps the old reading).
+test('an unseen indented footer repeating a label past the blank stays out of the last record (#769)', { todo: 'known limit: positions alone can\'t tell an unseen footer from the last section\'s lines' }, withEngine(async (t, bridge) => {
+    const s = `Unit 1
+  Temp: 131
+
+  Voltage: 132
+Unit 2
+  Temp: 134
+`;
+    const tpl = gc.heuristicTemplate(list([s]));
+    const unseen = `Unit 1
+  Temp: 142
+
+Unit 2
+  Temp: 145
+
+  Voltage: 148
+`;
+    const r = await gc.checkCandidate(bridge, { samples: list([unseen]) }, tpl, { generator: 'heuristic' });
+    const u2 = records(r.samples[0].output).find(x => x.rec.unit === 2);
+    assert.ok(u2 && !('voltage' in u2.rec), JSON.stringify(r.samples[0].output));
+}));
