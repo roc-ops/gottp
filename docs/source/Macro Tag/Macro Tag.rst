@@ -511,7 +511,9 @@ records can take many times ``Timeout``; ``ParseSteps``, ``ParseTimeout`` and
 the context bound the whole parse. With ``Sandbox``, ``MaxDepth`` turned off or
 set above 3,000 is 3,000, the Sandbox's own limit: a recursion past it fails
 with ``RecursionError`` (naming the Sandbox's limit, and matching
-``gottp.ErrSandbox``) before Go's stack would end the process. goja's way back
+``gottp.ErrSandbox``) before Go's stack would end the process (a recursive
+walk inside goja or go.starlark.net still can, for now: see the warning
+below). goja's way back
 out of a recursion through a built-in (a ``toString`` that calls ``String`` on
 itself, a ``sort`` comparator) takes time that grows with the square of the
 depth, about 0.25 s at 3,000 and 2.5 s at 10,000, so the limit is no higher. With
@@ -551,6 +553,34 @@ go.starlark.net nor goja counts what a macro allocates, so run templates from
 an untrusted source in a process with an OS memory limit (a cgroup,
 ``ulimit -v``, or ``GOMEMLIMIT`` with a watchdog that stops the process). A JavaScript block's top-level code that runs for 2 s when the
 template's runtime registers it is skipped, as a block that fails to load.
+
+.. warning::
+
+   **Known limits of v0.5.6: the Sandbox does not yet protect the host
+   against these** (`#1001 <https://github.com/roc-ops/gottp/issues/1001>`_, planned for v0.6.0).
+   goja and go.starlark.net walk these values recursively on Go's stack, so
+   each can end the host process with a fatal Go stack overflow, with
+   ``Sandbox`` on, at its default limits except as noted, as well as without it:
+
+   * a JavaScript prototype chain a few million objects long (``Object.create``,
+     ``Object.setPrototypeOf``, ``__proto__``, ``class extends``, ``new``),
+     when a property it doesn't have is set or read, or an object at its end is
+     converted to a string (5 million and a property set ended a process with
+     Go's 1 GB stack);
+   * a JavaScript Proxy of a Proxy … millions deep, or a chain that mixes
+     Proxies and prototypes (with Go's 1 GB stack, a Proxy-only chain deep
+     enough to overflow it takes longer to build than the default 2 s
+     ``Timeout``, so it needs a longer ``Timeout`` or a smaller stack; a mixed
+     chain is cheaper to build);
+   * a Starlark tuple nested about 1.5 million deep (``a = (a,)`` in a loop,
+     well within the default ``MaxSteps``) used as a dict key, put in a set, or
+     given to ``str()``.
+
+   And Starlark ``str()`` or ``repr()`` of a list or dict nested deeply runs to
+   its end without checking ``Timeout``, in time that grows with the square of
+   the depth (200,000 deep took 26 s with the default 2 s ``Timeout``). Until
+   then, run templates from an untrusted source in a process whose loss the
+   host can survive (a worker process), as well as with ``Sandbox``.
 
 Macro Errors
 ------------
