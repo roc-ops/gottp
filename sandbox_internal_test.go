@@ -822,6 +822,46 @@ var hostAccessLinknames = map[string]string{
 	"internal/macro/jsbuiltins.go //go:linkname gojaCreateDataPropertyOrThrow github.com/dop251/goja.createDataPropertyOrThrow": "goja's own CreateDataPropertyOrThrow on a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own Proxy traps, under the same guards",
 }
 
+// linknameModules are the module versions the hostAccessLinknames
+// targets were reviewed against: a linkname reaches a function by name
+// with no check of its signature, so a module update that changes one
+// breaks memory safety silently, at run time (PR #997 round 7).
+var linknameModules = map[string]string{
+	"github.com/dop251/goja": "v0.0.0-20251103141225-af2ceb9156d7",
+}
+
+// TestLinknameModuleVersions: go.mod requires each module a reviewed
+// //go:linkname targets at the version it was reviewed against, and
+// every such module is listed.
+func TestLinknameModuleVersions(t *testing.T) {
+	mod, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	required := map[string]string{}
+	for _, line := range strings.Split(string(mod), "\n") {
+		f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
+		if len(f) >= 2 && strings.HasPrefix(f[1], "v") {
+			required[f[0]] = f[1]
+		}
+	}
+	for key := range hostAccessLinknames {
+		// key is "file //go:linkname local target"; the target's package
+		// path ends at the first "." after its last "/".
+		target := strings.Fields(key)[3]
+		slash := strings.LastIndex(target, "/")
+		target = target[:slash+strings.Index(target[slash:], ".")]
+		if _, ok := linknameModules[target]; !ok {
+			t.Errorf("%s targets module %s, which linknameModules doesn't list: add it at the version its linknames were reviewed against", key, target)
+		}
+	}
+	for module, reviewed := range linknameModules {
+		if got := required[module]; got != reviewed {
+			t.Errorf("go.mod requires %s %s, but its //go:linkname targets (hostAccessLinknames, in internal/macro/jsbuiltins.go) were reviewed against %s: re-check each linkname's signature, and what the target does, against the new version (and jsTypes, which reads goja's types by reflection), then update linknameModules", module, got, reviewed)
+		}
+	}
+}
+
 // hostAccessUnlisted is found, the places hostAccessInSource found in
 // the file at path, less the directives hostAccessLinknames lists for
 // that file, each of which it marks in listed.
