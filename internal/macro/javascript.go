@@ -70,7 +70,12 @@ const jsBlockTimeout = 2 * time.Second
 // validateJS runs blocks' sources, in order, in a new VM, with the
 // load-time _ttp_ (jsLoadTimeTTP) that their top-level code sees when a
 // macro call runs them, and returns the first error.
-func validateJS(sources ...string) error {
+func validateJS(sources ...string) (err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			err = enginePanic(x)
+		}
+	}()
 	vm := goja.New()
 	vm.SetMaxCallStackSize(DefaultMaxDepth)
 	timer := time.AfterFunc(jsBlockTimeout, func() {
@@ -98,6 +103,29 @@ func validateJS(sources ...string) error {
 		}
 	}
 	return nil
+}
+
+// enginePanic is the error of x, a Go panic that came out of goja where
+// gottp runs JavaScript (a macro call and a block's validation, which
+// recover it): a value goja panics with, not a JavaScript exception a
+// script can catch. goja panics so when it compiles a
+// pattern its Go regexp took again with regexp2, for a match from past
+// 0 or of a string that isn't ASCII, and regexp2 rejects it ([!-[a]):
+// the panic ended the host process, with or without the Sandbox
+// (PR #997 round 8 M1). The panic's error, if it is one, is wrapped.
+//
+// The VM isn't used again: each call and each validation makes its own,
+// and its guard (release) and the call's memory checks (stops.done) and
+// timers are deferred, so they end as on a return. The state goja shares
+// between VMs is its built-ins' templates, which a script can't change.
+// runtime.Goexit isn't a panic recover sees, and a fatal error (Go's
+// stack exhausted, memory) isn't recoverable: the depth limits keep the
+// stack from that.
+func enginePanic(x any) error {
+	if e, ok := x.(error); ok {
+		return fmt.Errorf("goja, the JavaScript engine, panicked: %w", e)
+	}
+	return fmt.Errorf("goja, the JavaScript engine, panicked: %v", x)
 }
 
 // ExecuteMacro executes a JavaScript macro function
@@ -157,6 +185,12 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	if len(sources) == 0 {
 		return nil, nil, notFound(name)
 	}
+	defer func() {
+		if x := recover(); x != nil {
+			result, arg = nil, nil
+			err = fmt.Errorf("failed to call macro function %s: %w", name, enginePanic(x))
+		}
+	}()
 
 	// A new VM for each call: nothing is shared between calls or parses.
 	vm := goja.New()
