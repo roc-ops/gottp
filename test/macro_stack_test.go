@@ -188,7 +188,7 @@ func TestMacroDeepSourceValid(t *testing.T) {
 		want       interface{}
 	}{
 		{"parens", "data.j = " + strings.Repeat("(", d) + "1" + strings.Repeat(")", d) + ";", "1"},
-		{"arrays", "data.j = JSON.stringify(" + strings.Repeat("[", d) + strings.Repeat("]", d) + ").length;", fmt.Sprint(2 * d)},
+		{"arrays", "var x = " + strings.Repeat("[", d) + strings.Repeat("]", d) + ", n = 0; while (x.length) { x = x[0]; n++; } data.j = n;", fmt.Sprint(d - 1)},
 		{"functions", "data.j = typeof " + strings.Repeat("function () { return ", d) + "1" + strings.Repeat("; }", d) + ";", "function"},
 		{"eval", "data.j = eval('('.repeat(" + fmt.Sprint(d) + ") + '1' + ')'.repeat(" + fmt.Sprint(d) + "));", "1"},
 		{"Function", "data.j = Function('return ' + '['.repeat(" + fmt.Sprint(d) + ") + ']'.repeat(" + fmt.Sprint(d) + "))().length;", "1"},
@@ -203,6 +203,185 @@ func TestMacroDeepSourceValid(t *testing.T) {
 				}
 				if got := fmt.Sprint(res); !strings.Contains(got, "j:"+fmt.Sprint(tc.want)) {
 					t.Errorf("got %.300s, want j %v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// stackRepro runs each body, as a group macro, with each of stackLimits,
+// and checks its error with check.
+func stackRepro(t *testing.T, bodies []string, check func(t *testing.T, sandbox bool, err error)) {
+	t.Helper()
+	for _, body := range bodies {
+		for _, l := range stackLimits {
+			name := body
+			if len(name) > 120 {
+				name = name[:120]
+			}
+			t.Run(l.name+" "+name, func(t *testing.T) {
+				ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+				start := time.Now()
+				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
+				if err == nil {
+					t.Fatalf("no error: %.200v", res)
+				}
+				check(t, l.sandbox, err)
+				if d := time.Since(start); d > 10*time.Second {
+					t.Errorf("took %v", d)
+				}
+			})
+		}
+	}
+}
+
+// TestMacroRegexpNestNoCrash (#975, PR #997 round 1): a pattern nested
+// past JSRegexpNest (250,000 groups), compiled as the macro runs, fails
+// the macro on gottp's limit, by each way a script compiles one:
+// goja's compile overflowed Go's stack.
+func TestMacroRegexpNestNoCrash(t *testing.T) {
+	if !stackChild(t) {
+		return
+	}
+	const deep = "var p = '('.repeat(300000) + 'a' + ')'.repeat(300000); "
+	stackRepro(t, []string{
+		deep + "data.j = new RegExp(p);",
+		deep + "data.j = RegExp(p, 'g');",
+		deep + "data.j = new RegExp({ toString: function () { return p; } });",
+		deep + "data.j = new RegExp({ [Symbol.match]: true, source: p, flags: 'i' });",
+		deep + "data.j = Reflect.construct(RegExp, [p]);",
+		deep + "class R extends RegExp {} data.j = new R(p);",
+		deep + "data.j = /a/.constructor(p);",
+		deep + "data.j = Object.getPrototypeOf(/a/).constructor(p);",
+		deep + "data.j = /a/.compile(p);",
+		deep + "data.j = /a/.compile({ toString: function () { return p; } });",
+		deep + "data.j = 'a'.match(p);",
+		deep + "data.j = 'a'.match({ toString: function () { return p; } });",
+		deep + "data.j = 'a'.search(p);",
+		deep + "data.j = [...'a'.matchAll(p)];",
+		deep + "data.j = [...'a'.matchAll({ toString: function () { return p; } })];",
+		deep + "data.j = RegExp.prototype[Symbol.split].call({ constructor: { [Symbol.species]: RegExp }, flags: '', toString: function () { return p; } }, 'a');",
+		deep + "data.j = 'a'.replace(new RegExp(p), 'b');",
+		deep + "data.j = 'a'.replaceAll(new RegExp(p, 'g'), 'b');",
+		deep + "data.j = 'a'.split(new RegExp(p));",
+		deep + "try { new RegExp(p); } catch (e) {} data.j = 'caught';",
+		deep + "data.j = eval('new RegExp(p)');",
+	}, func(t *testing.T, sandbox bool, err error) {
+		if !strings.Contains(err.Error(), "regular expression nested too deeply") || !strings.Contains(err.Error(), "JSRegexpNest") {
+			t.Errorf("error %v, want the limit JSRegexpNest", err)
+		}
+		if !errors.Is(err, gottp.ErrMacroLimit) {
+			t.Errorf("error %v isn't ErrMacroLimit", err)
+		}
+	})
+}
+
+// TestMacroFlatNestNoCrash (#970, PR #997 round 1): flat(Infinity) of
+// an array that holds itself, or of arrays nested past JSJoinNest
+// (1,000), fails the macro on Python's RecursionError, as a join does,
+// with the Sandbox and without: goja's flat recursed in Go until the
+// process ended, and the Sandbox's ran until its timeout.
+func TestMacroFlatNestNoCrash(t *testing.T) {
+	if !stackChild(t) {
+		return
+	}
+	stackRepro(t, []string{
+		"var a = [1]; a.push(a); data.j = a.flat(Infinity);",
+		"var a = [1]; a.push(a); data.j = a.flat(1e9);",
+		"var a = [1]; a.push(a); data.j = a.flat('Infinity');",
+		"var a = [1]; a.push(a); data.j = a.flat({ valueOf: function () { return Infinity; } });",
+		"var a = [1]; var b = [a]; a.push(b); data.j = b.flat(Infinity);",
+		"var a = [1]; a.push(new Proxy(a, {})); data.j = a.flat(Infinity);",
+		"var a = [1]; a.push(a); try { a.flat(Infinity); } catch (e) {} data.j = 'caught';",
+		"var c = [1]; for (var k = 0; k < 10000; k++) c = [1, c]; data.j = c.flat(Infinity);",
+	}, func(t *testing.T, sandbox bool, err error) {
+		if !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded") || !strings.Contains(err.Error(), "arrays flattened 1000 deep") {
+			t.Errorf("error %v, want the limit of arrays flattened", err)
+		}
+		if sandbox && (!errors.Is(err, gottp.ErrMacroLimit) || !errors.Is(err, gottp.ErrSandbox)) {
+			t.Errorf("error %v isn't ErrMacroLimit and ErrSandbox", err)
+		}
+	})
+}
+
+// TestMacroJSONNestNoCrash (PR #997 round 1): JSON.parse of a text
+// nested past 1,048,576 levels fails the macro; goja's parse recursed
+// past Go's stack. With the memory checks (the Sandbox, ParseAlloc)
+// their budget can fail it first.
+func TestMacroJSONNestNoCrash(t *testing.T) {
+	if !stackChild(t) {
+		return
+	}
+	stackRepro(t, []string{
+		"data.j = JSON.parse('['.repeat(3000000));",
+		"data.j = JSON.parse('['.repeat(3000000) + ']'.repeat(3000000));",
+		"data.j = JSON.parse({ toString: function () { return '{\"a\":'.repeat(1100000); } });",
+	}, func(t *testing.T, sandbox bool, err error) {
+		if !strings.Contains(err.Error(), "JSON text nested 1048576 deep") && !strings.Contains(err.Error(), "nested deeper than its stack can go") && !strings.Contains(err.Error(), "MacroLimits.ParseAlloc") {
+			t.Errorf("error %v, want the limit of JSON text nested", err)
+		}
+	})
+}
+
+// TestMacroStringifyNest (PR #997 round 1): with the memory checks,
+// JSON.stringify of values nested past JSJoinNest fails on Python's
+// RecursionError; 999 deep it runs.
+func TestMacroStringifyNest(t *testing.T) {
+	for _, l := range stackLimits {
+		if l.name == "defaults" || l.name == "every limit off" {
+			continue
+		}
+		for _, tc := range []struct {
+			body string
+			ok   bool
+		}{
+			{"var o = {}; for (var k = 0; k < 2000; k++) o = { a: o }; data.j = JSON.stringify(o).length;", false},
+			{"var o = []; for (var k = 0; k < 2000; k++) o = [o]; data.j = JSON.stringify(o, ['a']).length;", false},
+			{"var o = {}; for (var k = 0; k < 998; k++) o = { a: o }; data.j = JSON.stringify(o).length;", true},
+		} {
+			t.Run(l.name+" "+tc.body[:60], func(t *testing.T) {
+				ct := compileT(t, jsMacro(tc.body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: l.sandbox})
+				_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, l.opts)
+				if tc.ok {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				// A replacer's walk can reach MaxDepth's limit first.
+				if err == nil || !strings.Contains(err.Error(), "RecursionError: maximum recursion depth exceeded") {
+					t.Errorf("error %v, want the limit of values stringified", err)
+				}
+			})
+		}
+	}
+}
+
+// TestMacroNestValid (PR #997 round 1): patterns, flat and JSON nested
+// within the limits run as before, with the Sandbox and without.
+func TestMacroNestValid(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       interface{}
+	}{
+		{"regexp", "data.j = String(new RegExp('('.repeat(500) + 'a' + ')'.repeat(500)).test('a'));", "true"},
+		{"match", "data.j = 'xay'.match({ toString: function () { return '(a)'; } })[1] + 'xay'.search('a');", "a1"},
+		{"matchAll", "data.j = [...'aXa'.matchAll('a')].length;", "2"},
+		{"compile", "var r = /x/; r.compile('b+', 'g'); data.j = r.source + r.flags;", "b+g"},
+		{"flat", "var a = [1]; for (var k = 0; k < 999; k++) a = [a]; data.j = a.flat(Infinity).join() + [[1, [2, [3]]]].flat(Infinity).join();", "11,2,3"},
+		{"flat depth", "data.j = JSON.stringify([[[[1]]]].flat(2)) + JSON.stringify([[[1]]].flat('1')) + JSON.stringify([[1]].flat(undefined));", "[[1]][[1]][[1]]"},
+		{"JSON", "data.j = JSON.parse('['.repeat(5000) + ']'.repeat(5000)).length;", "1"},
+	} {
+		for _, sandbox := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s sandbox %v", tc.name, sandbox), func(t *testing.T) {
+				ct := compileT(t, jsMacro(tc.body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", &gottp.CompileOptions{Sandbox: sandbox})
+				res, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := fmt.Sprint(res)
+				if !strings.Contains(got, "j:"+fmt.Sprint(tc.want)+" ") && !strings.Contains(got, "j:"+fmt.Sprint(tc.want)+"]") {
+					t.Errorf("got %v, want j %v", got, tc.want)
 				}
 			})
 		}

@@ -529,7 +529,16 @@ brackets deep fails with an error naming gottp's limit (``JSSourceNest``,
 matching ``gottp.ErrMacroLimit``), the block at the compile, with or
 without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
 goja's parser overflowed Go's stack at about 480,000. A source shorter than
-100,000 bytes is not scanned for it. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
+100,000 bytes is not scanned for it. With or without ``Sandbox``, ``flat`` of
+an array that holds itself, or of arrays nested more than 1,000 deep, fails
+the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
+pattern with more than 250,000 nested groups given to ``new RegExp``,
+``RegExp``, ``compile``, ``match``, ``matchAll`` or ``search`` fails it with
+an error naming ``JSRegexpNest``; and ``JSON.parse`` of a text nested more
+than 1,048,576 deep fails it with ``RecursionError``: goja overflowed Go's
+stack on each. With the memory checks (``Sandbox`` or ``ParseAlloc``),
+``JSON.stringify`` of a value nested more than 1,000 deep fails with
+``RecursionError`` (``values stringified 1000 deep``) too. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
 steps, so a recursion can go a little past ``MaxDepth``, and a call inside
 one long built-in (sorting a huge list) stops only when the built-in returns;
 a JavaScript call inside one long native function (a regular expression on a

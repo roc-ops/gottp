@@ -37,19 +37,26 @@ type jsGuard struct {
 	trusted bool
 	depth   int   // the joins running, one inside another
 	pending error // the limit hit
+	// regexp is set once the VM's RegExp is guarded (ensureRegExp):
+	// reCtor is its constructor, reCall and reNew goja's functions.
+	regexp bool
+	reCtor *goja.Object
+	reCall func(goja.FunctionCall) goja.Value
+	reNew  func([]goja.Value, *goja.Object) *goja.Object
+	opts   [1]parser.Option // the VM's parser options: its hook
 }
 
-// newJSGuard sets up g on vm; stops are the call's memory checks, nil
-// when it has none (and then the joins are guarded here).
-func newJSGuard(vm *goja.Runtime, stops *jsStops, sandbox bool) (*jsGuard, error) {
-	g := &jsGuard{vm: vm, stops: stops, sandbox: sandbox}
-	vm.SetParserOptions(jsParseHook(g.checkSource))
-	if stops == nil {
-		if err := g.guardJoins(); err != nil {
-			return nil, err
-		}
-	}
-	return g, nil
+// newJSGuard sets up g on vm, before anything else runs in it: the
+// built-ins goja makes from here on are guarded (jsbuiltins.go). The
+// call releases it as it ends. Its joins are guarded (guardJoins) when
+// the call has no memory checks; with them, it is given their stops.
+func newJSGuard(vm *goja.Runtime, sandbox bool) *jsGuard {
+	g := &jsGuard{vm: vm, sandbox: sandbox}
+	// One closure, and the options' slice in g: what a call adds.
+	g.opts[0] = hookGuard(parser.WithDisableSourceMaps, g)
+	vm.SetParserOptions(g.opts[:]...)
+	g.register()
+	return g
 }
 
 // err is the limit the call hit; nil for a nil g.
@@ -62,6 +69,9 @@ func (g *jsGuard) err() error {
 
 // run runs a registered source, checked as it was registered.
 func (g *jsGuard) run(source string) (goja.Value, error) {
+	if !g.regexp && maybeRegexp(source, true) {
+		g.ensureRegExp()
+	}
 	g.trusted = true
 	defer func() { g.trusted = false }()
 	return g.vm.RunString(source)
@@ -85,6 +95,11 @@ func (g *jsGuard) checkSource(src string) {
 	}
 	if at := jsSourceNest(src); at >= 0 {
 		g.fail(sourceNestError(at))
+	}
+	// A regular expression literal's constructor is RegExp: guarded
+	// before the script can reach it.
+	if !g.regexp && maybeRegexp(src, false) {
+		g.ensureRegExp()
 	}
 }
 
@@ -116,6 +131,11 @@ func checkSources(sources ...string) error {
 // (jsNativeFuncLayout), it puts wrappers with their names and lengths in
 // their place.
 func (g *jsGuard) guardJoins() error {
+	// goja's templates of join and toLocaleString are patched: each is
+	// guarded as goja makes it, if a script reads it (jsBuiltinsPatched).
+	if jsBuiltins.patched {
+		return nil
+	}
 	// An array's prototype: the Array constructor, which goja makes when
 	// it is first read, needn't be made.
 	proto := g.vm.NewArray().Prototype()
@@ -135,14 +155,7 @@ func (g *jsGuard) guardJoins() error {
 		if !ok {
 			continue
 		}
-		guarded := func(call goja.FunctionCall) goja.Value {
-			if g.depth >= JSJoinNest {
-				g.fail(nestError(JSJoinNest, g.sandbox))
-			}
-			g.depth++
-			defer func() { g.depth-- }()
-			return orig(call)
-		}
+		guarded := g.guardJoin(orig)
 		// goja's own function object, with its Go function swapped: the
 		// same object, name, length and attributes, and no allocation
 		// but the closure, so a call without the Sandbox costs what it
@@ -167,6 +180,23 @@ func (g *jsGuard) guardJoins() error {
 	return nil
 }
 
+// guardJoin is join's or toLocaleString's guard: it counts the arrays
+// joined inside each other, and fails the call past JSJoinNest. With the
+// memory checks (stops), their own join counts them instead.
+func (g *jsGuard) guardJoin(orig func(goja.FunctionCall) goja.Value) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		if g.stops != nil {
+			return orig(call)
+		}
+		if g.depth >= JSJoinNest {
+			g.fail(nestError(JSJoinNest, g.sandbox))
+		}
+		g.depth++
+		defer func() { g.depth-- }()
+		return orig(call)
+	}
+}
+
 // nativeFuncLayout is where goja keeps a native function object's Go
 // function: the goja.Object field of its implementation (self), the
 // implementation's type and the function's field in it.
@@ -174,6 +204,7 @@ type nativeFuncLayout struct {
 	self  int
 	impl  reflect.Type
 	f     []int
+	ctor  []int // its construct function, nil where it has none
 	found bool
 }
 
@@ -188,6 +219,19 @@ func (l nativeFuncLayout) funcOf(fn *goja.Object) (reflect.Value, bool) {
 		return reflect.Value{}, false
 	}
 	f := impl.Elem().FieldByIndex(l.f)
+	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem(), true
+}
+
+// constructOf is fn's Go construct function, settable, as funcOf.
+func (l nativeFuncLayout) constructOf(fn *goja.Object) (reflect.Value, bool) {
+	if !l.found || l.ctor == nil {
+		return reflect.Value{}, false
+	}
+	impl := reflect.ValueOf(fn).Elem().Field(l.self).Elem()
+	if !impl.IsValid() || impl.Type() != l.impl || impl.IsNil() {
+		return reflect.Value{}, false
+	}
+	f := impl.Elem().FieldByIndex(l.ctor)
 	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem(), true
 }
 
@@ -219,6 +263,9 @@ var jsNativeFuncLayout = sync.OnceValue(func() (l nativeFuncLayout) {
 		return
 	}
 	try := nativeFuncLayout{self: f.Index[0], impl: impl.Type(), f: ff.Index, found: true}
+	if cf, ok := impl.Type().Elem().FieldByName("construct"); ok && cf.Type == reflect.TypeOf((func([]goja.Value, *goja.Object) *goja.Object)(nil)) {
+		try.ctor = cf.Index
+	}
 	fv, ok := try.funcOf(join)
 	if !ok {
 		return
@@ -250,6 +297,24 @@ func jsParseHook(check func(src string)) parser.Option {
 			check(src)
 		}
 	})
+}
+
+// hookGuard is jsParseHook(g.checkSource) in one closure.
+func hookGuard[P any](like func(P), g *jsGuard) func(P) {
+	_ = like
+	return func(p P) { g.parseHook(*(*unsafe.Pointer)(unsafe.Pointer(&p))) }
+}
+
+// parseHook hands checkSource the source of the parser whose options
+// are opts (jsParseHook).
+func (g *jsGuard) parseHook(opts unsafe.Pointer) {
+	l := jsParserLayout()
+	if !l.found {
+		return
+	}
+	if src, ok := parserSource(opts, l.off); ok {
+		g.checkSource(src)
+	}
 }
 
 // hookOption is an option of like's type (parser.Option, whose

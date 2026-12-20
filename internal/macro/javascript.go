@@ -80,8 +80,9 @@ func validateJS(sources ...string) error {
 	if err := checkSources(sources...); err != nil {
 		return err
 	}
-	g, err := newJSGuard(vm, nil, false)
-	if err != nil {
+	g := newJSGuard(vm, false)
+	defer g.release()
+	if err := g.guardJoins(); err != nil {
 		return err
 	}
 	if err := vm.Set("_ttp_", jsLoadTimeTTP(vm)); err != nil {
@@ -159,6 +160,12 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 
 	// A new VM for each call: nothing is shared between calls or parses.
 	vm := goja.New()
+	// The guard against recursing on Go's stack (#970, #975), first:
+	// the memory checks' setup reads built-ins it guards. Each source
+	// the call compiles is checked, and without the memory checks its
+	// joins are counted.
+	g := newJSGuard(vm, limits.Sandbox)
+	defer g.release()
 	// stops is the memory checks' (jsMemChecks): hit is a limit their
 	// joins hit, which fails the call even if the script caught it, and
 	// interrupt stops the call through the joins running.
@@ -175,13 +182,11 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	// takes a few calls, and with a MaxDepth under about 10 it overflowed
 	// the stack, a call that failed with no message at all (#952 review
 	// r952o S2).
-	// The guard against recursing on Go's stack (#970, #975): each
-	// source the call compiles is checked, and without the memory checks
-	// its joins are counted.
-	g, err := newJSGuard(vm, stops, limits.Sandbox)
-	if err != nil {
-		stops.done()
-		return nil, nil, err
+	g.stops = stops
+	if stops == nil {
+		if err := g.guardJoins(); err != nil {
+			return nil, nil, err
+		}
 	}
 	if limits.MaxDepth > 0 {
 		vm.SetMaxCallStackSize(int(limits.MaxDepth))

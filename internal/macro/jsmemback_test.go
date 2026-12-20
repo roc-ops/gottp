@@ -177,7 +177,7 @@ func TestJSMemSameResults(t *testing.T) {
 		`(function () { var c = 0; Object.defineProperty(Array.prototype, Symbol.isConcatSpreadable, {get: function () { c++; return false; }, configurable: true}); try { var b = new Array(200000).fill([1, 2]); b[100] = 7; var r = b.flat(); return r.length + ":" + r[200] + ":" + r[201] + ":" + Array.isArray(r[0]) + ":" + c; } finally { delete Array.prototype[Symbol.isConcatSpreadable]; } })()`,
 		`(function () { var b = new Array(200000).fill([1, 2]); b[100] = 7; b[5000] = [[3]]; var r = b.flat(); return r.length + ":" + r[200] + ":" + JSON.stringify(r[10001]) + ":" + Object.getPrototypeOf(r).constructor.name + ":" + Object.getOwnPropertyNames(r).indexOf("constructor"); })()`,
 		`(function () { Array.prototype[Symbol.isConcatSpreadable] = false; try { var o = {length: 70000, 1: "b", [Symbol.isConcatSpreadable]: true}; var r = [].concat(o); return r.length + ":" + r[1]; } finally { delete Array.prototype[Symbol.isConcatSpreadable]; } })()`,
-		`(function () { var v = [1]; for (var d = 0; d < 3000; d++) v = [v, d]; var f = v.flat(Infinity); return f.length + ":" + f.slice(0, 3) + ":" + f[f.length - 1] + ":" + v.flat(2).length; })()`,
+		`(function () { var v = [1]; for (var d = 0; d < 998; d++) v = [v, d]; var f = v.flat(Infinity); return f.length + ":" + f.slice(0, 3) + ":" + f[f.length - 1] + ":" + v.flat(2).length; })()`,
 		`(function () { var a = [1]; var it = a.values(); var e = a.entries(); a.push(2, 3); return JSON.stringify([[...it], [...e]]); })()`,
 		`(function () { var a = []; var it = a[Symbol.iterator](); [1][Symbol.iterator](); [2][Symbol.iterator](); a.push(4, 5); return [...it].join(); })()`,
 		// A locked this or piece keeps its holes: a get trap would fill them.

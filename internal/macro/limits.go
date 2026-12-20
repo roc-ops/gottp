@@ -364,11 +364,15 @@ func (l callLimits) depthError() error {
 
 // nestError is the error of joins inside each other past JSJoinNest:
 // the Sandbox's own with sandbox.
-func nestError(n int, sandbox bool) error {
+func nestError(n int, sandbox bool) error { return nestErrorOf("arrays joined", n, sandbox) }
+
+// nestErrorOf is the error of what (arrays joined, arrays flattened,
+// values stringified, JSON text nested) past n deep.
+func nestErrorOf(what string, n int, sandbox bool) error {
 	if sandbox {
-		return &capError{fmt.Sprintf("%v (the Sandbox's limit: arrays joined %d deep)", ErrRecursion, n)}
+		return &capError{fmt.Sprintf("%v (the Sandbox's limit: %s %d deep)", ErrRecursion, what, n)}
 	}
-	return &limitError{fmt.Sprintf("%v (gottp's limit: arrays joined %d deep)", ErrRecursion, n), ErrRecursion}
+	return &limitError{fmt.Sprintf("%v (gottp's limit: %s %d deep)", ErrRecursion, what, n), ErrRecursion}
 }
 
 // capError is a recursion past one of the Sandbox's own caps

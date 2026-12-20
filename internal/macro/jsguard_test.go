@@ -157,8 +157,9 @@ func TestJSSourceNest(t *testing.T) {
 func joinGuarded(t *testing.T, expr string, sandbox bool) (goja.Value, error) {
 	t.Helper()
 	vm := goja.New()
-	g, err := newJSGuard(vm, nil, sandbox)
-	if err != nil {
+	g := newJSGuard(vm, sandbox)
+	t.Cleanup(g.release)
+	if err := g.guardJoins(); err != nil {
 		t.Fatal(err)
 	}
 	vm.SetMaxCallStackSize(DefaultMaxDepth)
