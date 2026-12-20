@@ -238,3 +238,55 @@ test('#770 5: a row with an empty cell beside a footer fails gate 1', withEngine
     assert.equal(r.gate1.passed, false, fail);
     assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
 }));
+
+// #999 review r999b S2: paged output repeats the header, or a separator
+// rule splits the rows, inside one table. A rule line of the same dash
+// runs (and a header line of the same word spans right above it) keeps
+// the rows going in the same columns: "1087 days, 21:24:36" read as three
+// values under "Uptime" fails gate 1 below either.
+const UPTIME = ['Peer        Uptime               State', '----------  -------------------  -----', '192.0.2.1   12:01:02             up', '192.0.2.2   13:01:02             up'];
+const LATER = ['192.0.2.3   1087 days, 21:24:36  down', '192.0.2.4   87 days, 01:24:36    down'];
+const between = {
+    'the header repeated': UPTIME.slice(0, 2),
+    'a separator rule': UPTIME.slice(1, 2),
+};
+for (const [form, ls] of Object.entries(between)) {
+    test(`#770 5: rows split in one column after ${form} fail gate 1`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([lines(...UPTIME, ...ls, ...LATER)]));
+        assert.equal(r.gate1.passed, false, fail);
+        assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt'), fail);
+    }));
+    test(`#770 5: rows in their columns after ${form} pass`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([lines(...UPTIME, ...ls, '192.0.2.3   11:24:36             down', '192.0.2.4   01:24:36             down')]));
+        assert.equal(r.gate1.passed, true, fail);
+    }));
+}
+
+test('#770 5: a second table of the same rule runs under other header words passes', withEngine(async (t, bridge) => {
+    const ls = ['Vlan  Name      State', '----  --------  ------', '10    users     active', '20    voice     active',
+        'Port  Mode      Speed', '----  --------  ------', 'Gi1   access    1000', 'Gi2   trunk     100'];
+    const { r, fail } = await check(bridge, named([lines(...ls)]));
+    assert.equal(r.gate1.passed, true, fail);
+}));
+
+// #999 review r999b S1: two lines of a group match a row, one reading it
+// in its columns and one not; which the engine takes depends on the
+// lines' order and the rows around. Gate 1 decides on the line the
+// engine's source map says read the row: here the one that keeps "alpha"
+// (the Owner value) as fixed text, so it fails.
+test('#770 5: a row the engine reads with the line off its columns fails gate 1, though another line reads it right', withEngine(async (t, bridge) => {
+    const samples = named([
+        lines('   Count  Mode     Port    Last Seen Name     Cost', '   ------ -------- ------- --------- -------- -------',
+            '   3222   0x6d6b   down    edge      Gi4/23   dmz', '   \tMembers: dmz',
+            '   2453   0x0bea   down    backup    Gi3/21   core', '   \tPort Members: 1/8,2/4',
+            '   1897   0x77bd   testing alpha     Gi2/15   alpha', '   \tPort Members: NONE'),
+        lines('   Proto  Name        Peer Addr  Speed    Mgmt   Owner', '   -----  ----------  ---------  -------  -----  -----',
+            '   2392   0x9e5e      printer    No       bravo  alpha', '   \tMembers: 1/2,2/1',
+            '   3714   0x9438      camera     Yes      voice  lab', '   \tMembers: NONE',
+            '   2790   0x09f1      edge       Yes      spare  dmz', '   \tdesc: alpha',
+            '   1749   0x20ef      edge       Yes      mgmt   edge', '   \tMembers: voice'),
+    ]);
+    const { r, fail } = await check(bridge, samples);
+    assert.equal(r.gate1.passed, false, fail);
+    assert.ok(r.gate1.failures.some(f => f.rule === 'position-doubt' && f.sample === 's2' && f.lines.includes(3)), fail);
+}));

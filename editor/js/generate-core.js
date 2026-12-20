@@ -5061,7 +5061,7 @@
      * collects the void lines (one void group at the top).
      */
     function buildHeuristic(samples) {
-        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [], wholes: [] };
+        const ctx = { voids: new Map(), voidLines: [], groupNames: new Set(), doubts: [], audits: [], wholes: [], ruled: [] };
         const reading = tabReading && tabReading.on ? tabReading : null;
         if (reading) {
             reading.set = new Set();
@@ -9455,8 +9455,12 @@
      *   words inside one run and each run holding one of its words or
      *   more: each run is one column;
      * - its rows are the lines at its indent up to a blank line, a
-     *   shallower line, the next rule line or the header line right
-     *   above it (another table's, #999 review), deeper lines skipped,
+     *   shallower line, the next rule line of other runs or the header
+     *   line right above it (another table's, #999 review), deeper
+     *   lines skipped; a rule line of the same runs (a separator rule)
+     *   and a line of the header's word spans right above it (the header
+     *   repeated, paged output) are skipped, the rows going on in the
+     *   same columns (#999 review r999b),
      *   with no tab, each read by
      *   a line of one word per part (simParts' fixed) whose words are
      *   each inside one run, so each part is in one column;
@@ -9472,10 +9476,14 @@
      *   alone (a footer, "Total 3") is not in doubt by the last rule;
      *   a footer read in a group with a row of an empty cell can be by
      *   the second, the doubt then naming the footer's line;
-     * - a row is read by each line of its groups that matches it, and is
-     *   not in doubt when one of them reads it with none of these
-     *   faults (a stray line of fixed text built from one row, beside
-     *   the line that reads them all).
+     * - a row is read by each line of its groups that matches it; when
+     *   some read it with one of these faults and some with none (a
+     *   stray line of fixed text built from one row, beside the line
+     *   that reads them all), which one the engine takes depends on the
+     *   lines' order and the rows around, so the row goes to gate 1
+     *   (ctx.ruled, positionFailures): in doubt when the match the
+     *   engine's source map gives reads its values, run by run, as only
+     *   a faulty line does (#999 review r999b, n11).
      * A header cell of two or more words over one run ("Port State" over
      * "Gi1 up") may be two columns that share a rule, and a row read in
      * its columns is a reading by position: both are left as they were.
@@ -9507,11 +9515,24 @@
             // (Each row: its line, its group and, per part, its run and
             // whether it is a value.)
             const rows = [];
+            // (A rule line of this rule's runs, dash for dash, is this
+            // table's: a separator rule or, under a line of the header's
+            // word spans, the header repeated (paged output); its rows go
+            // on in the same columns, #999 review r999b.)
+            const spans = x => simTokens(x).toks.map(t => t.start + ':' + t.end).join(' ');
+            const rule = spans(R.raw), head = spans(H.raw);
+            const same = x => !!x && RULE.test(x.raw) && spans(x.raw) === rule;
             for (let j = i + 2; j < lines.length && lines[j].kind !== 'blank'; j++) {
                 const L = lines[j];
-                // (A rule line, or the header line right above one, starts
-                // another table: its rows are its own, #999 review.)
-                if (RULE.test(L.raw) || (lines[j + 1] && RULE.test(lines[j + 1].raw))) break;
+                if (same(L)) continue;
+                if (same(lines[j + 1]) && spans(L.raw) === head) {
+                    j++;
+                    continue;
+                }
+                // (A rule line of other runs, or the header line right
+                // above one, starts another table: its rows are its own,
+                // #999 review.)
+                if (RULE.test(L.raw) || (lines[j + 1] && RULE.test(lines[j + 1].raw) && !same(lines[j + 1]))) break;
                 const own = L.raw.match(/^[ \t]*/)[0];
                 if (/\t/.test(own) || own.length > ind) continue;
                 if (own.length < ind) break;
@@ -9558,19 +9579,29 @@
                 const set = capt.get(key(x.g, c));
                 return !!set && (set.size > 1 || !set.has(x.tl));
             };
-            // (A row's line is in doubt for its group only when no line of
-            // the group reads it apart from these: another line of the
-            // group that reads it with no fault reads the row, fz303.)
+            // (A row's line is in doubt for its group when each line of
+            // the group that reads it has a fault. When some do and some
+            // don't, which one the engine takes depends on its order and
+            // on the rows around (#999 review r999b, n11): the row is
+            // left to gate 1, which finds in the engine's source map the
+            // values the line it took reads, run by run (ctx.ruled).)
+            const sig = x => runs.map((_, c) => x.at.filter((d, k) => d === c && x.vars[k]).length).join(',');
             const faulty = new Map();
             rows.forEach(x => {
                 const split = x.at.some((c, k) => k > 0 && c === x.at[k - 1] && heads[c] === 1 && x.vars[k] && x.vars[k - 1]);
                 const fixedOff = x.at.some((c, k) => !x.vars[k] && capturedElsewhere(x, c));
                 const frozen = x.fixed.some(c => frz.get(key(x.g, c)).size > 1);
                 const k = key(x.g, x.j);
-                if (!faulty.has(k)) faulty.set(k, { x, all: true });
-                if (!(split || fixedOff || frozen)) faulty.get(k).all = false;
+                if (!faulty.has(k)) faulty.set(k, { x, bad: new Set(), good: new Set() });
+                faulty.get(k)[split || fixedOff || frozen ? 'bad' : 'good'].add(sig(x));
             });
-            faulty.forEach(({ x, all }) => { if (all) ctx.doubts.push({ L: x.L, g: x.g }); });
+            faulty.forEach(({ x, bad, good }) => {
+                if (!good.size) ctx.doubts.push({ L: x.L, g: x.g });
+                else {
+                    const only = [...bad].filter(s => !good.has(s));
+                    if (only.length) ctx.ruled.push({ L: x.L, g: x.g, runs: runs.map(c => [c.start, c.end]), bad: only });
+                }
+            });
         }));
     }
 
@@ -14568,7 +14599,7 @@
         return out;
     }
 
-    function rememberDoubts(list, lines, wholes) {
+    function rememberDoubts(list, lines, wholes, ruled) {
         const at = new Map(list.map((s, i) => [s.name, i]));
         const maps = list.map(s => engineLines(s.text));
         const lineOf = (i, index) => (maps[i] ? maps[i][index] : index + 1);
@@ -14592,6 +14623,17 @@
             if (seen.has(k)) return;
             seen.add(k);
             out.wholes.push({ sample: at.get(L.sample), line });
+        });
+        // (Rows some lines of their groups read off their rule's columns
+        // and some don't, ruleDoubts': checked by positionFailures on the
+        // line the engine reads them with.)
+        out.ruled = [];
+        (ruled || []).forEach(d => {
+            const L = d.L;
+            if (!at.has(L.sample)) return;
+            const line = lineOf(at.get(L.sample), L.index);
+            if (seen.has(`${L.sample}|${line}`)) return;
+            out.ruled.push({ sample: at.get(L.sample), line, runs: d.runs, bad: d.bad });
         });
         const key = doubtKey(list);
         DOUBTS.delete(key);
@@ -14933,7 +14975,7 @@
             walk(x.children || []);
         });
         walk(groups);
-        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L), ctx.wholes);
+        rememberDoubts(list, ctx.doubts.filter(d => kept.has(d.g) || d.g === ANY_GROUP).map(d => d.L), ctx.wholes, ctx.ruled.filter(d => kept.has(d.g)));
         const audited = ctx.audits.filter(d => kept.has(d.g)).map(d => d.L);
         releaseSplitNames(groups);
         renameFunctionNames(groups);
@@ -15381,6 +15423,29 @@
         return cells.every(([a, c]) => spans.some(([x, y]) => x >= a && y <= c));
     }
 
+    /**
+     * ruledSig: the values match m reads from row raw, counted per run of
+     * its rule (runs, [start, end] in characters; the row has no tab), as
+     * ruleDoubts' sig gives them: "1,1,0" a value in each of the first two
+     * runs, none in the third. A value off every run, or in two, gives
+     * no count (null).
+     */
+    function ruledSig(m, raw, runs) {
+        if (raw === undefined) return null;
+        const bytes = new TextEncoder().encode(raw);
+        const idx = b => new TextDecoder().decode(bytes.slice(0, b)).length;
+        const n = runs.map(() => 0);
+        for (const v of Object.values(m.Variables || {})) {
+            const a = idx(v.StartCol), t = raw.slice(a, idx(v.EndCol));
+            const x = a + (t.length - t.trimStart().length), y = x + t.trim().length;
+            if (y <= x) continue;
+            const c = runs.findIndex(([s, e]) => x >= s && y <= e);
+            if (c < 0) return null;
+            n[c]++;
+        }
+        return n.join(',');
+    }
+
     async function positionFailures(engine, samples, template, kv = false) {
         if (!engine || typeof engine.compileTemplate !== 'function' || typeof engine.parseTemplate !== 'function') return [];
         const out = [];
@@ -15388,7 +15453,8 @@
             const doubts = positionDoubts(samples, { keyValue: kv });
             const audits = doubts.audits || [];
             const wholes = doubts.wholes || [];
-            if (doubts.length === 0 && audits.length === 0 && wholes.length === 0) return [];
+            const ruled = doubts.ruled || [];
+            if (doubts.length === 0 && audits.length === 0 && wholes.length === 0 && ruled.length === 0) return [];
             const pins = doubts.pins || new Set();
             const tplLines = String(template).split('\n');
             const compiled = await engine.compileTemplate(template);
@@ -15408,6 +15474,14 @@
                 if (!bySample.has(d.sample)) bySample.set(d.sample, []);
                 if (!wholesOf.has(d.sample)) wholesOf.set(d.sample, new Set());
                 wholesOf.get(d.sample).add(d.line);
+            });
+            const ruledOf = new Map();
+            ruled.forEach(d => {
+                if (!bySample.has(d.sample)) bySample.set(d.sample, []);
+                if (!ruledOf.has(d.sample)) ruledOf.set(d.sample, new Map());
+                const m = ruledOf.get(d.sample);
+                if (!m.has(d.line)) m.set(d.line, []);
+                m.get(d.line).push(d);
             });
             for (const [i, lines] of bySample) {
                 const s = samples[i];
@@ -15434,6 +15508,16 @@
                     const n = L.LineNumber + 1;
                     if (!whole.has(n)) return;
                     if ((L.Matches || []).some(m => !readWhole(m, raws[L.LineNumber]))) lines.push(n);
+                }));
+                // (A row some lines of its group read off its rule's
+                // columns and some don't, ruleDoubts': in doubt when the
+                // match the engine took reads it so, its values counted
+                // run by run, #999 review r999b.)
+                const rd = ruledOf.get(i) || new Map();
+                Object.values(inputs).forEach(inp => (inp.Lines || []).forEach(L => {
+                    const n = L.LineNumber + 1;
+                    const ds = rd.get(n);
+                    if (ds && (L.Matches || []).some(m => ds.some(d => d.bad.includes(ruledSig(m, raws[L.LineNumber], d.runs))))) lines.push(n);
                 }));
                 // (A match that captures nothing, a void group's, reads no
                 // value: the line is ignored, not guessed.)
