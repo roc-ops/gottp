@@ -558,8 +558,13 @@ No limit bounds memory: ``"a" * 10**9`` runs, and ``s = s + s`` in a loop
 doubles the string every few steps, long before ``MaxSteps``. Neither
 go.starlark.net nor goja counts what a macro allocates, so run templates from
 an untrusted source in a process with an OS memory limit (a cgroup,
-``ulimit -v``, or ``GOMEMLIMIT`` with a watchdog that stops the process). A JavaScript block's top-level code that runs for 2 s when the
-template's runtime registers it is skipped, as a block that fails to load.
+``ulimit -v``, or ``GOMEMLIMIT`` with a watchdog that stops the process). A JavaScript block whose top-level code fails when the template's runtime
+registers it (one of these limits, a thrown error such as a ``SyntaxError``,
+or 2 s of running) fails every parse of the template with an error naming
+the block and the cause (``<macro language="js"> block 1 of the template:
+its top-level code failed, so its macros can't run: ...``), with or without
+the Sandbox. Such a block was skipped, so a group that named one of its
+macros parsed without it.
 
 .. warning::
 
