@@ -9537,7 +9537,14 @@
             const spans = x => simTokens(x).toks.map(t => t.start + ':' + t.end).join(' ');
             const runSpans = x => runsOf(x).map(t => t.start + ':' + t.end).join(' ') + '|' + x.trim()[0];
             const rule = runSpans(R.raw), head = spans(H.raw);
-            const same = x => !!x && RULE.test(x.raw) && runSpans(x.raw) === rule;
+            // (Under a rule of "-" runs split by spaces, the rule lines
+            // that go on with the table or end it are those of 63 alone:
+            // an "=" line or a "-+-" line there is one of its lines, so
+            // the rows below it stay checked, #1003 review r1003a. Under
+            // an "=" or "-+-" rule, any rule line of other runs or style
+            // ends the rows.)
+            const OLD = /^ *-+(?: +-+)+ *$/, brk = OLD.test(R.raw) ? OLD : RULE;
+            const same = x => !!x && brk.test(x.raw) && runSpans(x.raw) === rule;
             for (let j = i + 2; j < lines.length && lines[j].kind !== 'blank'; j++) {
                 const L = lines[j];
                 if (same(L)) continue;
@@ -9548,7 +9555,7 @@
                 // (A rule line of other runs, or the header line right
                 // above one, starts another table: its rows are its own,
                 // #999 review.)
-                if (RULE.test(L.raw) || (lines[j + 1] && RULE.test(lines[j + 1].raw) && !same(lines[j + 1]))) break;
+                if (brk.test(L.raw) || (lines[j + 1] && brk.test(lines[j + 1].raw) && !same(lines[j + 1]))) break;
                 const own = L.raw.match(/^[ \t]*/)[0];
                 if (/\t/.test(own) || own.length > ind) continue;
                 if (own.length < ind) break;

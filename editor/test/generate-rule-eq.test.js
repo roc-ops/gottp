@@ -168,3 +168,35 @@ test('#1002: a rule mixing "=" and "-" runs, or with "+" at an end, is no column
         assert.equal(gc.positionDoubts(named([lines(HEAD[0], rule, ...rows)])).length, 0, rule);
     }
 });
+
+// (#1003 review r1003a: under a rule of dash runs split by spaces, a line
+// of "=" runs, or of runs joined by "+", is one of the table's lines, as
+// on generate-core/63: it doesn't end the rows, and the rows below it stay
+// checked.)
+const SEP_TABLE = sep => [
+    'Id   Name                 Mode     Mgmt',
+    '---- -------------------- -------- ----',
+    '1    Default              access   No',
+    '\tPort Members: NONE',
+    sep,
+    '20   Lab_Users            trunk    Yes',
+    '\tPort Members: 5-10,47',
+    '30   Guest Access         access   No',
+    '\tPort Members: 3-4',
+    '40   Voice                trunk    Yes',
+    '\tPort Members: 14,48',
+    '50   Printers             access   No',
+    '\tPort Members: 22',
+];
+for (const [what, sep] of [
+    ['"=" runs of the same spans', '==== ==================== ======== ===='],
+    ['fewer "=" runs', '==== ===================='],
+    ['runs joined by "+", of other spans', '----+--------------------+-------------'],
+]) {
+    test(`#1003: under a dash rule, a line of ${what} doesn't end the rows: "Guest Access" read as fixed text below it fails gate 1`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([lines(...SEP_TABLE(sep))]));
+        assert.equal(r.gate1.passed, false, fail);
+        assert.ok(r.gate1.failures.every(f => f.rule === 'position-doubt'), fail);
+        assert.ok(r.gate1.failures.some(f => f.lines.includes(8)), fail);
+    }));
+}
