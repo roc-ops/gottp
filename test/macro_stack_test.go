@@ -32,11 +32,17 @@ const stackChildEnv = "GOTTP_TEST_STACK_CHILD"
 // minute.
 func stackChild(t *testing.T) bool {
 	t.Helper()
+	return stackChildFor(t, time.Minute)
+}
+
+// stackChildFor is stackChild with the child given limit, not a minute.
+func stackChildFor(t *testing.T, limit time.Duration) bool {
+	t.Helper()
 	if os.Getenv(stackChildEnv) == t.Name() {
 		debug.SetMaxStack(64 << 20)
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
 	cmd.Env = append(os.Environ(), stackChildEnv+"="+t.Name())
@@ -48,7 +54,7 @@ func stackChild(t *testing.T) bool {
 	}
 	switch {
 	case ctx.Err() != nil:
-		t.Fatalf("the child didn't end within a minute:\n%s", tail)
+		t.Fatalf("the child didn't end within %v:\n%s", limit, tail)
 	case err != nil:
 		t.Fatalf("the child failed: %v\n%s", err, tail)
 	case !strings.Contains(string(out), "--- PASS: "+t.Name()):

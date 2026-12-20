@@ -22,11 +22,31 @@ func resultNestTemplate(macro string) string {
 // to Go recursed until the process ended (with a 1 GB stack, it ran
 // for minutes first). An Error or arguments object goja exported
 // recursed the same way.
+//
+// Building the value takes seconds on a slow runner, and longer under
+// the race detector, past the Sandbox's Timeout of 2 s: the Sandbox
+// row runs with every other Sandbox limit at its default and a Timeout
+// of a minute, so that it is the conversion, not the build, that
+// fails. (At the default Timeout, a build that slow fails with
+// ErrMacroLimit instead, as it should.)
 func TestMacroResultNestNoCrash(t *testing.T) {
-	if !stackChild(t) {
+	// Under the race detector, whose shadow memory a million-deep value
+	// takes past 4 GiB, the value is 100,000 deep: still 100 times the
+	// limit; the run without it proves a million.
+	n, childLimit, caseLimit := "1000000", 5*time.Minute, 15*time.Second
+	if raceEnabled {
+		n, childLimit, caseLimit = "100000", 15*time.Minute, time.Minute
+	}
+	if !stackChildFor(t, childLimit) {
 		return
 	}
-	const n = "1000000"
+	limits := append(stackLimits[:0:0], stackLimits...)
+	for i := range limits {
+		if limits[i].sandbox && limits[i].opts == nil {
+			limits[i].name = "Sandbox, Timeout 1m"
+			limits[i].opts = &gottp.ParseOptions{MacroLimits: &gottp.MacroLimits{Timeout: time.Minute, ParseTimeout: 2 * time.Minute}}
+		}
+	}
 	macros := []string{
 		jsMacro("var a = []; for (var i = 0; i < " + n + "; i++) a = [a]; data.j = a;"),
 		jsMacro("var a = {}; for (var i = 0; i < " + n + "; i++) a = { a: a }; return a;"),
@@ -38,7 +58,7 @@ func TestMacroResultNestNoCrash(t *testing.T) {
 		pyMacro("    a = ()\n    for i in range(" + n + "):\n        a = (a,)\n    data['j'] = [a]"),
 	}
 	for _, macro := range macros {
-		for _, l := range stackLimits {
+		for _, l := range limits {
 			name := macro[strings.Index(macro, "\n")+1:]
 			if len(name) > 100 {
 				name = name[:100]
@@ -57,8 +77,8 @@ func TestMacroResultNestNoCrash(t *testing.T) {
 				if errors.Is(err, gottp.ErrMacroLimit) {
 					t.Errorf("error %v is ErrMacroLimit", err)
 				}
-				if d := time.Since(start); d > 10*time.Second {
-					t.Errorf("took %v", d)
+				if d := time.Since(start); d > caseLimit {
+					t.Errorf("took %v, over %v", d, caseLimit)
 				}
 			})
 		}
