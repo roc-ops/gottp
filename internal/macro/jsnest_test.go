@@ -1,6 +1,7 @@
 package macro
 
 import (
+	"math"
 	"math/rand"
 	"reflect"
 	"slices"
@@ -11,16 +12,24 @@ import (
 	"github.com/dop251/goja/parser"
 )
 
-// gojaRegexps is the byte offsets of the regular expression literals in
-// goja's parse of src, and whether goja parsed it without an error.
-// goja compiles a literal (and regexp2 reads it) only from a program
-// that parsed with none.
-func gojaRegexps(src string) ([]int, bool) {
+// gojaRegexp is a regular expression literal in goja's parse of a
+// source: the byte offsets of its opening and closing /, and its
+// pattern, the bytes between them.
+type gojaRegexp struct {
+	at, end int
+	pattern string
+}
+
+// gojaRegexpLits is the regular expression literals in goja's parse of
+// src, by offset, and whether goja parsed it without an error. goja
+// compiles a literal (and regexp2 reads it) only from a program that
+// parsed with none.
+func gojaRegexpLits(src string) ([]gojaRegexp, bool) {
 	prg, err := parser.ParseFile(nil, "", src, 0)
 	if err != nil {
 		return nil, false
 	}
-	var at []int
+	var lits []gojaRegexp
 	seen := map[uintptr]bool{}
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
@@ -31,7 +40,9 @@ func gojaRegexps(src string) ([]int, bool) {
 			}
 			seen[v.Pointer()] = true
 			if re, ok := v.Interface().(*ast.RegExpLiteral); ok {
-				at = append(at, int(re.Idx)-1) // ParseFile's base is 1
+				// ParseFile's base is 1; Pattern is the source's bytes.
+				at := int(re.Idx) - 1
+				lits = append(lits, gojaRegexp{at, at + 1 + len(re.Pattern), re.Pattern})
 				return
 			}
 			walk(v.Elem())
@@ -52,8 +63,67 @@ func gojaRegexps(src string) ([]int, bool) {
 		}
 	}
 	walk(reflect.ValueOf(prg))
-	slices.Sort(at)
-	return slices.Compact(at), true
+	slices.SortFunc(lits, func(a, b gojaRegexp) int { return a.at - b.at })
+	return slices.CompactFunc(lits, func(a, b gojaRegexp) bool { return a.at == b.at }), true
+}
+
+// gojaRegexps is the byte offsets of the regular expression literals in
+// goja's parse of src, and whether goja parsed it without an error.
+func gojaRegexps(src string) ([]int, bool) {
+	lits, ok := gojaRegexpLits(src)
+	var at []int
+	for _, l := range lits {
+		at = append(at, l.at)
+	}
+	return at, ok
+}
+
+// checkDepthLikeGoja fails t where jsSourceNest could count a regular
+// expression literal goja compiles in src as nesting less than goja
+// nests it: where jsShadowNest doesn't close a literal at its closing
+// /, or counts it less deep than regexpDepth (PR #997 round 11). It
+// reports whether goja parsed src, whether jsSourceNestScan read its
+// literals exactly where goja does, and whether jsShadowNest counted
+// more than goja: a literal goja doesn't read, or one deeper.
+func checkDepthLikeGoja(t *testing.T, src string) (parsed, exact, over bool) {
+	t.Helper()
+	lits, ok := gojaRegexpLits(src)
+	if !ok {
+		return false, false, false
+	}
+	closes := map[int]int64{}
+	jsShadowNest(src, func(at int, depth int64) { closes[at] = max(closes[at], depth) })
+	// The exact counts jsShadowNest takes past the limit, taken at
+	// every literal: the least it may count each.
+	exactAt := map[int]int64{}
+	shadowNest(src, func(at int, depth int64) { exactAt[at] = max(exactAt[at], depth) }, 0)
+	var at []int
+	for _, l := range lits {
+		at = append(at, l.at)
+		want, _ := regexpDepth(l.pattern, math.MaxInt)
+		if got, ok := exactAt[l.end]; ok && got < int64(want) {
+			t.Errorf("jsShadowNest's exact count of /%s/ is %d deep, goja %d, in:\n%q", l.pattern, got, want, src)
+		}
+		got, ok := closes[l.end]
+		switch {
+		case !ok && want == 0:
+			// Nothing to count: goja's empty pattern for a class a line
+			// break ends, say.
+		case !ok:
+			t.Errorf("jsShadowNest reads no regular expression closing at %d, goja reads /%s/ there, in:\n%q", l.end, l.pattern, src)
+		case got < int64(want):
+			t.Errorf("jsShadowNest counts /%s/ %d deep, goja %d, in:\n%q", l.pattern, got, want, src)
+		case got > int64(want):
+			over = true
+		}
+		delete(closes, l.end)
+	}
+	for _, d := range closes {
+		if d > 0 {
+			over = true
+		}
+	}
+	return true, slices.Equal(nestRegexps(src), at), over
 }
 
 // nestRegexps is the byte offsets where jsSourceNest reads a regular
@@ -223,6 +293,18 @@ func TestJSSourceNestRegexpLikeGoja(t *testing.T) {
 		"x = a /= 2 / 3",
 		"x /= /a/.lastIndex",
 		"x = a\n/b/g",
+		// PR #997 round 11: goja's white space, numbers, flags and
+		// escaped names.
+		"{}\u0085/a/",
+		"if (1)\u0085/a/",
+		"x = 1\u00a0in /a/",
+		"x = 0x1F\u2028typeof /a/",
+		"x = /b/\u00a0in /a/",
+		"x = 1nin /a/",
+		"x = /b/in /a/",
+		"x = /b/instanceof /a/.constructor",
+		"x = /b/gin / 2",
+		"var \\u{62}return = 1; x = \\u{62}return / 1 / 2",
 	} {
 		if !checkRegexpsLikeGoja(t, src) {
 			t.Errorf("goja rejects %q", src)
@@ -230,32 +312,83 @@ func TestJSSourceNestRegexpLikeGoja(t *testing.T) {
 	}
 }
 
-// TestJSSourceNestRegexpLikeGojaGenerated checks jsSourceNest's reading
-// of / against goja's parser on generated programs, with line breaks
-// put at random between tokens.
-func TestJSSourceNestRegexpLikeGojaGenerated(t *testing.T) {
-	r := rand.New(rand.NewSource(970))
-	runs := 20000
-	if testing.Short() {
-		runs = 2000
+// TestJSShadowNestTemplates checks jsShadowNest's count of ${ (PR #997
+// round 11): a } closes a ${ only where no bracket opened since it may
+// still be open, and that holds for ${ nested past shTK too.
+func TestJSShadowNestTemplates(t *testing.T) {
+	deep := func(n int, in string) string {
+		return strings.Repeat("`${ ", n) + in + strings.Repeat(" }`", n)
 	}
-	parsed := 0
+	for _, src := range []string{
+		"x = `a${ {b: 1}.b }c${ (() => { return /(a)/ })() }`",
+		"x = `${ `${ {a: 1}.a }` + {b: /((b))/}.b }`",
+		"x = `${ a }`; { if (x) { y = `${ {b: 1} }` } } /((a))/",
+		"x = " + deep(shTK, "{a: /((a))/}.a") + "; y = {a: /((b))/}",
+		"x = " + deep(shTK+1, "{a: /((a))/}.a") + "; y = {a: /((b))/}",
+		"x = " + deep(shTK+3, "{a: `${ {b: /((a))/} }`}.a") + "; y = [{a: /((b))/}]",
+		"x = `${ `${ `${ `${ `${ `${ 1 }` }` }` }` }` + {a: 1}.a }`; /((c))/",
+	} {
+		if parsed, _, _ := checkDepthLikeGoja(t, src); !parsed {
+			t.Errorf("goja rejects %q", src)
+		}
+	}
+}
+
+// TestJSSourceNestRegexpLikeGojaGenerated checks, on generated
+// programs, what jsSourceNest guarantees (PR #997 round 11): for every
+// program goja parses, every regular expression literal goja compiles
+// counts at least as deep as goja nests it (checkDepthLikeGoja). The
+// programs have line breaks, comments and Unicode white space between
+// tokens, keywords as property names, contextual keywords as names,
+// ++ and -- across lines, BigInts and escaped names. It logs how often
+// jsSourceNestScan reads a literal other than goja does and how often
+// jsShadowNest counts more than goja: both are allowed. The race
+// detector makes the full run slow; under it a fixed sample runs.
+func TestJSSourceNestRegexpLikeGojaGenerated(t *testing.T) {
+	runs := 20000
+	if testing.Short() || raceEnabled {
+		runs = 1000
+	}
+	parsed, inexact, over := jsGenCheck(t, 970, runs)
+	t.Logf("%d of %d generated programs parsed; jsSourceNestScan read / other than goja in %d, jsShadowNest counted more in %d", parsed, runs, inexact, over)
+	if parsed < runs/4 {
+		t.Errorf("only %d of %d generated programs parsed", parsed, runs)
+	}
+}
+
+// jsGenCheck runs checkDepthLikeGoja on runs programs jsGen writes from
+// seed, and counts those goja parsed, those jsSourceNestScan read other
+// than goja, and those jsShadowNest counted more than goja.
+func jsGenCheck(t *testing.T, seed int64, runs int) (parsed, inexact, over int) {
+	t.Helper()
+	r := rand.New(rand.NewSource(seed))
 	for range runs {
 		g := &jsGen{r: r}
 		g.stmts(3, false, false, false)
-		src := g.String()
-		if checkRegexpsLikeGoja(t, src) {
+		ok, exact, more := checkDepthLikeGoja(t, g.String())
+		if ok {
 			parsed++
+			if !exact {
+				inexact++
+			}
+			if more {
+				over++
+			}
 		}
 		if t.Failed() {
 			return
 		}
 	}
-	t.Logf("%d of %d generated programs parsed", parsed, runs)
-	if parsed < runs/4 {
-		t.Errorf("only %d of %d generated programs parsed", parsed, runs)
-	}
+	return
 }
+
+// jsGenLeaves are the operands jsGen writes: names, keywords as
+// property names, contextual keywords as names, escaped names, numbers
+// and BigInts, strings, templates, and regular expressions with groups
+// and subtracted classes, with flags or without.
+var jsGenLeaves = []string{"x", "1", "'s'", "/re[/]x/g", "this", "null", "`t`", "a.return", "a?.if", "let", "of", "async", "get", "static",
+	"a.if", "a.in", "a.class", "a.default", "a.static", "a.let", "a.await", "await", "yield",
+	"1n", "0x1Fn", "1.5e+3", "\\u{62}x", "\\u0061", "/((a))[b-[c]]/y", "/b/", "/(?:[-[a]])/i"}
 
 // jsGen writes a random JavaScript program, a token at a time, with a
 // space or a line break between tokens.
@@ -270,14 +403,38 @@ func (g *jsGen) String() string { return g.out.String() }
 func (g *jsGen) w(toks ...string) {
 	for _, t := range toks {
 		if g.out.Len() > 0 {
-			if g.r.Intn(6) == 0 {
-				g.out.WriteByte('\n')
-			} else {
-				g.out.WriteByte(' ')
-			}
+			g.sep()
 		}
 		g.out.WriteString(t)
 	}
+}
+
+// jsGenBreaks are what jsGen writes between tokens to break a line, as
+// goja's lexer reads one: LF, CR LF, U+2028, U+2029, and comments that
+// end a line or hold a line break.
+var jsGenBreaks = []string{"\n", "\n", "\n", "\r\n", "\u2028", "\u2029", "//c\n", "/*\n*/", "/*\u2028*/"}
+
+// jsGenSpaces are what jsGen writes between tokens on a line: spaces
+// goja's lexer skips (U+0085, U+00A0, U+FEFF and the Zs spaces among
+// them), and comments on one line.
+var jsGenSpaces = []string{" ", " ", " ", " ", "\t", "\v", "/*c*/", "\u0085", "\u00a0", "\ufeff", "\u3000", "\u1680", "\u2009"}
+
+// sep writes a line break (one in six) or a space, between tokens, and
+// rarely an HTML-like comment, which goja rejects.
+func (g *jsGen) sep() {
+	if g.r.Intn(1000) == 0 {
+		g.out.WriteString("<!--c\n")
+		return
+	}
+	if g.r.Intn(6) == 0 {
+		g.out.WriteString(jsGenBreaks[g.r.Intn(len(jsGenBreaks))])
+		return
+	}
+	if g.r.Intn(3) == 0 {
+		g.out.WriteString(jsGenSpaces[g.r.Intn(len(jsGenSpaces))])
+		return
+	}
+	g.out.WriteByte(' ')
 }
 
 func (g *jsGen) pick(n int) int { return g.r.Intn(n) }
@@ -294,7 +451,7 @@ func (g *jsGen) stmt(d int, fn, gen, async bool) {
 		g.w(";")
 		return
 	}
-	switch g.pick(24) {
+	switch g.pick(25) {
 	case 0:
 		g.expr(d-1, gen, async)
 		g.w(";")
@@ -422,6 +579,11 @@ func (g *jsGen) stmt(d int, fn, gen, async bool) {
 		} else {
 			g.out.WriteString("\n")
 		}
+	case 22:
+		g.w("for", "(", "let", "of", "of")
+		g.expr(d-1, gen, async)
+		g.w(")")
+		g.stmt(d-1, fn, gen, async)
 	case 21:
 		g.w("l", ":", "for", "(", ";", ";", ")", "{", []string{"break", "continue"}[g.pick(2)])
 		if g.pick(2) == 0 {
@@ -466,7 +628,15 @@ func (g *jsGen) class(d int, decl bool, gen, async bool) {
 	}
 	g.w("{")
 	for range g.pick(4) {
-		switch g.pick(6) {
+		switch g.pick(7) {
+		case 6:
+			// A field named async: the method on the next line isn't
+			// async.
+			g.w("async")
+			g.out.WriteString("\n")
+			g.w("mm", "(", ")", "{")
+			g.stmts(d-1, true, false, false)
+			g.w("}")
 		case 0:
 			g.w("x", "=")
 			g.expr(d-1, false, false)
@@ -519,10 +689,17 @@ func (g *jsGen) arrow(d int, gen, async bool) {
 
 func (g *jsGen) primary(d int, gen, async bool) {
 	if d <= 0 {
-		g.w([]string{"x", "1", "'s'", "/re[/]x/g", "this", "null", "`t`", "a.return", "a?.if", "let", "of", "async", "get", "static"}[g.pick(14)])
+		g.w(jsGenLeaves[g.pick(len(jsGenLeaves))])
 		return
 	}
-	switch g.pick(18) {
+	switch g.pick(19) {
+	case 17:
+		// A name, a keyword as a property name, or a contextual keyword
+		// as a name, then ++ or -- on the next line: postfix where
+		// goja's lexer inserts no semicolon after the name.
+		g.w([]string{"x", "a.if", "a.in", "a.class", "a.default", "a.static", "a.let", "a.await", "static", "await", "let", "async", "yield", "of"}[g.pick(14)])
+		g.out.WriteString(jsGenBreaks[g.r.Intn(len(jsGenBreaks))])
+		g.out.WriteString([]string{"++", "--"}[g.pick(2)])
 	case 0:
 		g.w("`t${")
 		g.out.WriteString(" ")
@@ -611,4 +788,167 @@ func (g *jsGen) expr(d int, gen, async bool) {
 		}
 		g.primary(d-1, gen, async)
 	}
+}
+
+// jsQuirks are programs where goja's lexer reads a / or } in a way
+// jsSourceNestScan's may not (review r997g, PR #997 round 11): a
+// keyword as a property name, or a contextual keyword as a name, then
+// ++ or -- on the next line (goja inserts no semicolon after it), for
+// (let of of, async before a comment that holds a line break, U+0085
+// (white space to goja), numbers and flags followed by a space past
+// ASCII, a BigInt or flags followed by in, an escaped name, and a class
+// field named async. DEEP stands for a regular expression class nested
+// as regexp2 recurses on it.
+var jsQuirks = []string{
+	"var a = {}; var x = a.if\n++\n/ 1; /DEEP/y;",
+	"var a = {}; var x = a.in\n--\n/ 1; /DEEP/y;",
+	"var a = {}; var x = a.class\n++\n/ 1; /DEEP/y;",
+	"var a = {}; var x = a.default\n++\n/ 1; /DEEP/y;",
+	"var a = {}; var x = a.static\n++\n/ 1; /DEEP/y;",
+	"var a = {}; var x = a.let\n++\n/ 1; /DEEP/y;",
+	"var a = {}; var x = a.await\n++\n/ 1; /DEEP/y;",
+	"var static = 5; var x = static\n--\n/ 1; /DEEP/y;",
+	"var await = 5; var x = await\n++\n/ 1; /DEEP/y;",
+	"var await = 5; var x = await\r++\n/ 1; /DEEP/y;",
+	"var let = 5; var x = let\n++\n/ 1; /DEEP/y;",
+	"try { for (let of of /DEEP/y) ; } catch (e) {}",
+	"var async = 1; var x = async//c\n--\n/ 1; /DEEP/y;",
+	"var async = 1; var x = typeof async/*\n*/function(){} / 1; /DEEP/y;",
+	"{}\u0085/DEEP/y;",
+	"if (1)\u0085/DEEP/y;",
+	"function g() { return\u0085/DEEP/y; }",
+	"var x = 1\u00a0in /DEEP/y;",
+	"var x = 1\u3000in /DEEP/y;",
+	"var x = /b/\u00a0in /DEEP/y;",
+	"var x = 1nin /DEEP/y;",
+	"var x = 1ninstanceof /DEEP/y.constructor;",
+	"var x = /b/in /DEEP/y;",
+	"var x = /b/instanceof /DEEP/y.constructor;",
+	"var \\u{62}return = 1; var x = \\u{62}return / 1; /DEEP/y;",
+	"class C { async\n mm(){ var await = 1; var q = await / 1; /DEEP/y; } }",
+	// goja's lexer ends a class at a line break without an error, and
+	// at the end of the source closes the literal.
+	"var x = /[\n; /DEEP/y;",
+	"var x = /[\r\n; /DEEP/y;",
+	"var x = /[\\\n]/; /DEEP/y;",
+	"var x = 1; /DEEP[",
+	"var x = 1; /DEEP[\\",
+}
+
+// jsDeep is DEEP in jsQuirks, n levels deep.
+func jsDeep(n int) string {
+	return "[" + strings.Repeat("'[!-[';", n) + "c]"
+}
+
+// TestJSSourceNestQuirks (PR #997 round 11): in each of jsQuirks goja
+// compiles the literal, and jsSourceNest counts it at least as deep as
+// goja nests it, so one nested past the limit fails, where before it
+// was missed.
+func TestJSSourceNestQuirks(t *testing.T) {
+	saved := JSSourceNest
+	defer func() { JSSourceNest = saved }()
+	for _, q := range jsQuirks {
+		src := strings.Replace(q, "DEEP", jsDeep(3), 1)
+		if ok, _, _ := checkDepthLikeGoja(t, src); !ok {
+			t.Errorf("goja rejects %q", src)
+		}
+		JSSourceNest = 1000
+		src = strings.Replace(q, "DEEP", jsDeep(1000), 1)
+		if at := jsSourceNest(src); at < 0 {
+			t.Errorf("jsSourceNest passes %.120q", src)
+		}
+		JSSourceNest = saved
+	}
+}
+
+// TestJSShadowNestBrackets (PR #997 round 11): brackets goja nests
+// count, after a / goja reads as a division where jsSourceNestScan
+// reads a regular expression and so reads the code after it as a
+// template's or a string's text: jsShadowNest reads both.
+func TestJSShadowNestBrackets(t *testing.T) {
+	saved := JSSourceNest
+	defer func() { JSSourceNest = saved }()
+	JSSourceNest = 1000
+	const n = 600
+	for _, src := range []string{
+		"var a = {}; var x = a.if\n++\n/ 1; /[`]/; var y = " + strings.Repeat("(", n) + "1" + strings.Repeat(")", n) + ";",
+		"var a = {}; var x = a.if\n++\n/ 1; /[`]/; var y = " + strings.Repeat("[", n) + strings.Repeat("]", n) + ";",
+		"var a = {}; var x = a.if\n++\n/ 1; /'/; var y = " + strings.Repeat("{a:", n) + "1" + strings.Repeat("}", n) + "; //'",
+	} {
+		if _, err := parser.ParseFile(nil, "", src, 0); err != nil {
+			t.Fatalf("goja rejects %.80q: %v", src, err)
+		}
+		if at := jsShadowNest(src, nil); at < 0 {
+			t.Errorf("jsShadowNest passes %.80q", src)
+		}
+		if at := jsSourceNest(src); at < 0 {
+			t.Errorf("jsSourceNest passes %.80q", src)
+		}
+	}
+}
+
+// TestJSShadowNestRegexpExact (PR #997 round 11): where jsShadowNest's
+// bound on a regular expression literal's classes passes the limit, it
+// takes the exact count, so classes side by side that each subtract
+// one (regexp2 stops at the second: a subtraction must be last) pass;
+// subtractions nested in each other still fail, and so does a literal
+// that readings opened at different / read at once, where no one
+// pattern is known and the bound stands.
+func TestJSShadowNestRegexpExact(t *testing.T) {
+	saved := JSSourceNest
+	defer func() { JSSourceNest = saved }()
+	JSSourceNest = 1000
+	const n = 1200
+	nested := "[" + strings.Repeat("a-[", n) + "b" + strings.Repeat("]", n+1)
+	for _, c := range []struct {
+		src  string
+		fail bool
+	}{
+		{"x = /(?=a)" + strings.Repeat("[!--[]", n) + "/;", false},
+		{"x = /(?=a)" + strings.Repeat("[!--[^]", n) + "/;", false},
+		{"x = /" + strings.Repeat("[!-[a]", n) + "/u;", false},
+		{"x = /" + strings.Repeat("[a-z0-9.-[_]", n) + "/;", false},
+		{"x = /" + nested + "/;", true},
+		{"x = /(?=a)" + nested + "/y;", true},
+		{"y = (b) / [/" + nested + "/];", true},
+		{"y = /(?=x)[" + strings.Repeat("a-[", n) + "b", true},
+		{"y = /(?=x)" + strings.Repeat("[!-[a]", n) + "[", false},
+	} {
+		if _, err := parser.ParseFile(nil, "", c.src, 0); err != nil {
+			t.Fatalf("goja rejects %.80q: %v", c.src, err)
+		}
+		if at := jsShadowNest(c.src, nil); (at >= 0) != c.fail {
+			t.Errorf("jsShadowNest(%.80q) = %d, want failing %v", c.src, at, c.fail)
+		}
+	}
+}
+
+// TestJSShadowNestBundle (PR #997 round 11): on a source like a
+// minified bundle, where the same few lines of code repeat on long
+// lines with many divisions, regular expressions and brackets,
+// jsShadowNest's count, which reads each / it can't be sure of both
+// ways, stays near what the code nests, far under JSSourceNest: it
+// doesn't add up as the source grows.
+func TestJSShadowNestBundle(t *testing.T) {
+	const mod = `!function(e){var t=function(n,r){return n/r/2},o=/[a-z]+\/(\d+)[)}\]]?/g,i=` + "`${e.length/2}px${[1].map(x=>{return {v:x/1}.v}).join(\"\")}`" + `,a={k:"(",v:'[{',w:/\(/.source};M.push(t(8,2)/2+(o.test("ab/12")?1:0)+i.length/1+{q:1}.q/1);for(var s=0;s<3;s++){if(s%2){M.push(s/1)}else{M.push(/x\/[/]/.test("x//")?s/1:0)}}}("abcd");`
+	src := "var M=[];" + strings.Repeat(mod, 2000)
+	if _, err := parser.ParseFile(nil, "", src, 0); err != nil {
+		t.Fatal(err)
+	}
+	saved := JSSourceNest
+	defer func() { JSSourceNest = saved }()
+	// The least limit jsShadowNest passes the source at.
+	lo, hi := 1, saved
+	for lo < hi {
+		JSSourceNest = (lo + hi) / 2
+		if jsShadowNest(src, nil) >= 0 {
+			lo = JSSourceNest + 1
+		} else {
+			hi = JSSourceNest
+		}
+	}
+	if lo > 100 {
+		t.Errorf("jsShadowNest counts the bundle %d deep, want at most 100", lo)
+	}
+	t.Logf("jsShadowNest counts the bundle %d deep", lo)
 }

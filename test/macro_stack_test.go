@@ -90,6 +90,45 @@ func stackChildPartsStack(t *testing.T, n int, limit time.Duration, stack int) i
 	return -1
 }
 
+// stackChildPartsSandbox is stackChildPartsStack for a test whose even
+// parts run without the Sandbox and odd parts with it, its children
+// run side by side (PR #997 round 11, so that the race job stays in
+// its time): under -race, where each takes many times as long, only
+// the Sandbox's parts run, and the runs without -race cover the rest.
+func stackChildPartsSandbox(t *testing.T, n int, limit time.Duration, stack int) int {
+	t.Helper()
+	if v, ok := strings.CutPrefix(os.Getenv(stackChildEnv), t.Name()+"#"); ok {
+		part, err := strconv.Atoi(v)
+		if err != nil || part < 0 || part >= n {
+			t.Fatalf("bad part %q", v)
+		}
+		if stack > 0 {
+			debug.SetMaxStack(stack)
+		}
+		return part
+	}
+	name := t.Name()
+	for i := 0; i < n; i++ {
+		if raceEnabled && i%2 == 0 {
+			continue
+		}
+		t.Run(fmt.Sprintf("part %d", i), func(t *testing.T) {
+			t.Parallel()
+			runStackChild(t, name, fmt.Sprintf("%s#%d", name, i), limit)
+		})
+	}
+	return -1
+}
+
+// stackLimitHalf is stackLimitHalves[h], but under -race only its first
+// combination: the runs without -race cover the rest.
+func stackLimitHalf(h int) []stackLimit {
+	if raceEnabled {
+		return stackLimitHalves[h][:1]
+	}
+	return stackLimitHalves[h]
+}
+
 // runStackChild runs test name in a child process, with stackChildEnv
 // set to env, and fails t on the child's failure, or after limit.
 func runStackChild(t *testing.T, name, env string, limit time.Duration) {
@@ -300,11 +339,12 @@ func TestMacroRegexpAfterBraceNoCrash(t *testing.T) {
 		g + "(0, eval)('if (1) {}\\n/' + g + '/;'); data.j = 'ran';",
 		g + "new Function('var f = () => {}\\n/' + g + '/;')(); data.j = 'ran';",
 	}
-	// Each group runs in a child of its own, without the Sandbox and then
-	// with it (stackChildParts): blocks as the macro runs them, blocks as
+	// Each group runs in a child of its own, side by side, without the
+	// Sandbox and with it (under -race, with it only;
+	// stackChildPartsSandbox): blocks as the macro runs them, blocks as
 	// goja compiles them, and evals.
 	blocks := [][]string{execs, compiles}
-	part := stackChildParts(t, 2*(len(blocks)+1), time.Minute)
+	part := stackChildPartsSandbox(t, 2*(len(blocks)+1), time.Minute, 64<<20)
 	if part < 0 {
 		return
 	}
@@ -319,7 +359,7 @@ func TestMacroRegexpAfterBraceNoCrash(t *testing.T) {
 		}
 	}
 	if group2 == len(blocks) {
-		stackReproLimits(t, evals, stackLimitHalves[part%2], 0, func(t *testing.T, _ bool, err error) { limit(t, err) })
+		stackReproLimits(t, evals, stackLimitHalf(part%2), 0, func(t *testing.T, _ bool, err error) { limit(t, err) })
 		return
 	}
 	for i, src := range blocks[group2] {
@@ -339,8 +379,12 @@ func TestMacroRegexpAfterBraceNoCrash(t *testing.T) {
 // TestMacroDivisionAfterBraceValid (PR #997 round 10): a / that goja
 // reads as a division, after an object literal's }, a template's, a
 // function or class expression's or a value at a line's end, still
-// divides, with the Sandbox and without: gottp's scan reads it as goja
-// does, and a big source (past 100,000 bytes, so scanned) runs.
+// divides, with the Sandbox and without, and a big source (past 100,000
+// bytes, so scanned) runs. It guards against over-counting only: gottp's
+// scan reads each such / both ways (PR #997 round 11), and a / misread
+// as a regular expression fails nothing here unless the count passes the
+// limit; TestMacroRegexpQuirkNoCrash and internal/macro's tests guard
+// the count.
 func TestMacroDivisionAfterBraceValid(t *testing.T) {
 	pad := "/* " + strings.Repeat("x", 100000) + " */ "
 	for _, tc := range []struct{ body, want string }{
@@ -358,6 +402,8 @@ func TestMacroDivisionAfterBraceValid(t *testing.T) {
 		{"var a = 8, y = 2; a++\n/ y / 2; data.j = String(a);", "9"},
 		{"var y = 2; data.j = String({ get: 6 }.get / y / 3);", "1"},
 		{"var y = 2, of = 6; data.j = String(of / y / 3);", "1"},
+		{"var a = {return: 6, default: 6}, y = 2; data.j = String(a.return / y / 3 + a?.default / y / 3);", "2"},
+		{"var y = 2, let = 6, yield = 6, await = 6; data.j = String(let / y / 3 + yield / y / 3 + await / y / 3);", "3"},
 	} {
 		for _, sandbox := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%.40s sandbox %v", tc.body, sandbox), func(t *testing.T) {

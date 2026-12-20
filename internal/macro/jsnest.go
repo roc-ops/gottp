@@ -40,21 +40,25 @@ func sourceNestError(at int) error {
 }
 
 // jsSourceNest reports the byte offset where src first nests past
-// JSSourceNest, or -1 when it doesn't (see JSSourceNest). It is one pass
-// over src, a rough lexer: it skips strings, comments, template text and
-// regular expression literals, so a bracket inside one doesn't count.
-// It reads a / as goja's parser does on a valid program (see ctxStmt):
-// after a } that closes a block, a function or class declaration's body
-// or an arrow function's body, a / starts a regular expression; after
-// one that closes an object literal, a template's ${, or a function or
-// class expression's body, it divides. A program goja's parser rejects
-// never runs, so where the two could differ only on one, the count may
-// be off but no pattern compiles.
+// JSSourceNest, or -1 when it doesn't (see JSSourceNest). It is two
+// passes over src. The first, jsSourceNestScan, is a lexer: it skips
+// strings, comments, template text and regular expression literals, so
+// a bracket inside one doesn't count, and it tells a regular expression
+// from a division by what goja's parser reads next, as closely as it
+// can (see ctxStmt); it alone counts the names and operators of one
+// unbroken expression. Where it reads a / or } other than goja does,
+// it can read code as text and miss what nests there; so the second,
+// jsShadowNest, which reads src every way at once and needs no such
+// choice, counts brackets and regular expression literals never below
+// what goja nests, whatever it reads (PR #997 round 11).
 func jsSourceNest(src string) int {
 	if len(src) < JSSourceNest/2 {
 		return -1
 	}
-	return jsSourceNestScan(src, nil)
+	if at := jsSourceNestScan(src, nil); at >= 0 {
+		return at
+	}
+	return jsShadowNest(src, nil)
 }
 
 // jsSourceNestScan is jsSourceNest's pass over src, whatever its
@@ -579,8 +583,10 @@ func jsSourceNestScan(src string, onRegexp func(at int)) int {
 			}
 		case c >= '0' && c <= '9' || c == '.' && i+1 < n && src[i+1] >= '0' && src[i+1] <= '9':
 			startTok(kindLiteral, "")
+			// goja's number takes ASCII only, and ends just past a
+			// BigInt's n (1nin is 1n in).
 			j := i + 1
-			for j < n && (jsIdentPart(src[j]) || src[j] == '.' ||
+			for j < n && src[j-1] != 'n' && (jsIdentPart(src[j]) && src[j] < 0x80 && src[j] != '\\' || src[j] == '.' ||
 				(src[j] == '+' || src[j] == '-') && (src[j-1] == 'e' || src[j-1] == 'E')) {
 				j++
 			}
@@ -857,16 +863,28 @@ func jsKeyword(word string) (ctl, ends bool) {
 }
 
 // jsSpace reports whether r, past ASCII, is white space or a line
-// terminator to JavaScript.
+// terminator to goja's lexer: its skipWhiteSpace takes U+FEFF and any
+// rune unicode.IsSpace takes (U+0085, U+00A0, the Zs spaces, U+2028
+// and U+2029), whatever the spec says.
 func jsSpace(r rune) bool {
-	return r == 0x2028 || r == 0x2029 || r == 0xFEFF || unicode.Is(unicode.Zs, r)
+	return r == 0xFEFF || unicode.IsSpace(r)
 }
 
-// identEnd returns the offset just past the name (or keyword) at i.
+// identEnd returns the offset just past the name (or keyword) at i: a
+// \u{...} escape in it is part of it.
 func identEnd(src string, i int) int {
-	i++
 	for i < len(src) {
 		c := src[i]
+		if c == '\\' && i+2 < len(src) && src[i+1] == 'u' && src[i+2] == '{' {
+			i += 3
+			for i < len(src) && src[i] != '}' && jsIdentPart(src[i]) && src[i] < 0x80 {
+				i++
+			}
+			if i < len(src) && src[i] == '}' {
+				i++
+			}
+			continue
+		}
 		if c < 0x80 {
 			if !jsIdentPart(c) {
 				return i
@@ -992,8 +1010,14 @@ func skipRegexp(src string, i int) (int, int64) {
 			if !class {
 				most, _ := regexpDepth(src[start:i], math.MaxInt)
 				i++
-				for i < len(src) && jsIdentPart(src[i]) {
-					i++
+				// goja takes flags only from a name right after the /
+				// that isn't a keyword: /b/in x is /b/ in x.
+				if i < len(src) && jsIdentStart(src[i]) && src[i] != '\\' {
+					if r, _ := utf8.DecodeRuneInString(src[i:]); !jsSpace(r) {
+						if j := identEnd(src, i); src[i:j] != "in" && src[i:j] != "instanceof" {
+							i = j
+						}
+					}
 				}
 				return i, int64(most)
 			}

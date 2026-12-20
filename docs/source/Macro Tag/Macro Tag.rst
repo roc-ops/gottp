@@ -532,12 +532,14 @@ matching ``gottp.ErrMacroLimit``), the block at the compile, with or
 without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
 goja's parser overflowed Go's stack at about 480,000. A source shorter than
 100,000 bytes is not scanned for it. In a regular expression literal, its
-depth counts as for ``JSRegexpNest`` below. The scan tells a regular
-expression from a division as goja's parser does: after a ``}`` that closes
-a block, a function or class declaration or an arrow function's body, a
-``/`` starts a regular expression (``{} /a/``); after an object literal, a
-template's ``${}`` or a function or class expression, it divides
-(``var a = {} / 2``). With or without ``Sandbox``, ``flat`` of
+depth counts as for ``JSRegexpNest`` below. The scan never counts less
+than goja nests, however goja's lexer splits the source into tokens: where
+a ``/`` may start a regular expression or divide (after a ``}``, a keyword
+used as a name, or a line break), or a ``}`` may close a block or a
+template's ``${}``, it counts each reading at once and keeps the deepest.
+It can count more than goja does, but real code stays far under the limit
+(minified bundles of up to 9 MB count at most 50 levels), and
+``var a = {} / 2`` runs as before. With or without ``Sandbox``, ``flat`` of
 an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
 pattern nested more than 250,000 deep (groups as JavaScript reads it, where a

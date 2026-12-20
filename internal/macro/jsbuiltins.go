@@ -1168,12 +1168,16 @@ func jsMaybeRegexp(src string) bool {
 			operand = true
 			i++
 		case c >= '0' && c <= '9' || jsIdentStart(c):
+			at := i
 			j := identEnd(src, i)
 			word := src[i:j]
 			i = j
 			if c >= '0' && c <= '9' {
-				// A number's exponent sign, as in 1e+5.
-				for i < n && (src[i] == '.' || jsIdentPart(src[i]) || (src[i] == '+' || src[i] == '-') && (src[i-1] == 'e' || src[i-1] == 'E')) {
+				// A number, as goja reads one: ASCII only (1\u00a0in /a/),
+				// to just past a BigInt's n (1nin /a/), with an
+				// exponent's sign (1e+5).
+				i = at + 1
+				for i < n && src[i-1] != 'n' && (src[i] == '.' || jsIdentPart(src[i]) && src[i] < 0x80 && src[i] != '\\' || (src[i] == '+' || src[i] == '-') && (src[i-1] == 'e' || src[i-1] == 'E')) {
 					i++
 				}
 				operand = true
@@ -1191,7 +1195,7 @@ func jsMaybeRegexp(src string) bool {
 			operand = ends
 		case c == '.' && i+1 < n && src[i+1] >= '0' && src[i+1] <= '9':
 			i++
-			for i < n && (src[i] == '.' || jsIdentPart(src[i])) {
+			for i < n && (src[i] == '.' || jsIdentPart(src[i]) && src[i] < 0x80) {
 				i++
 			}
 			operand = true
