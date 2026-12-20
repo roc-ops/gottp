@@ -362,6 +362,23 @@ func (l callLimits) depthError() error {
 	return depthError(int(l.MaxDepth))
 }
 
+// ResultNest is how deep a macro's result (or its data, as it returns)
+// may nest dicts, lists, tuples, arrays and objects: converting one to Go
+// recursed once a level, and checked each level against those it was
+// inside, so a result nested a million deep took time square in its depth
+// (a JavaScript or Starlark macro ran for minutes after it returned) or
+// overflowed a smaller stack than Go's default (PR #997 round 2). Past it
+// the macro fails with RecursionError, with or without the Sandbox: Python
+// TTP's json.dumps of a result nested about 1,000 deep raises one too. A
+// variable for tests.
+var ResultNest = 1_000
+
+// resultNestError is the error of a macro's result nested past
+// ResultNest.
+func resultNestError() error {
+	return &limitError{fmt.Sprintf("%v (gottp's limit: a macro's result nested %d deep, ResultNest)", ErrRecursion, ResultNest), ErrRecursion}
+}
+
 // nestError is the error of joins inside each other past JSJoinNest:
 // the Sandbox's own with sandbox.
 func nestError(n int, sandbox bool) error { return nestErrorOf("arrays joined", n, sandbox) }
