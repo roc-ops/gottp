@@ -377,7 +377,10 @@
     //    captures, or is a full row reading a run as literal words only
     //    where another full row of its group in the block does too
     //    (ruleDoubts, #770). Doubts only: the template is that of 62.
-    const GENERATOR_VERSION = 'generate-core/63';
+    // 64: the rule line of 63 may be runs of "=", and its runs may be
+    //    split by a "+" (`----+------`, the "+" in no column) (#1002).
+    //    Doubts only: the template is that of 63.
+    const GENERATOR_VERSION = 'generate-core/64';
 
     // ------------------------------------------------------------ samples
 
@@ -9453,7 +9456,9 @@
      * - the header is a line no data line reads, of two or more words,
      *   right over a rule line of two or more dash runs, each of its
      *   words inside one run and each run holding one of its words or
-     *   more: each run is one column;
+     *   more: each run is one column (runs of "=" too, and runs split by
+     *   a "+" rather than spaces, "----+------", the "+" in no column,
+     *   #1002);
      * - its rows are the lines at its indent up to a blank line, a
      *   shallower line, the next rule line of other runs or the header
      *   line right above it (another table's, #999 review), deeper
@@ -9498,11 +9503,21 @@
                 by.get(L).push({ tl, g });
             });
         });
-        const RULE = /^ *-+(?: +-+)+ *$/;
+        // (A rule line: two or more runs of "-", or of "=", split by
+        // spaces or by a "+" (with spaces or none around it), #1002. Each
+        // run is a column; a "+" is a boundary, in no column.)
+        const RULE = /^ *(?:-+(?: +| *\+ *)-+(?:(?: +| *\+ *)-+)*|=+(?: +| *\+ *)=+(?:(?: +| *\+ *)=+)*) *$/;
+        const runsOf = raw => {
+            const out = [];
+            const re = /-+|=+/g;
+            let m;
+            while ((m = re.exec(raw))) out.push({ start: m.index, end: m.index + m[0].length });
+            return out;
+        };
         all.forEach(lines => lines.forEach((H, i) => {
             const R = lines[i + 1];
             if (!R || by.has(H) || H.kind === 'blank' || !H.tokens || H.tokens.length < 2 || /\t/.test(H.raw) || !RULE.test(R.raw)) return;
-            const runs = simTokens(R.raw).toks;
+            const runs = runsOf(R.raw);
             const runOf = t => runs.findIndex(c => t.start >= c.start && t.end <= c.end);
             const heads = runs.map(() => 0);
             for (const t of simTokens(H.raw).toks) {
@@ -9520,8 +9535,9 @@
             // word spans, the header repeated (paged output); its rows go
             // on in the same columns, #999 review r999b.)
             const spans = x => simTokens(x).toks.map(t => t.start + ':' + t.end).join(' ');
-            const rule = spans(R.raw), head = spans(H.raw);
-            const same = x => !!x && RULE.test(x.raw) && spans(x.raw) === rule;
+            const runSpans = x => runsOf(x).map(t => t.start + ':' + t.end).join(' ') + '|' + x.trim()[0];
+            const rule = runSpans(R.raw), head = spans(H.raw);
+            const same = x => !!x && RULE.test(x.raw) && runSpans(x.raw) === rule;
             for (let j = i + 2; j < lines.length && lines[j].kind !== 'blank'; j++) {
                 const L = lines[j];
                 if (same(L)) continue;
