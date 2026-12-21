@@ -395,7 +395,9 @@
     // 66: a rule line of "=" runs under a header marks its columns as one
     //    of "-" or "~" runs does (headerSpans), when every run of the rule
     //    is of "=" (#692): "Time Stamp" over "==========" is one column.
-    //    A rule mixing "=" and "-" runs is still no column rule.
+    //    A rule mixing "=" and "-" runs is still no column rule, nor is
+    //    one over rows that end before their block does (a row pushed out
+    //    of the table, eqClosed).
     const GENERATOR_VERSION = 'generate-core/66';
 
     // ------------------------------------------------------------ samples
@@ -1679,6 +1681,12 @@
                         items.push({ kind: 'table', header: L, rows: own(more), rule, more: true });
                         i += 1 + more.length;
                     }
+                    // (A rule of "=" runs marks columns only where the
+                    // table's rows run to the end of their block, eqClosed:
+                    // a row pushed out of the table, read as a line or
+                    // section of its own, keeps the reading of a rule that
+                    // marks none, #692.)
+                    if (rule) rule.eqClosed = i >= lines.length || lines[i].kind === 'blank' || lines[i].kind === 'sep';
                     continue;
                 }
                 // In a section's body, it is a line under the section's
@@ -2958,9 +2966,11 @@
         // "~~~~~~~~~~" under "Time Stamp" is one column, #692. So does a
         // run of "=", when every run of the rule is one: "==========" under
         // "Time Stamp" too. A rule that mixes "=" runs with "-" runs is no
-        // column rule, as in ruleDoubts (#1002), #692.)
+        // column rule, as in ruleDoubts (#1002), #692. Nor is one over
+        // rows that end before their block does, eqClosed: a row pushed
+        // out of the table, #692.)
         const ruleToks = rule ? tokensOf(rule.raw) : [];
-        const eqRule = ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text));
+        const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text));
         const runs = ruleToks.filter(t => /^(?:-+|~+)$/.test(t.text) || (eqRule && /^=+$/.test(t.text)));
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
             const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));

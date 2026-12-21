@@ -112,6 +112,34 @@ test('#692: a rule of "=" runs and "-" runs mixed is still no column rule: "Time
     assert.equal(r.gate1.passed, false, fail);
 }));
 
+// A row pushed left out of the table by a wide number: the table's rows
+// end before their block does, and the row is read as a section of its
+// own. Under a "-" rule that is a silent wrong reading today (a documented
+// limit, below); under an "=" rule the runs mark no columns there, so the
+// table keeps its generate-core/65 reading, which fails gate 1.
+const PUSHED = [
+    ' Speed  Type Last Change Port    Vlan',
+    '------ ----- ----------- ------- ------',
+    '  6772  1208 241441312   bravo   none',
+    '  4121 180491249 6333    lab     trunk',
+    '373776613  3201 7946     lab     up',
+    '  9474  5566 7679        bravo   lab',
+    '  2457  2527 5186        none    bravo',
+    '  8277  9458 5413        trunk   edge',
+    '  6979 10006 7748        down    alpha',
+    '  6308   715 827218538   active  bravo',
+];
+
+test('#692: an "=" rule over rows that end before their block (a row pushed out) marks no columns: gate 1 fails, as before', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...restyle(PUSHED, '='))]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#692 limit: a row pushed left out of a table under a "-" rule is read as one of its rows', { todo: 'a row at another indent may be a row or a line of its own (#973, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...PUSHED)]));
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes(373776613) && Object.values(x).includes('up')), fail);
+}));
+
 // ---- Documented limits (#692). Each todo test pins the right reading;
 // its twin pins today's loud one. ----
 
