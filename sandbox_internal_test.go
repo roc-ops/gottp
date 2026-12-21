@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -803,6 +804,84 @@ var hostAccessGuards = map[string]string{
 	"editor/wasm/engine.go":                 "the browser editor's parser library calls only copy the files the page passes in and return the engine's JSON; they call no JavaScript a template names",
 }
 
+// hostAccessLinknames are the //go:linkname directives outside
+// internal/sandbox that reach no host, each by its file and its exact
+// text, and why. A linkname reaches any function, unexported ones
+// included, so every other directive, in these files or any other, is
+// host access still, and a file listed here has no other pass: the rest
+// of what it does is scanned as before.
+var hostAccessLinknames = map[string]string{
+	"internal/macro/jsbuiltins.go //go:linkname gojaCreateDataProperty github.com/dop251/goja.createDataProperty":               "goja's own CreateDataProperty on a JavaScript object of the macro's VM, for the JSON.parse reviver walk (PR #997): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaGet github.com/dop251/goja.(*Object).get":                                   "goja's own property read on a JavaScript object of the macro's VM, for the JSON.parse reviver walk and flat (PR #997): it runs only goja's object model and the script's own getters and Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaDelete github.com/dop251/goja.(*Object).delete":                             "goja's own property delete on a JavaScript object of the macro's VM, for the JSON.parse reviver walk (PR #997): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaObjectKeys github.com/dop251/goja.(*Runtime).object_keys":                   "goja's own Object.keys of a JavaScript object of the macro's VM, for the JSON.parse reviver walk (PR #997): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaToCallable github.com/dop251/goja.(*Runtime).toCallable":                    "goja's own callable of the JSON.parse reviver, a function of the macro's VM, as goja's walk calls it (PR #997 round 6): calling it runs only the script's own function, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaIsArray github.com/dop251/goja.isArray":                                     "goja's own IsArray of a JavaScript object of the macro's VM, for the JSON.parse reviver walk and flat (PR #997 round 6): it reads only goja's object model (a Proxy's target)",
+	"internal/macro/jsbuiltins.go //go:linkname gojaPlainKeys github.com/dop251/goja.(*baseObject).stringKeys":                  "goja's own enumerable string keys of an ordinary JavaScript object of the macro's VM, for the JSON.parse reviver walk (PR #997 round 6): it reads only the object's own property names, and is called only on an object whose implementation is *baseObject",
+	"internal/macro/jsbuiltins.go //go:linkname gojaHasProperty github.com/dop251/goja.(*Object).hasProperty":                   "goja's own HasProperty on a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaArraySpeciesCreate github.com/dop251/goja.arraySpeciesCreate":               "goja's own ArraySpeciesCreate for a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own species constructor and getters, under the same guards",
+	"internal/macro/jsbuiltins.go //go:linkname gojaCreateDataPropertyOrThrow github.com/dop251/goja.createDataPropertyOrThrow": "goja's own CreateDataPropertyOrThrow on a JavaScript object of the macro's VM, for flat as goja runs it (PR #997 round 6): it runs only goja's object model and the script's own Proxy traps, under the same guards",
+	"internal/macro/jsregexp2.go //go:linkname gojaEscapeInvalidUtf16 github.com/dop251/goja.escapeInvalidUtf16":                "goja's own rewrite of a RegExp source's unpaired surrogates as \\u escapes, so gottp counts regexp2's depth on the text goja gives it (PR #997 round 8): it reads only the string",
+	"internal/macro/jsregexp2.go //go:linkname gojaRegexpToUtf16 github.com/dop251/goja.convertRegexpToUtf16":                   "goja's own rewrite of a pattern's astral characters as \\u escape pairs, without the u flag, so gottp counts regexp2's depth on the text goja gives it (PR #997 round 8): it reads only the string",
+	"internal/macro/jsregexp2.go //go:linkname gojaRegexpToUnicode github.com/dop251/goja.convertRegexpToUnicode":               "goja's own rewrite of a pattern's \\u escape pairs as astral characters, with the u flag, so gottp counts regexp2's depth on the text goja gives it (PR #997 round 8): it reads only the string",
+}
+
+// linknameModules are the module versions the hostAccessLinknames
+// targets were reviewed against: a linkname reaches a function by name
+// with no check of its signature, so a module update that changes one
+// breaks memory safety silently, at run time (PR #997 round 7).
+var linknameModules = map[string]string{
+	"github.com/dop251/goja": "v0.0.0-20251103141225-af2ceb9156d7",
+}
+
+// TestLinknameModuleVersions: the build links each module a reviewed
+// //go:linkname targets at the version it was reviewed against, and
+// every such module is listed. It asks go list -m which version the
+// build resolves, so a replace directive that swaps in another version
+// or a fork fails it, and an exclude block or a second require line
+// doesn't (PR #997 round 8). A test binary's debug.ReadBuildInfo lists
+// no modules, so it can't say.
+func TestLinknameModuleVersions(t *testing.T) {
+	linked := func(module string) string {
+		out, err := exec.Command("go", "list", "-m", "-f", "{{.Version}}{{with .Replace}} replaced by {{.Path}} {{.Version}}{{end}}", module).CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -m %s: %v: %s", module, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for key := range hostAccessLinknames {
+		// key is "file //go:linkname local target"; the target's package
+		// path ends at the first "." after its last "/".
+		target := strings.Fields(key)[3]
+		slash := strings.LastIndex(target, "/")
+		target = target[:slash+strings.Index(target[slash:], ".")]
+		if _, ok := linknameModules[target]; !ok {
+			t.Errorf("%s targets module %s, which linknameModules doesn't list: add it at the version its linknames were reviewed against", key, target)
+		}
+	}
+	for module, reviewed := range linknameModules {
+		if got := linked(module); got != reviewed {
+			t.Errorf("the build links %s %q, but its //go:linkname targets (hostAccessLinknames, in internal/macro/jsbuiltins.go and jsregexp2.go) were reviewed against %s: re-check each linkname's signature, and what the target does, against the new version (and jsTypes, which reads goja's types by reflection), then update linknameModules", module, got, reviewed)
+		}
+	}
+}
+
+// hostAccessUnlisted is found, the places hostAccessInSource found in
+// the file at path, less the directives hostAccessLinknames lists for
+// that file, each of which it marks in listed.
+func hostAccessUnlisted(path string, found []string, listed map[string]bool) []string {
+	var out []string
+	for _, f := range found {
+		_, text, _ := strings.Cut(f, ": ")
+		if key := path + " " + text; hostAccessLinknames[key] != "" {
+			listed[key] = true
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 // hostAccess reports whether the selector pkg.name, in a file that imports
 // pkg from path, touches the host: reads a file or the environment,
 // writes, uses the network, starts a process or prints.
@@ -979,6 +1058,35 @@ func TestHostAccessScanFindsEachWay(t *testing.T) {
 	}
 }
 
+// TestHostAccessLinknamesExact: hostAccessLinknames passes only the
+// directive it lists, in the file it lists it for: another directive in
+// that file, the same one in another file, or one with another target
+// or local name is still host access.
+func TestHostAccessLinknamesExact(t *testing.T) {
+	const file = "internal/macro/jsbuiltins.go"
+	const listed = "//go:linkname gojaGet github.com/dop251/goja.(*Object).get"
+	if hostAccessLinknames[file+" "+listed] == "" {
+		t.Fatalf("%s isn't listed for %s", listed, file)
+	}
+	for _, c := range []struct {
+		path, text string
+		pass       bool
+	}{
+		{file, listed, true},
+		{"internal/macro/javascript.go", listed, false},
+		{file, "//go:linkname gojaGet os.ReadFile", false},
+		{file, "//go:linkname readFile github.com/dop251/goja.(*Object).get", false},
+		{file, "//go:linkname readFile os.ReadFile", false},
+		{file, "os.ReadFile", false},
+	} {
+		found := []string{c.path + ":10:1: " + c.text}
+		left := hostAccessUnlisted(c.path, found, map[string]bool{})
+		if got := len(left) == 0; got != c.pass {
+			t.Errorf("%s in %s: passed %v, want %v", c.text, c.path, got, c.pass)
+		}
+	}
+}
+
 // TestHostAccessGoesThroughSandbox fails when Go code outside
 // internal/sandbox reads a file or the environment, writes, uses the
 // network or prints, unless hostAccessGuards says how that file is guarded:
@@ -987,7 +1095,7 @@ func TestHostAccessScanFindsEachWay(t *testing.T) {
 // their own, which no template reaches) and the Python TTP sources are not
 // scanned.
 func TestHostAccessGoesThroughSandbox(t *testing.T) {
-	seen := map[string]bool{}
+	seen, listed := map[string]bool{}, map[string]bool{}
 	var unguarded []string
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1007,7 +1115,7 @@ func TestHostAccessGoesThroughSandbox(t *testing.T) {
 			return nil
 		}
 		path = filepath.ToSlash(path)
-		found := hostAccessIn(t, path)
+		found := hostAccessUnlisted(path, hostAccessIn(t, path), listed)
 		if len(found) == 0 {
 			return nil
 		}
@@ -1023,6 +1131,11 @@ func TestHostAccessGoesThroughSandbox(t *testing.T) {
 	sort.Strings(unguarded)
 	for _, u := range unguarded {
 		t.Errorf("%s touches the host outside internal/sandbox: go through a sandbox.Policy, or say in hostAccessGuards how the file is guarded", u)
+	}
+	for key := range hostAccessLinknames {
+		if !listed[key] {
+			t.Errorf("hostAccessLinknames lists %s, which is no longer there: remove it", key)
+		}
 	}
 	for path := range hostAccessGuards {
 		if !seen[path] {

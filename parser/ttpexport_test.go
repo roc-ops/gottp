@@ -712,6 +712,41 @@ func TestExportTTPColumnInVarsDuplicate(t *testing.T) {
 	}
 }
 
+// The column-in-vars warning's line counts the lines before a <vars>
+// body the way the line of the statement in it is counted, and as the
+// export's other warnings count lines: by "\n" (#953). A body whose
+// lines end in a lone "\r" is one line there, as the whole template is;
+// one with CRLF or LF endings has the statement's own line.
+func TestExportTTPColumnInVarsLineEnds(t *testing.T) {
+	group := "<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
+	for name, tc := range map[string]struct {
+		in   string
+		line int
+	}{
+		"LF":      {"<x/>\n<vars>\nk = 'y'\nk += \" | column('A')\"\n</vars>\n" + group, 4},
+		"CRLF":    {"<x/>\r\n<vars>\r\nk = 'y'\r\nk += \" | column('A')\"\r\n</vars>\r\n" + strings.ReplaceAll(group, "\n", "\r\n"), 4},
+		"lone CR": {"<vars>\rk = 'y'\rk += \" | column('A')\"\r</vars>\n" + group, 1},
+		// Lone CRs in the body, after LF lines above it: the "\n" lines.
+		"lone CR after LF lines": {"<x/>\n\n<vars>\rk = 'y'\rk += \" | column('A')\"\r</vars>\n" + group, 3},
+		// A mix: the statement after a lone CR is on the line the "\n"s
+		// before it give.
+		"lone CR inside LF lines": {"<vars>\nk = 'y'\rw = 1\nk += \" | column('A')\"\n</vars>\n" + group, 3},
+		// The same in CDATA.
+		"lone CR in CDATA": {"<vars><![CDATA[\rk = 'y'\rk += \" | column('A')\"\r]]></vars>\n" + group, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, ws := exportTTP(t, tc.in)
+			if out != tc.in {
+				t.Fatalf("changed:\n%q", out)
+			}
+			ws = slices.DeleteFunc(ws, func(w parser.TTPExportWarning) bool { return w.Name != "k" })
+			if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInVars || ws[0].Line != tc.line {
+				t.Fatalf("warnings %+v, want k at line %d", ws, tc.line)
+			}
+		})
+	}
+}
+
 // A template gottp compiles though its XML isn't well formed (a tag
 // never closed) keeps every column-in-vars
 // warning: when the scoped reading misses a variable the compile has with

@@ -764,6 +764,13 @@ func (c *Compiler) CompileTemplate(tmpl *parser.Template) (*CompiledTemplate, er
 			// macros fails the parse. One warning for all the blocks.
 			compiled.Warnings = appendPythonMacroWarning(compiled.Warnings)
 		}
+		if macro.Language == "javascript" || macro.Language == "js" {
+			// gottp's own refusal: goja would overflow the host's stack
+			// compiling it (#975).
+			if err := macroengine.CheckJSSource(macro.Content); err != nil {
+				return nil, fmt.Errorf("macro: %w", err)
+			}
+		}
 		if macro.Language == "" || macro.Language == "starlark" {
 			loaded, raised, err := macroengine.LoadStarlarkBlock(macro.Content, tmpl.Sandbox || c.quiet)
 			if raised {

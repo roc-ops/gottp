@@ -218,6 +218,11 @@ type Runtime struct {
 	// (#104, pythonMacroCall and pythonNotFound).
 	pythonMacros    map[string]bool
 	hasPythonMacros bool
+	// blockErr is the error of the first JavaScript <macro> block whose
+	// top-level code failed as it was registered (a limit, a thrown
+	// error, its 2 s): every parse, stream check and RunOutputs fails
+	// with it, so the block's macros aren't left out silently (#970).
+	blockErr error
 	// macroLimits are the template's macro limits (SetMacroLimits), and
 	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
 	// (macro.ResolveLimits; see callLimits).
@@ -355,7 +360,7 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 	}
 
 	// Register macros from compiled template
-	for _, m := range compiled.Macros {
+	for i, m := range compiled.Macros {
 		if macro.IsPythonLanguage(m.Language) {
 			// No engine runs it: its macros' calls fail the parse.
 			rt.hasPythonMacros = true
@@ -375,9 +380,12 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 		} else {
 			err = rt.macroRegistry.RegisterMacro(m.Language, "", m.Source)
 		}
+		if err != nil && rt.blockErr == nil && (m.Language == "javascript" || m.Language == "js") {
+			rt.blockErr = fmt.Errorf("<macro language=%q> block %d of the template: its top-level code failed, so its macros can't run: %w", m.Language, i+1, err)
+		}
 		if err != nil {
-			// Log the error but don't fail - allow template to continue
-			// This matches Python TTP behavior where macro errors are handled gracefully
+			// A JavaScript block's error fails each parse (blockErr);
+			// another language's is left as it was.
 			// The macro simply won't be available if registration fails
 			// TODO: Consider adding a logger here for debugging
 			_ = err
@@ -906,6 +914,9 @@ func (r *Runtime) ParseStream(
 	if err := r.staticStreamGate(); err != nil {
 		return err
 	}
+	if r.blockErr != nil {
+		return r.blockErr
+	}
 
 	// --- Setup: shared with Parse ---
 
@@ -1010,6 +1021,9 @@ func (r *Runtime) CheckStream(vars map[string]interface{}, options *ParseOptions
 	}
 	if err := r.staticStreamGate(); err != nil {
 		return err
+	}
+	if r.blockErr != nil {
+		return r.blockErr
 	}
 	run := r.beginParse()
 	vars = run.applyParseOptions(vars, options)

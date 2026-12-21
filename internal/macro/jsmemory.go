@@ -30,7 +30,7 @@ import (
 // made, which counts a value already made (Meter.Made). The
 // prelude keeps its own copies of the built-ins it uses, so that a macro
 // can't change them under it.
-const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk, jwin, clock, jq) {
+const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, normed, kind, quoted, scale, iters, parts, calm, quiet, ctor, put, enter, leave, locale, glue1, glue2, allocs, junk, jwin, clock, jq, tooDeep, nest) {
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
@@ -1234,6 +1234,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 					if (!ce && kind(e) !== 1) ep++;
 					var el = len(e);
 					if (el === 0) continue;
+					// Past JSJoinNest, as goja's flat (#970 round 1):
+					// an array holding itself never ends.
+					if (t >= nest) tooDeep(0);
 					t++;
 					arrs[t] = e; ls[t] = el; is[t] = 0; qe[t] = ce ? ep : -1;
 					if (t > deep) { deep = t; tot += 4 * elem; }
@@ -1724,6 +1727,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		function size(v, indent, depth, memo) {
 			if (typeof v === "string") return v.length + 2;
 			if (v === null || typeof v !== "object") return 24;
+			if (depth >= nest) tooDeep(1);
 			var m = apply(mapGet, memo, [v]);
 			if (m !== undefined) return m;
 			apply(mapSet, memo, [v, 0]); // a cycle: stringify throws
@@ -1766,7 +1770,12 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				var c = isArray(this) ? 1 : Str(key).length + 4;
 				if (gap > 0) c += 1 + gap * (top + 1);
 				if (typeof value === "string") c += 2 * value.length < small ? value.length + 2 : quoted(value);
-				else if (isObj(value) && typeof value !== "function") { c += 2; stack[top] = value; }
+				else if (isObj(value) && typeof value !== "function") {
+					// Nested past JSJoinNest, it fails, as goja's
+					// stringify of it took time square in its depth.
+					if (top >= nest) tooDeep(1);
+					c += 2; stack[top] = value;
+				}
 				else c += 24;
 				tot += 2 * c;
 				if (tot - seen >= small) { seen = tot; if (est(tot) >= small) fits(est(tot), what); }
@@ -2016,7 +2025,16 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		// join makes at most a 64th of the budget at jsJunkRate.
 		vm.ToValue(func(goja.FunctionCall) goja.Value {
 			return vm.ToValue(float64(time.Since(t0)))
-		}), vm.ToValue(jq))
+		}), vm.ToValue(jq),
+		// tooDeep(k): flat (0) or JSON.stringify (1) nested past
+		// JSJoinNest (nest) fails, as the joins do (#970 round 1).
+		vm.ToValue(func(k int) {
+			what := "arrays flattened"
+			if k == 1 {
+				what = "values stringified"
+			}
+			fail(nestErrorOf(what, JSJoinNest, sandbox))
+		}), vm.ToValue(JSJoinNest))
 	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
 			// The joins stop it as they start or end a level; a macro's
