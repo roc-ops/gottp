@@ -432,7 +432,7 @@ func (x *extender) runMacro(name, content string) (string, error) {
 			if x.goMacro != nil && x.goMacro(name) {
 				return "", fmt.Errorf("<extend macro=%q>: %q is a Go macro (CompileOptions.Functions.Macro or AddFunction with scope \"macro\"), which takes a dict, not the extended template's text; Python TTP runs a macro added with add_function on the text, which gottp can't do with a Go macro: write the macro in the template's <macro> tag", name, name)
 			}
-			x.warnings = append(x.warnings, fmt.Sprintf("<extend macro=%q>: no <macro> of the template defines %q, so the extended template is used as it is (as in Python TTP)", name, name))
+			x.warnings = append(x.warnings, fmt.Sprintf("<extend macro=%q>: no <macro> of the template that loads defines %q, so the extended template is used as it is (as in Python TTP); a <macro> that fails to load fails the compile, with its error", name, name))
 			return content, nil
 		}
 		return "", fmt.Errorf("<extend> macro %s failed: %w", name, err)

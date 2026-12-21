@@ -362,13 +362,34 @@ func (l callLimits) depthError() error {
 	return depthError(int(l.MaxDepth))
 }
 
+// ResultNest is how deep a macro's result (or its data, as it returns)
+// may nest dicts, lists, tuples, arrays and objects: converting one to Go
+// recursed once a level, and checked each level against those it was
+// inside, so a result nested a million deep took time square in its depth
+// (a JavaScript or Starlark macro ran for minutes after it returned) or
+// overflowed a smaller stack than Go's default (PR #997 round 2). Past it
+// the macro fails with RecursionError, with or without the Sandbox: Python
+// TTP's json.dumps of a result nested about 1,000 deep raises one too. A
+// variable for tests.
+var ResultNest = 1_000
+
+// resultNestError is the error of a macro's result nested past
+// ResultNest.
+func resultNestError() error {
+	return &limitError{fmt.Sprintf("%v (gottp's limit: a macro's result nested %d deep, ResultNest)", ErrRecursion, ResultNest), ErrRecursion}
+}
+
 // nestError is the error of joins inside each other past JSJoinNest:
 // the Sandbox's own with sandbox.
-func nestError(n int, sandbox bool) error {
+func nestError(n int, sandbox bool) error { return nestErrorOf("arrays joined", n, sandbox) }
+
+// nestErrorOf is the error of what (arrays joined, arrays flattened,
+// values stringified, JSON text nested) past n deep.
+func nestErrorOf(what string, n int, sandbox bool) error {
 	if sandbox {
-		return &capError{fmt.Sprintf("%v (the Sandbox's limit: arrays joined %d deep)", ErrRecursion, n)}
+		return &capError{fmt.Sprintf("%v (the Sandbox's limit: %s %d deep)", ErrRecursion, what, n)}
 	}
-	return &limitError{fmt.Sprintf("%v (gottp's limit: arrays joined %d deep, with MacroLimits.ParseAlloc)", ErrRecursion, n), ErrRecursion}
+	return &limitError{fmt.Sprintf("%v (gottp's limit: %s %d deep)", ErrRecursion, what, n), ErrRecursion}
 }
 
 // capError is a recursion past one of the Sandbox's own caps

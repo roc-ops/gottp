@@ -316,7 +316,7 @@ JavaScript Macros
 JavaScript macros (``language="js"``) use the goja runtime. They are a gottp
 extension: Python TTP reads every ``<macro>`` as Python.
 
-Every ``<macro language="js">`` block runs in a call's VM, in order, so the functions of every block exist and a later block's function replaces an earlier one's of the same name (#366). A block whose top-level ``let`` or ``const`` repeats an earlier block's fails to load and is skipped, as a block whose code throws is.
+Every ``<macro language="js">`` block runs in a call's VM, in order, so the functions of every block exist and a later block's function replaces an earlier one's of the same name (#366). A block whose top-level ``let`` or ``const`` repeats an earlier block's throws a ``SyntaxError`` as it runs, and so fails every parse of the template with an error naming the block, as a block whose top-level code throws does (see `Macro Limits`_). A Starlark block differs: one whose syntax doesn't compile is skipped with a compile warning, as Python TTP skips it, and one whose top-level code raises fails the compile. gottp compiles a JavaScript block as it runs it, so a JavaScript block with a syntax error fails every parse too, where a Starlark block with one is skipped.
 
 Numbers reach a JavaScript macro as JS numbers (float64). An integer beyond int64, such as one from a JSON ``<vars>`` or ``<lookup>`` (a ``*big.Int`` in gottp), and a ``uint64`` from ``to_int`` are numbers too, rounded to the nearest float64 beyond 2\*\*53, as such JSON ints were before gottp kept their digits. They are not BigInts, since JS arithmetic that mixes a BigInt and a number throws.
 
@@ -511,16 +511,82 @@ records can take many times ``Timeout``; ``ParseSteps``, ``ParseTimeout`` and
 the context bound the whole parse. With ``Sandbox``, ``MaxDepth`` turned off or
 set above 3,000 is 3,000, the Sandbox's own limit: a recursion past it fails
 with ``RecursionError`` (naming the Sandbox's limit, and matching
-``gottp.ErrSandbox``) before Go's stack would end the process. goja's way back
+``gottp.ErrSandbox``) before Go's stack would end the process (a recursive
+walk inside goja or go.starlark.net still can, for now: see the warning
+below). goja's way back
 out of a recursion through a built-in (a ``toString`` that calls ``String`` on
 itself, a ``sort`` comparator) takes time that grows with the square of the
 depth, about 0.25 s at 3,000 and 2.5 s at 10,000, so the limit is no higher. With
 ``ParseAlloc`` off too, the Sandbox's JavaScript checks still run, with no
 budget (and cost what they do with one, about 0.3 ms a JavaScript macro call),
 so its limit of 1,000 arrays joined inside each other still holds:
-an array nested deeper, which goja's own joins, fails loudly with
-``Sandbox``, so an array that holds itself fails well within the default
-``Timeout``. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
+an array nested deeper, which goja's own joined, fails loudly, so an array
+that holds itself fails well within the default ``Timeout``. Without
+``Sandbox``, whatever the limits, the same 1,000 is gottp's limit
+(`#970 <https://github.com/roc-ops/gottp/issues/970>`_): a join of an array
+that holds itself fails the macro with ``RecursionError`` naming it, where
+goja's own join overflowed Go's stack and ended the process. A JavaScript
+block, or a string given to ``eval`` or ``Function``, nested about 100,000
+brackets deep, or with about 200,000 names and operators in one chain that
+goja's parser nests (one unbroken expression such as ``q+q+...q``, or a
+chain of ``if``, ``else``, labels or loops), fails with an error naming gottp's limit (``JSSourceNest``,
+matching ``gottp.ErrMacroLimit``), the block at the compile, with or
+without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
+goja's parser overflowed Go's stack at about 480,000. A source shorter than
+100,000 bytes is not scanned for it. In a regular expression literal, its
+depth counts as for ``JSRegexpNest`` below. For a source goja parses
+without a syntax error, the scan never counts less than goja nests, however goja's lexer splits the source into tokens, for
+every kind of nesting goja's parser and compiler recurse on (brackets,
+regular expression literals, and chains of operators, unary operators,
+arrows, ternaries, assignments, member accesses and calls, ``if``, ``else``,
+labels and loops): where a ``/`` may start a regular expression or divide (after a ``}``, a keyword
+used as a name, or a line break), or a ``}`` may close a block or a
+template's ``${}``, it counts each reading at once and keeps the deepest.
+A ``#!`` line at the very start of a source (an ``eval`` string's included)
+is a comment, as goja reads it. A source the scan can't read past some byte
+in any way goja's lexer may, which goja can't parse either, fails loudly
+(``JavaScript source gottp can't read past byte N ...``, matching
+``gottp.ErrMacroLimit``) rather than run unchecked. It can count more than
+goja does, never less. In the real code measured it stays far under the
+limit: 401 real JavaScript files of 100 KB to 9 MB that goja parses (bundles
+and libraries, minified or not, 193 MB in all), each with and without a
+leading ``#!`` line, count at most as much as 2,009 brackets, against the
+limit of 100,000, and a 3 MB bundle of five libraries counts the same
+however many copies of it follow each other. That covers the files measured
+and the forms named here, not every source: a statement the scan reads more
+than one way, repeated many thousands of times, can still add a little each
+time (statements on lines of their own, back to back: ``{ a(); }`` adds
+about 1 a line; ``{}/[)]/``, an empty block and then a regular expression,
+about 2; ``while (a) { b(); }`` about 3; ``{}/a/`` and ``while (i < n)
+i++;`` about 4; ``do a(); while (b)`` without a ``;`` about 5; ``while (a)
+while (b) c();`` about 6; and ``while (q.length) q.shift()();`` about 7).
+Any other statement in between resets the count, so only a crafted source
+reaches the limit, with many thousands of them in a row: 60,000 lines of
+``while (i < n) i++;`` are refused. ``var a = {} / 2`` runs as before, as do
+long runs of statements
+without semicolons that have a ``}`` and then a regular expression on the
+next line, lookup tables of 25,000 ternaries (``x===1?"v1":...``), and long
+runs of statements that divide bracketed operands (``h = Math.sqrt((a - b) /
+c) / Math.cos((d - e) / f);``): a ``/`` after the ``)`` of a call or a
+grouping is a division, never a regular expression. A source
+with a syntax error isn't covered: see the known limits below. With or without ``Sandbox``, ``flat`` of
+an array that holds itself, or of arrays nested more than 1,000 deep, fails
+the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
+pattern nested more than 250,000 deep (groups as JavaScript reads it, where a
+class ends at its first ``]``; or classes subtracted from classes as
+regexp2 reads it, counted exactly as regexp2's parser recurses, with the
+``u`` flag and without it whatever the flags, as a RegExp made from another
+with new flags compiles its source again under them, so classes
+side by side, such as ``[!-[a]`` repeated, are two levels, not one per
+``-[``) given to ``new RegExp``,
+``RegExp``, ``compile``, ``match``, ``matchAll`` or ``search`` fails it with
+an error naming ``JSRegexpNest``; ``JSON.parse`` of a text nested more
+than 1,048,576 deep fails it with ``RecursionError``, as does a reviver
+whose walk goes more than 1,048,576 levels deep (``JSON values revived``):
+goja overflowed Go's stack on each. A block's top-level code is checked as
+a macro's body is: what it gives ``eval``, ``Function`` or a ``RegExp``. With the memory checks (``Sandbox`` or ``ParseAlloc``),
+``JSON.stringify`` of a value nested more than 1,000 deep fails with
+``RecursionError`` (``values stringified 1000 deep``) too. Starlark checks ``MaxDepth`` and ``Timeout`` every few hundred
 steps, so a recursion can go a little past ``MaxDepth``, and a call inside
 one long built-in (sorting a huge list) stops only when the built-in returns;
 a JavaScript call inside one long native function (a regular expression on a
@@ -531,8 +597,56 @@ No limit bounds memory: ``"a" * 10**9`` runs, and ``s = s + s`` in a loop
 doubles the string every few steps, long before ``MaxSteps``. Neither
 go.starlark.net nor goja counts what a macro allocates, so run templates from
 an untrusted source in a process with an OS memory limit (a cgroup,
-``ulimit -v``, or ``GOMEMLIMIT`` with a watchdog that stops the process). A JavaScript block's top-level code that runs for 2 s when the
-template's runtime registers it is skipped, as a block that fails to load.
+``ulimit -v``, or ``GOMEMLIMIT`` with a watchdog that stops the process). A JavaScript block whose top-level code fails when the template's runtime
+registers it (one of these limits, a thrown error such as a ``SyntaxError``,
+or 2 s of running) fails every parse of the template with an error naming
+the block and the cause (``<macro language="js"> block 1 of the template:
+its top-level code failed, so its macros can't run: ...``), with or without
+the Sandbox. Such a block was skipped, so a group that named one of its
+macros parsed without it.
+
+.. warning::
+
+   **Known limits of v0.5.6: the Sandbox does not yet protect the host
+   against these** (`#1001 <https://github.com/roc-ops/gottp/issues/1001>`_, planned for v0.6.0).
+   goja and go.starlark.net walk these values recursively on Go's stack, so
+   each can end the host process with a fatal Go stack overflow, with
+   ``Sandbox`` on, at its default limits except as noted, as well as without it:
+
+   * a JavaScript prototype chain a few million objects long (``Object.create``,
+     ``Object.setPrototypeOf``, ``__proto__``, ``class extends``, ``new``),
+     when a property it doesn't have is set or read, or an object at its end is
+     converted to a string (5 million and a property set ended a process with
+     Go's 1 GB stack);
+   * a JavaScript Proxy of a Proxy … millions deep, or a chain that mixes
+     Proxies and prototypes (with Go's 1 GB stack, a Proxy-only chain deep
+     enough to overflow it takes longer to build than the default 2 s
+     ``Timeout``, so it needs a longer ``Timeout`` or a smaller stack; a mixed
+     chain is cheaper to build);
+   * a JavaScript source with a syntax error (a block, or a string given to
+     ``eval`` or ``Function``): the ``JSSourceNest`` scan's count is a bound
+     only for a source goja parses, and goja's parser goes on past a syntax
+     error and can nest deeper than the count there, so such a source of
+     100,000 bytes or more can still overflow Go's stack before goja reports
+     the error;
+   * a host that lowers Go's stack limit: macros compile and run on the
+     caller's goroutine, so their stack limit is the process's
+     (``debug.SetMaxStack``, 1 GB by default on 64-bit systems), which
+     neither gottp nor the Sandbox sets. The ``JSSourceNest`` scan, and its
+     100,000-byte threshold below which a source isn't scanned, assume that
+     default; with a lower limit, a source just under the threshold can still
+     crash the process (a 99 KB chain of 33,000 arrow functions,
+     ``a=>a=>…``, ends a process whose limit is 64 MB, and fails loudly at
+     128 MB and above);
+   * a Starlark tuple nested about 1.5 million deep (``a = (a,)`` in a loop,
+     well within the default ``MaxSteps``) used as a dict key, put in a set, or
+     given to ``str()``.
+
+   And Starlark ``str()`` or ``repr()`` of a list or dict nested deeply runs to
+   its end without checking ``Timeout``, in time that grows with the square of
+   the depth (200,000 deep took 26 s with the default 2 s ``Timeout``). Until
+   then, run templates from an untrusted source in a process whose loss the
+   host can survive (a worker process), as well as with ``Sandbox``.
 
 Macro Errors
 ------------
@@ -545,6 +659,8 @@ gottp handles a macro that can't run as Python TTP 0.10.1 does:
 * **A block that doesn't compile** (a syntax error) is skipped with a compile warning, as Python TTP logs a ``SyntaxError`` and skips the block. The other blocks still load.
 * **A block whose top-level code raises** fails the compile, as it fails Python TTP's template load.
 * **A result that holds itself** (``d["self"] = d; return d``) fails the parse with an error that names the macro and matches ``gottp.ErrMacroCyclicResult`` (`#396 <https://github.com/roc-ops/gottp/issues/396>`_), in Starlark and JavaScript. Python TTP keeps such a dict, but a gottp result is plain Go data, which can't hold a cycle; gottp used to crash with a fatal stack overflow. A cycle in a value the macro doesn't return (it edits ``data`` and returns a new dict) is dropped with ``data``, as in TTP. A dict the records share (a lookup's result) that a Starlark macro makes hold itself (``d["x"]["self"] = d["x"]``) stays that way, as in TTP, so a macro that then returns a new dict or ``False`` parses as in TTP; the parse fails only when a result holds it: the record the macro returns, a record saved before, or one saved after.
+* **A JavaScript engine panic**, where goja panics with a Go value rather than throwing (a pattern Go's regexp takes and regexp2 rejects, such as ``/[!-[a]/``, matched past the start or on a string that isn't ASCII), fails the macro call, or the parse of a block whose top-level code does it, with an error that names the macro or block and matches ``gottp.ErrMacroPanic``, even inside a ``try``. The host process goes on.
+* **A result nested too deeply**, more than 1,000 dicts, lists, tuples, arrays or objects deep (``data`` itself counts), fails the macro with ``RecursionError: maximum recursion depth exceeded (gottp's limit: a macro's result nested 1000 deep, ResultNest)``, in Starlark and JavaScript, with or without ``Sandbox``, as Python TTP's ``json.dumps`` of one raises ``RecursionError``. gottp's conversion of one to Go overflowed Go's stack and ended the host process. A JavaScript ``Error``, ``RegExp`` or ``arguments`` object in a result converts as before, as a map of its own enumerable properties or a list.
 * **An input macro that returns something other than the text** (a ``str``), ``True``, ``False`` or ``None`` fails the parse with the exception Python TTP raises when it parses that value as the text, such as ``TypeError: expected string or bytes-like object, got 'tuple'`` for ``return data, True`` (`#340 <https://github.com/roc-ops/gottp/issues/340>`_). gottp used to parse the value's text.
 * **A malformed** ``macro()`` **call** fails the compile, as Python TTP raises ``TypeError``. Match variable, input and output ``macro()`` take exactly one name, positional or as ``macro_name=``, so ``macro()``, ``macro('a', 'b')`` and input or output ``macro=""`` and ``macro="a, b"`` are errors. A group ``macro()`` takes any number of names and no keywords.
 * **Macro names are read as written**, never as template variables, so a ``<vars>`` entry or a recorded variable with the same name as a macro doesn't hide it. Only a ``chain`` name (group ``chain="name"`` or match variable ``chain('name')``) is looked up in the template variables, as in Python TTP.
