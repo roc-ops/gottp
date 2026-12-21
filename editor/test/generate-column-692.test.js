@@ -112,6 +112,68 @@ test('#692: a rule of "=" runs and "-" runs mixed is still no column rule: "Time
     assert.equal(r.gate1.passed, false, fail);
 }));
 
+// An "=" rule whose runs don't pair one to one with the header's cells
+// (words one space apart) marks no columns: the table keeps its
+// generate-core/65 reading (review r1008a). A rule with a run short
+// ("Role" under none) once gave "Role" to the nearest run and merged two
+// columns ("4564     633" in one field); a run under two cells merged them.
+test('#692: right-aligned counts under "Rx Pkts" leave its "=" run one column: "IKE Peer" keeps its dates whole', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        'Owner  IKE Peer                  Role      Card Type                 Rx Pkts',
+        '=====  ========================  =======   ========================  =======',
+        '54981  Sun Nov 24 18:48:35 2025  eth32     Mon Aug 20 21:23:26 2014    31456',
+        '    7  Sat Oct 24 12:19:31 2014  Gi0/1     Wed Mar 26 02:20:27 2024        8',
+        '   96  Wed Dec 26 04:49:15 2026  standby   Tue Jun 13 12:33:17 2023   632729',
+    )]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = records(r.samples[0].output);
+    assert.equal(recs.length, 3, fail);
+    assert.ok(recs.some(x => Object.values(x).includes('Sun Nov 24 18:48:35 2025') && Object.values(x).includes(31456)), fail);
+}));
+
+test('#692: an "=" rule with a header cell under no run marks no columns: Mode and Role stay two fields', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        'Type              Count       Card Type  Mode    Role',
+        '==============    =========   =========  ======',
+        '198.51.100.168    345341563   spare-7    4564     633',
+        '192.0.2.60        153309616   core-5     490273    62',
+        '203.0.113.32      119184945   eth17      74        64',
+    )]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = records(r.samples[0].output);
+    assert.equal(recs.length, 3, fail);
+    assert.ok(recs.some(x => Object.values(x).includes(4564) && Object.values(x).includes(633)), fail);
+    assert.ok(!recs.some(x => Object.values(x).some(v => typeof v === 'string' && /4564\s+633/.test(v))), fail);
+}));
+
+test('#692: an "=" rule one run short of the header reads as before: "Card Type" whole, gate 1 passes', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        'Port     Vlan   Mode     Card Type',
+        '=======  =====  =======',
+        'Gi0/1    10     access   48-port GE',
+        'Gi0/2    20     trunk    24-port XE',
+        'Gi0/3    30     access   48-port GE',
+    )]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = records(r.samples[0].output);
+    assert.equal(recs.length, 3, fail);
+    assert.ok(recs.some(x => Object.values(x).includes('24-port XE') && Object.values(x).includes('trunk')), fail);
+}));
+
+test('#692: an "=" run under two header cells marks no columns: Vlan and Mode stay two fields', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        'Port     Vlan   Mode     State',
+        '=======  ==============  =======',
+        'Gi0/1    10     access   up',
+        'Gi0/2    20     trunk    down',
+        'Gi0/3    30     access   up',
+    )]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = records(r.samples[0].output);
+    assert.equal(recs.length, 3, fail);
+    assert.ok(recs.some(x => Object.values(x).includes(20) && Object.values(x).includes('trunk') && Object.values(x).includes('down')), fail);
+}));
+
 // A row pushed left out of the table by a wide number: the table's rows
 // end before their block does, and the row is read as a section of its
 // own. Under a "-" rule that is a silent wrong reading today (a documented
@@ -138,6 +200,12 @@ test('#692: an "=" rule over rows that end before their block (a row pushed out)
 test('#692 limit: a row pushed left out of a table under a "-" rule is read as one of its rows', { todo: 'a row at another indent may be a row or a line of its own (#973, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
     const { r, fail } = await check(bridge, named([lines(...PUSHED)]));
     assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes(373776613) && Object.values(x).includes('up')), fail);
+}));
+test('#692 limit twin: a row pushed left out of a table under a "-" rule is read as a line of its own, gate 1 passing (silent, as on generate-core/65)', withEngine(async (t, bridge) => {
+    // Pins today's silent reading, so a change to it shows here.
+    const { r, fail } = await check(bridge, named([lines(...PUSHED)]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(!records(r.samples[0].output).some(x => Object.values(x).includes(373776613) && Object.values(x).includes('up')), fail);
 }));
 
 // ---- Documented limits (#692). Each todo test pins the right reading;
@@ -236,6 +304,13 @@ const STACKED = [
 test('#692 limit: header lines stacked over a "-+-" rule are no record', { todo: 'stacked header lines are a known limit (#974, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
     const { r, fail } = await check(bridge, named([lines(...STACKED)]));
     assert.ok(!records(r.samples[0].output).some(x => Object.values(x).includes('LinkUpDown')), fail);
+}));
+test('#692 limit twin: the same stacked header over a rule of "-" runs (no "+") reads its last header line as a record, gate 1 passing (silent, as on generate-core/65)', withEngine(async (t, bridge) => {
+    // Pins today's silent reading of the "-" twin, so a change to it shows here.
+    const ls = STACKED.map((l, i) => (i === 3 ? l.replace(/\+/g, ' ') : l));
+    const { r, fail } = await check(bridge, named([lines(...ls)]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('LinkUpDown')), fail);
 }));
 test('#692 limit twin: the same table under a one-line header and its "-+-" rule reads each row whole', withEngine(async (t, bridge) => {
     const { r, fail } = await check(bridge, named([lines(STACKED[1], ...STACKED.slice(3))]));

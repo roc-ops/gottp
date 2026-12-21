@@ -397,7 +397,8 @@
     //    is of "=" (#692): "Time Stamp" over "==========" is one column.
     //    A rule mixing "=" and "-" runs is still no column rule, nor is
     //    one over rows that end before their block does (a row pushed out
-    //    of the table, eqClosed).
+    //    of the table, eqClosed), nor one whose runs don't pair with the
+    //    header's words (eqPaired, review r1008a).
     const GENERATOR_VERSION = 'generate-core/66';
 
     // ------------------------------------------------------------ samples
@@ -2960,6 +2961,51 @@
      *
      * Returns [{start, end, words}] left to right.
      */
+    /**
+     * eqPaired tells whether the runs of an "=" rule pair with the header's
+     * words and the rows agree (#692 review r1008a). By positions alone:
+     * - each header word lies inside exactly one run, and each run is
+     *   over at least one word;
+     * - the words under one run are one space apart ("Time Stamp"), and
+     *   no row has a gap of two spaces or more, between two values
+     *   under that run, over the space between two of them ("eth96
+     *   eth52" under "Last Change Tx Bytes" is two columns; a count
+     *   right-aligned under "Rx Pkts" is one value);
+     * - two words one space apart under two runs ("SNo. Label/ID" over
+     *   "==== ========") are two columns only where every row has a value
+     *   under each run, none over the gap between the runs and none one
+     *   space after a value under the first ("full duplex" under "Port
+     *   List" over "==== ======" is one value);
+     * - no row value lies under two runs.
+     */
+    function eqPaired(words, runs, rows) {
+        const inside = (w, t) => w.start >= t.start && w.end <= t.end;
+        const of = words.map(w => runs.findIndex(t => inside(w, t)));
+        if (of.some(k => k < 0)) return false;
+        if (runs.some((t, k) => !of.includes(k))) return false;
+        const toks = rows.map(r => tokensOf(r.raw));
+        if (toks.some(ts => ts.some(x => runs.filter(t => overlap(x, t) > 0).length > 1))) return false;
+        for (let k = 1; k < words.length; k++) {
+            const gap = words[k].start - words[k - 1].end;
+            if (of[k] === of[k - 1]) {
+                if (gap !== 1) return false;
+                const c = words[k - 1].end, t = runs[of[k]];
+                const wide = toks.some(ts => ts.some((x, m) => m > 0 && overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0 && ts[m - 1].end <= c && x.start > c && x.start - ts[m - 1].end >= 2));
+                if (wide) return false;
+            } else if (gap === 1) {
+                const a = runs[of[k - 1]], b = runs[of[k]];
+                const hole = { start: a.end, end: b.start };
+                const two = toks.every(ts => {
+                    if (ts.some(x => overlap(x, hole) > 0)) return false;
+                    const xa = ts.filter(x => overlap(x, a) > 0), xb = ts.filter(x => overlap(x, b) > 0);
+                    return xa.length > 0 && xb.length > 0 && xb[0].start - xa[xa.length - 1].end >= 2;
+                });
+                if (!two) return false;
+            }
+        }
+        return true;
+    }
+
     function headerSpans(H, rows, rule, split) {
         const words = tokensOf(H.raw);
         // (A run of "~", xr's rule, marks a column as one of "-" does:
@@ -2968,9 +3014,11 @@
         // "Time Stamp" too. A rule that mixes "=" runs with "-" runs is no
         // column rule, as in ruleDoubts (#1002), #692. Nor is one over
         // rows that end before their block does, eqClosed: a row pushed
-        // out of the table, #692.)
+        // out of the table, #692. Nor is one whose runs don't pair with
+        // the header's words, or whose rows disagree with the pairing
+        // (eqPaired), #692 review r1008a.)
         const ruleToks = rule ? tokensOf(rule.raw) : [];
-        const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text));
+        const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text)) && eqPaired(words, ruleToks, rows);
         const runs = ruleToks.filter(t => /^(?:-+|~+)$/.test(t.text) || (eqRule && /^=+$/.test(t.text)));
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
             const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
