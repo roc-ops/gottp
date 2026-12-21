@@ -555,10 +555,15 @@ limit of 100,000, and a 3 MB bundle of five libraries counts the same
 however many copies of it follow each other. That covers the files measured
 and the forms named here, not every source: a statement the scan reads more
 than one way, repeated many thousands of times, can still add a little each
-time (``{}/[)]/`` on a line of its own, an empty block and then a regular
-expression, adds about 2 a line, and ``{}/a/`` about 4), so a long generated
-source of such statements can reach the limit (about 50,000 lines of
-``{}/a/``). ``var a = {} / 2`` runs as before, as do long runs of statements
+time (statements on lines of their own, back to back: ``{ a(); }`` adds
+about 1 a line; ``{}/[)]/``, an empty block and then a regular expression,
+about 2; ``while (a) { b(); }`` about 3; ``{}/a/`` and ``while (i < n)
+i++;`` about 4; ``do a(); while (b)`` without a ``;`` about 5; ``while (a)
+while (b) c();`` about 6; and ``while (q.length) q.shift()();`` about 7).
+Any other statement in between resets the count, so only a crafted source
+reaches the limit, with many thousands of them in a row: 60,000 lines of
+``while (i < n) i++;`` are refused. ``var a = {} / 2`` runs as before, as do
+long runs of statements
 without semicolons that have a ``}`` and then a regular expression on the
 next line, lookup tables of 25,000 ternaries (``x===1?"v1":...``), and long
 runs of statements that divide bracketed operands (``h = Math.sqrt((a - b) /

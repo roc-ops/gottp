@@ -68,7 +68,11 @@ func stackChildParts(t *testing.T, n int, limit time.Duration) int {
 }
 
 // stackChildPartsStack is stackChildParts with a Go stack of stack
-// bytes, or Go's default (1 GB) for 0.
+// bytes, or Go's default (1 GB) for 0. Its callers' even parts run
+// without the Sandbox and odd parts with it: under -race only the
+// Sandbox's parts run, as in stackChildPartsSandbox, and the runs
+// without -race cover the rest (PR #997 round 15, so that the race job
+// stays well in its time on a slow runner).
 func stackChildPartsStack(t *testing.T, n int, limit time.Duration, stack int) int {
 	t.Helper()
 	if v, ok := strings.CutPrefix(os.Getenv(stackChildEnv), t.Name()+"#"); ok {
@@ -83,6 +87,9 @@ func stackChildPartsStack(t *testing.T, n int, limit time.Duration, stack int) i
 	}
 	name := t.Name()
 	for i := 0; i < n; i++ {
+		if raceEnabled && i%2 == 0 {
+			continue
+		}
 		t.Run(fmt.Sprintf("part %d", i), func(t *testing.T) {
 			runStackChild(t, name, fmt.Sprintf("%s#%d", name, i), limit)
 		})
@@ -130,9 +137,14 @@ func stackLimitHalf(h int) []stackLimit {
 }
 
 // runStackChild runs test name in a child process, with stackChildEnv
-// set to env, and fails t on the child's failure, or after limit.
+// set to env, and fails t on the child's failure, or after limit (three
+// times limit under -race, where a child runs several times slower, and
+// slower again beside others on a slow runner: PR #997 round 15).
 func runStackChild(t *testing.T, name, env string, limit time.Duration) {
 	t.Helper()
+	if raceEnabled {
+		limit *= 3
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.count=1", "-test.v")
