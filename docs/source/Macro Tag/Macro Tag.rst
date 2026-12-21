@@ -534,8 +534,8 @@ matching ``gottp.ErrMacroLimit``), the block at the compile, with or
 without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
 goja's parser overflowed Go's stack at about 480,000. A source shorter than
 100,000 bytes is not scanned for it. In a regular expression literal, its
-depth counts as for ``JSRegexpNest`` below. The scan never counts less
-than goja nests, however goja's lexer splits the source into tokens, for
+depth counts as for ``JSRegexpNest`` below. For a source goja parses
+without a syntax error, the scan never counts less than goja nests, however goja's lexer splits the source into tokens, for
 every kind of nesting goja's parser and compiler recurse on (brackets,
 regular expression literals, and chains of operators, unary operators,
 arrows, ternaries, assignments, member accesses and calls, ``if``, ``else``,
@@ -550,7 +550,10 @@ in any way goja's lexer may, which goja can't parse either, fails loudly
 goja does, but real code stays far under the limit (401 real bundles of up
 to 9 MB, 193 MB in all, minified or not and with or without a leading
 ``#!`` line, count at most as much as 5,500 brackets), and
-``var a = {} / 2`` runs as before. With or without ``Sandbox``, ``flat`` of
+``var a = {} / 2`` runs as before, as do long runs of statements without
+semicolons that have a ``}`` and then a regular expression on the next
+line, and lookup tables of 25,000 ternaries (``x===1?"v1":...``). A source
+with a syntax error isn't covered: see the known limits below. With or without ``Sandbox``, ``flat`` of
 an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
 pattern nested more than 250,000 deep (groups as JavaScript reads it, where a
@@ -604,6 +607,12 @@ macros parsed without it.
      enough to overflow it takes longer to build than the default 2 s
      ``Timeout``, so it needs a longer ``Timeout`` or a smaller stack; a mixed
      chain is cheaper to build);
+   * a JavaScript source with a syntax error (a block, or a string given to
+     ``eval`` or ``Function``): the ``JSSourceNest`` scan's count is a bound
+     only for a source goja parses, and goja's parser goes on past a syntax
+     error and can nest deeper than the count there, so such a source of
+     100,000 bytes or more can still overflow Go's stack before goja reports
+     the error;
    * a Starlark tuple nested about 1.5 million deep (``a = (a,)`` in a loop,
      well within the default ``MaxSteps``) used as a dict key, put in a set, or
      given to ``str()``.
