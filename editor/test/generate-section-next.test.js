@@ -1,10 +1,13 @@
 // Tests for a blank line inside a section whose lines past it run up to the
 // next section of its start (#769, the #687 leftover): those lines are the
 // section's by position, since a footer or a legend comes after the last
-// section, whatever the other sections of that start do. A lone section,
-// or the last one, still goes on only as in #687 (generate-core/30), and
-// a line out of those runs that one of their lines' patterns could read
-// keeps the old reading.
+// section, whatever the other sections of that start do. The next section
+// may not be the last of its start in the sample: a block led by the
+// start's word and laid out as a section looks like one, and the run may be
+// an indented footer above it (review r1006b). A lone section, or the last
+// one, still goes on only as in #687 (generate-core/30), and a line out of
+// those runs that one of their lines' patterns could read keeps the old
+// reading.
 // Run from the repo root:
 //   node --test editor/test/*.test.js
 // The inputs are invented.
@@ -78,6 +81,11 @@ Slot 2
   Model: XR-200
   Temp: 55
   Fan: 4100
+Slot 3
+  Status: ok
+  Model: XR-300
+  Temp: 47
+  Fan: 3900
 `;
     const { tpl, r, outs } = await run(bridge, [s]);
     passed(tpl, r);
@@ -98,6 +106,8 @@ Module 2
 
   Voltage: 12
 Module 3
+  State: up
+Module 4
   State: up
 `;
     const { tpl, r, outs } = await run(bridge, [s]);
@@ -123,6 +133,9 @@ for (const [foot, key] of FOOTERS) {
 Slot 2
   Status: failed
   Temp: 40
+Slot 3
+  Status: ok
+  Temp: 44
 
 ${foot}
 `;
@@ -130,8 +143,9 @@ ${foot}
         passed(tpl, r);
         const out = JSON.stringify(outs[0]);
         assert.equal(slot(outs[0], 1).rec.temp, 41, `${tpl}\n${out}`);
-        assert.deepEqual(Object.keys(slot(outs[0], 2).rec).sort(), ['slot', 'status', 'temp'], `${tpl}\n${out}`);
         assert.equal(slot(outs[0], 2).rec.temp, 40, `${tpl}\n${out}`);
+        assert.deepEqual(Object.keys(slot(outs[0], 3).rec).sort(), ['slot', 'status', 'temp'], `${tpl}\n${out}`);
+        assert.equal(slot(outs[0], 3).rec.temp, 44, `${tpl}\n${out}`);
         if (key) assert.ok(records(outs[0]).some(x => x.rec.slot === undefined && x.rec[key] !== undefined), `${tpl}\n${out}`);
     }));
 }
@@ -318,6 +332,114 @@ Slot summary:
     assert.ok(!/Total/.test(group(tpl, 'slot')), tpl);
 });
 
+// Look-alike: a block led by the start's word and laid out as a section
+// ("Slot summary" over "  Status: 1 failed") can't be told from a real
+// last section by layout, and the deeper lines past a blank line before it
+// may be an indented footer ("  Total slots: 2"). So no run may end at the
+// last section of its start in a sample: the footer keeps base's reading
+// (c1–c4 of review r1006b; c3 was loud on /64).
+const LASTBLOCK = [
+    ['lone section', 'slot', `Slot 1
+  Status: ok
+  Temp: 41
+
+  Total slots: 1
+Slot totals
+  Status: ok
+  Temp: 41
+`],
+    ['last of two', 'slot', `Slot 1
+  Status: ok
+  Temp: 41
+Slot 2
+  Status: failed
+  Temp: 55
+
+  Total slots: 2
+Slot summary
+  Status: 1 failed
+`],
+    ['loud on /64', 'card', `Card 1
+    Temp: 139
+    Fan: 144
+    Voltage: 147
+
+    Voltage: 151
+    Status: 157
+
+Card 2
+    Temp: 163
+    Fan: 170
+    Voltage: 171
+
+    Voltage: 178
+    Status: 185
+Card 3
+    Temp: 186
+    Fan: 188
+    Voltage: 195
+
+    Total cards: 200
+Card summary:
+    Temp: 204
+`],
+    ['interfaces', 'interface', `Interface Gi0/1
+  Status: up
+  MTU: 1500
+Interface Gi0/2
+  Status: down
+  MTU: 9000
+
+  Total interfaces: 2
+Interface summary
+  Status: 1 up, 1 down
+`],
+];
+for (const [name, start, s] of LASTBLOCK) {
+    test(`an indented footer above a block led by the start's word, laid out as a section, stays out of the section before it: ${name} (guard, #769)`, () => {
+        const tpl = gc.heuristicTemplate(list([s]));
+        assert.ok(!/Total/.test(group(tpl, start)), tpl);
+    });
+}
+
+// The same rule, its cost: with two sections in a sample, the first's
+// lines past a blank line run up to the last section, so it keeps base's
+// reading (the test above, with a third section, goes on).
+test('a blank line in the first of two sections: base\'s reading (guard, #769)', () => {
+    const s = `Slot 1
+  Status: ok
+
+  Temp: 41
+Slot 2
+  Status: failed
+  Temp: 55
+`;
+    const tpl = gc.heuristicTemplate(list([s]));
+    assert.ok(!/Temp/.test(group(tpl, 'slot')), tpl);
+});
+
+// Lines that aren't label lines key by layout alone: a run ends at the
+// next section where both first lines aren't label lines, whatever their
+// words ("up 1500" under one port, "down 1500" under the next).
+test('first lines that aren\'t label lines match by layout, not words (#769)', () => {
+    for (const w of ['down', 'up']) {
+        const s = `Port 1
+  up 1500
+  Speed: 1000
+
+  Errors: 3
+Port 2
+  ${w} 1500
+  Speed: 100
+Port 3
+  up 1500
+  Speed: 10
+`;
+        const tpl = gc.heuristicTemplate(list([s]));
+        assert.ok(/Errors/.test(group(tpl, 'port')), `${w}\n${tpl}`);
+    }
+});
+
 // ------------------------------------------------------------- known limits
 
 // A lone section (or the last one) past a blank line: its lines and a
@@ -337,7 +459,9 @@ test('a lone section\'s lines past a blank line are its own (#769)', { todo: 'kn
 // An indented footer in a new input that repeats a label of the lines
 // past a blank line (the samples had none): by position it is the last
 // section's line, so it lands in the last record. Nothing in the samples
-// tells them apart (review of #1006, finding B). Twin: "deeper lines past
+// tells them apart (review of #1006, finding B). Since r1006b only where a
+// sample has three or more sections (with two, none goes on, so this
+// footer stays out). Twin: "deeper lines past
 // a blank line after the last section: no section of that start goes on"
 // (the same footer in a sample keeps the old reading).
 test('an unseen indented footer repeating a label past the blank stays out of the last record (#769)', { todo: 'known limit: positions alone can\'t tell an unseen footer from the last section\'s lines' }, withEngine(async (t, bridge) => {
@@ -347,17 +471,22 @@ test('an unseen indented footer repeating a label past the blank stays out of th
   Voltage: 132
 Unit 2
   Temp: 134
+Unit 3
+  Temp: 136
 `;
     const tpl = gc.heuristicTemplate(list([s]));
+    assert.ok(/Voltage/.test(group(tpl, 'unit')), tpl);
     const unseen = `Unit 1
   Temp: 142
 
 Unit 2
   Temp: 145
+Unit 3
+  Temp: 147
 
   Voltage: 148
 `;
     const r = await gc.checkCandidate(bridge, { samples: list([unseen]) }, tpl, { generator: 'heuristic' });
-    const u2 = records(r.samples[0].output).find(x => x.rec.unit === 2);
-    assert.ok(u2 && !('voltage' in u2.rec), JSON.stringify(r.samples[0].output));
+    const u3 = records(r.samples[0].output).find(x => x.rec.unit === 3);
+    assert.ok(u3 && !('voltage' in u3.rec), JSON.stringify(r.samples[0].output));
 }));
