@@ -380,7 +380,19 @@
     // 64: the rule line of 63 may be runs of "=", and its runs may be
     //    split by a "+" (`----+------`, the "+" in no column) (#1002).
     //    Doubts only: the template is that of 63.
-    const GENERATOR_VERSION = 'generate-core/64';
+    // 65: a section goes on past one blank line into deeper data lines
+    //    whose run ends at the next section of its start, whatever the
+    //    other sections of that start do (#769): a footer comes after the
+    //    last section. That next section must be laid out as the one going
+    //    on (its first deeper line at the same indent, with the same label,
+    //    or not a label line where that one isn't; no words compared), and
+    //    must not be the last of its start in the sample: a "Slot summary"
+    //    block over "  Status: 1 failed" can't be told from a last section,
+    //    and the run may be an indented footer above it (reviews r1006a,
+    //    r1006b). Only where no section of the start has deeper lines past
+    //    a blank line that don't; a lone section, or the last one, goes on
+    //    only as in 30 (goesOnToNext).
+    const GENERATOR_VERSION = 'generate-core/65';
 
     // ------------------------------------------------------------ samples
 
@@ -1714,10 +1726,17 @@
      * deeper lines under it, then one blank line run, then a deeper data
      * line (or a "|" table's line) led by the same word in each, whose run
      * ends at the next line of that start or the sample's end. A line led
-     * by decoration ("**********") never goes on. Sets L.goesOn.
+     * by decoration ("**********") never goes on. Where that rule doesn't
+     * hold, a section followed by the next line of its start may still go
+     * on (goesOnToNext, #769). Sets L.goesOn.
      */
     function markGoesOn(all) {
         const seen = new Map(); // start key → [{L, cont}]
+        const index = new Map(); // sample → indentIndex, built once
+        const indexOf = lines => {
+            if (!index.has(lines)) index.set(lines, indentIndex(lines.filter(y => y.kind !== 'blank' && y.tokens.length)));
+            return index.get(lines);
+        };
         all.forEach(lines => {
             for (let i = 0; i + 1 < lines.length; i++) {
                 const L = lines[i];
@@ -1727,7 +1746,7 @@
                 while (j < lines.length && lines[j].kind !== 'blank' && lines[j].indent.length > L.indent.length) j++;
                 const k = blankRunEnd(lines, j);
                 const N = lines[k];
-                let cont = null;
+                let cont = null, next = false, run = null;
                 if (k > j && N && N.indent.length > L.indent.length && N.tokens.length) {
                     // (A "|" table's line, or its frame over one.)
                     let f = k;
@@ -1740,10 +1759,12 @@
                         while (m < lines.length && lines[m].kind !== 'blank' && lines[m].indent.length > L.indent.length) m++;
                         const after = lines[blankRunEnd(lines, m)];
                         if (!after || startKey(after) === startKey(L)) cont = `${N.indent}|${pipe ? 'pipe' : word.replace(/\d+/g, '#')}`;
+                        next = after || null;
+                        run = lines.slice(k, m);
                     }
                 }
                 if (!seen.has(startKey(L))) seen.set(startKey(L), []);
-                seen.get(startKey(L)).push({ L, cont, lines });
+                seen.get(startKey(L)).push({ L, cont, lines, body: lines.slice(i + 1, j), run: cont && cont !== 'x' && next ? run : null, next });
             }
         });
         seen.forEach(list => {
@@ -1752,9 +1773,96 @@
             // samples can't tell its lines from a footer, review 2 of #764.)
             const perSample = new Map();
             list.forEach(x => perSample.set(x.lines, (perSample.get(x.lines) || 0) + 1));
-            if (![...perSample.values()].some(n => n >= 2) || !c || c === 'x' || !list.every(x => x.cont === c)) return;
-            list.forEach(x => (x.L.goesOn = true));
+            if ([...perSample.values()].some(n => n >= 2) && c && c !== 'x' && list.every(x => x.cont === c)) {
+                list.forEach(x => (x.L.goesOn = true));
+                return;
+            }
+            goesOnToNext(list, indexOf);
         });
+    }
+
+    /**
+     * goesOnToNext marks the sections of one start (markGoesOn's list)
+     * whose run past the blank line ends at the next section of that
+     * start (#769): a line of the start that itself heads deeper lines,
+     * the first of them at the same indent as the first under the section
+     * going on, and with the same label (or, for lines that aren't label
+     * lines, neither one a label line). A footer or a legend comes after
+     * the last section, so those lines are that section's by position.
+     * The next section may not be the last of its start in its sample: a
+     * block led by the start's word and laid out as a section ("Slot
+     * summary" over "  Status: 1 failed") can't be told from a real last
+     * section by layout, and a run ending at it may be an indented footer
+     * ("  Total slots: 2") above it (review r1006b). So with two sections
+     * in a sample, the first never goes on by this rule.
+     * Nothing is marked where any section of the start has deeper lines
+     * past a blank line that don't end at such a line: the last
+     * section's, or a footer's; those keep base's reading, and one start
+     * read both ways could turn a loud draft silent. Nor where a line out
+     * of those runs and of the sections' bodies, at the indent of a run's
+     * line, could be read by that line's pattern once it is the
+     * section's (the same label, or a line that isn't a label line, or
+     * runs whose lines aren't): a footer after the last section that
+     * repeats a line of the runs can't be told from one of its lines.
+     * indexOf gives a sample's indentIndex, so the check is linear.
+     */
+    function goesOnToNext(list, indexOf) {
+        const runs = list.filter(x => x.run);
+        if (!runs.length || list.some(x => x.cont && !x.run)) return;
+        // The line ending each run must head a section of the start laid
+        // out as the run's own, and not the last of its start in the
+        // sample (see above). Layout only: a line that isn't a label line
+        // keys as such, whatever its words.
+        const byStart = new Map(list.map(x => [x.L, x]));
+        const firstKey = x => {
+            const y = x.body.find(z => z.kind !== 'blank' && z.tokens.length);
+            return y ? `${y.indent}|${y.kv ? 'kv ' + y.kv.label : 'plain'}` : null;
+        };
+        if (runs.some(x => !byStart.has(x.next) || firstKey(byStart.get(x.next)) === null || firstKey(byStart.get(x.next)) !== firstKey(x))) return;
+        const lastOf = new Map(); // sample → its last section of the start
+        list.forEach(x => lastOf.set(x.lines, x.L));
+        if (runs.some(x => lastOf.get(x.lines) === x.next)) return;
+        const at = new Map(); // indent → labels of the runs' lines there (null: a line that isn't a label line)
+        runs.forEach(x => x.run.forEach(y => {
+            if (y.kind === 'blank' || !y.tokens.length) return;
+            if (!at.has(y.indent)) at.set(y.indent, new Set());
+            at.get(y.indent).add(y.kv ? y.kv.label : null);
+        }));
+        // The sections' own lines (bodies and runs), counted per sample to
+        // take them out of the sample's counts.
+        const seenLine = new Set(), own = new Map();
+        list.forEach(x => [x.body, x.run || []].forEach(ys => ys.forEach(y => {
+            if (seenLine.has(y) || y.kind === 'blank' || !y.tokens.length) return;
+            seenLine.add(y);
+            if (!own.has(x.lines)) own.set(x.lines, new Map());
+            countLine(own.get(x.lines), y);
+        })));
+        const none = { n: 0, plain: 0, label: new Map() };
+        for (const lines of new Set(list.map(x => x.lines))) {
+            const all = indexOf(lines), mine = own.get(lines) || new Map();
+            for (const [indent, labels] of at) {
+                const a = all.get(indent), m = mine.get(indent) || none;
+                if (!a) continue;
+                if (labels.has(null) ? a.n > m.n : a.plain > m.plain) return;
+                for (const l of labels) if (l !== null && (a.label.get(l) || 0) > (m.label.get(l) || 0)) return;
+            }
+        }
+        runs.forEach(x => (x.L.goesOn = true));
+    }
+
+    /** indentIndex counts lines by indent: all, those that aren't label lines, and per label. */
+    function indentIndex(lines) {
+        const at = new Map();
+        lines.forEach(y => countLine(at, y));
+        return at;
+    }
+
+    function countLine(at, y) {
+        if (!at.has(y.indent)) at.set(y.indent, { n: 0, plain: 0, label: new Map() });
+        const c = at.get(y.indent);
+        c.n++;
+        if (y.kv) c.label.set(y.kv.label, (c.label.get(y.kv.label) || 0) + 1);
+        else c.plain++;
     }
 
     function sectionGoesOn(lines, i, k) {
