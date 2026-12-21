@@ -347,14 +347,26 @@ type MacroLimits struct {
 	// within those. An OS memory limit on the process bounds all of
 	// these; ParseMemory bounds a value built a little at a time, but
 	// not a string doubled in each step (see ParseMemory).
-	// A few charges are more than the value: iterating a JavaScript
-	// array (for...of, a spread, Array.from) asks that its spread would
-	// fit at 640 bytes an item, and an array's concat, slice and flat
-	// count about 8 times what they make, toReversed and with about 4
-	// times (a missing item takes 65 bytes in their result) (#959 tracks
-	// it; a nested array flat steps into is no item, and an array-like
-	// concat spreads counts only the items it has, though a plain
-	// array's holes count as items). A Map's, Set's or typed array's
+	// Iterating a JavaScript array (for...of, a spread, Array.from)
+	// counts each item it steps to at what a spread keeps of it
+	// (measured, #959: 20 bytes, 36 a key, 660 an entry), so a loop goes
+	// on and a spread fails once it is more than is left; one past the
+	// budget alone fails at once if the live heap grows as if its items
+	// were kept. What the heap allocates between checks past what they
+	// count (a push loop, goja's slice, concat and fill) is measured as
+	// garbage, which collects, and the count rises to the live heap it
+	// finds, so what a script keeps uncounted fails the next check past
+	// the budget (unless the heap looks like other work's). A spread's
+	// own growth, goja's old copy of its array live beside the new, isn't
+	// counted (#992). A few charges are more
+	// than the value: an array's concat, slice and flat count about 8
+	// times what they keep, toReversed and with about 4 times (a missing
+	// item takes 65 bytes in their result; a nested array flat steps
+	// into is no item, and concat counts only the items an array or an
+	// array-like it spreads has, not a plain array's holes), and fill of
+	// an array whose first or last item is missing (new Array(n).fill(0))
+	// counts 128 bytes an item, about 4 times what it keeps. A Map's,
+	// Set's or typed array's
 	// iterator counts each item as it makes it, so a loop over a large
 	// Map, whose items are garbage, goes on and a spread fails; an
 	// array's counts each item past the length its array had when the
@@ -383,7 +395,7 @@ type MacroLimits struct {
 	// Reflect.apply and Reflect.construct, Object.assign (but for a
 	// Proxy source), the iterators and JSON.parse (exact) have no such
 	// count. The results of next called by hand on a [Symbol.iterator]
-	// iterator (about 547 bytes each, 16 counted; a Map's 1,171, 640
+	// iterator (about 547 bytes each, 20 counted; a Map's 1,171, 640
 	// counted), a generator's results, matchAll and exec matches and
 	// small Object.entries and split results aren't counted.
 	// With Sandbox these built-ins are functions of gottp's own:

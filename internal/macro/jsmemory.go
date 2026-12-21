@@ -1039,8 +1039,12 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			if (sp !== undefined || !stable(e)) {
 				if (kind(e) !== 2 && est(l * grown) >= small) return present(e, l, out, at, n);
 				out[at] = locked(e, l, symSpreadable, true);
+				return l;
 			}
-			return l;
+			// A plain array's holes aren't items either: [].concat of
+			// one with a million holes made what its few items take, but
+			// was counted 122 MiB (#959).
+			return est(l * grown) >= small ? nat.has(e, l) : l;
 		}
 		// An array-like's items are only those it has: {length: 1000000,
 		// 0: 1} makes one, not a million (#952 review r952i 3). They are
@@ -1336,24 +1340,27 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		if (typeof self === "function") define(IP, symIterator, named("[Symbol.iterator]", nat.own(self)));
 	})();
 	// An iterator makes no array, but a spread ([...a.keys()]) or an
-	// Array.from of it makes one in a single step: the array must fit.
-	// The array it makes is counted too, as a for-of loop's garbage if
-	// it is one (#952 review r952d M2). unit is the array's size an item,
-	// and kept (no more) the part kept. It makes nothing a call: an
-	// array's [Symbol.iterator] runs for every destructuring ([k, v] =
-	// e; #952 review r952f). Its length is read when it is made: each
-	// item past it is counted (kept) as next steps to it, an array grown
-	// after its iterator was made (#952 review r952i 2).
-	function arrayIter(key, name, unit, kept, results) {
+	// Array.from of it does, an item a step: each item next steps to is
+	// counted as kept, what a spread keeps of it (measured, #959: a slot
+	// and its growth's slack, 18 to 20 bytes; a key a slot and its
+	// number; an entry its [index, item] array), and is a for-of loop's
+	// garbage if it is one (#952 review r952d M2). It makes nothing a
+	// call: an array's [Symbol.iterator] runs for every destructuring
+	// ([k, v] = e; #952 review r952f), and one over too few items to
+	// count is counted by nothing. Its length is read when it is made:
+	// each item past it is counted too, an array grown after its
+	// iterator was made (#952 review r952i 2).
+	function arrayIter(key, name, kept, results) {
 		var orig = A[key];
-		if (typeof orig === "function") define(A, key, named(name, nat.arrayIter(orig, "Array.prototype." + name, unit, kept, results)));
+		if (typeof orig === "function") define(A, key, named(name, nat.arrayIter(orig, "Array.prototype." + name, kept, results)));
 	}
 	// Array.prototype[Symbol.iterator] is values (a function of its own
 	// here, named as values is).
-	arrayIter(symIterator, "values", spread, elem, false);
-	arrayIter("values", "values", spread, elem, true);
-	arrayIter("keys", "keys", spread, elem, true);
-	arrayIter("entries", "entries", 2 * spread, spread, true);
+	var slot = 20;
+	arrayIter(symIterator, "values", slot, false);
+	arrayIter("values", "values", slot, true);
+	arrayIter("keys", "keys", 36, true);
+	arrayIter("entries", "entries", 660, true);
 	// A typed array's iterators count each item (a number, or an [index,
 	// value] pair), as a Map's do: they made no count of their own, and
 	// a length the script gives the typed array is read at each step
@@ -1368,19 +1375,17 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		tag("keys", "keys", elem + result, true);
 		tag("entries", "entries", spread + result, true);
 	})();
-	// [...s]: a string of one char for each (measured: 43 bytes), its
-	// this converted once.
+	// [...s]: a string of one char for each (measured: 43 to 58 bytes
+	// kept, counted 56), counted as next steps to it, as an array's items
+	// are (#959), its this converted once.
 	(function () {
 		var orig = S[symIterator];
 		if (typeof orig !== "function") return;
 		var what = "String.prototype[Symbol.iterator]", callOrig = apply(bind, call, [orig]);
+		stepper(getProto(callOrig("")), "String Iterator");
 		define(S, symIterator, named("[Symbol.iterator]", function () {
 			var self = isObj(this) ? Str(this) : this, l = self == null ? 0 : Str(self).length;
-			if (l * spread >= small) {
-				fits(l * spread, what);
-				if (l * 3 * elem >= small) check(l * 3 * elem, what);
-			}
-			return callOrig(self);
+			return nat.items(callOrig(self), l, 56, what);
 		}));
 	})();
 	// A Map's or a Set's iterator: its items, or [key, value] pairs (an
@@ -1591,7 +1596,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	counted(Reflect, "Reflect.", "ownKeys", null, function (r) { return len(r) * 40; });
 	// Object.assign adds each source's properties to its target, and
 	// fromEntries makes an object of an iterable's pairs (measured: 102
-	// and 118 bytes each). assign's backstop, when a source is a Proxy
+	// bytes each, and 87 to 117: fromEntries is counted 96, and its
+	// array's iteration 20 more, #959). assign's backstop, when a source is a Proxy
 	// (whose ownKeys may give the built-in other keys), is the keys its
 	// target gained: another source's keys are the ones counted, or ones
 	// a getter of the macro's added, a step at a time (and a walk of a
@@ -1621,11 +1627,11 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	counted(Object, "Object.", "fromEntries", function (o, a) {
 		var x = a[0];
 		if (!isObj(x)) return 0;
-		if (plainArr(x)) return len(x) * 104;
+		if (plainArr(x)) return len(x) * 96;
 		var n = 0;
 		try { n = apply(mapSize, x, []); } catch (e) {}
-		return n * 104;
-	}, null, null, false, function (r) { return keysOf(r) * 104; });
+		return n * 96;
+	}, null, null, false, function (r) { return keysOf(r) * 96; });
 	// Copies of an array, whole or in part, this locked.
 	counted(A, "Array.prototype.", "filter", function (o, a) { written(o, a, grown, "Array.prototype.filter"); return 0; }, function (r) { return len(r) * elem; });
 	// toReversed and with put an item missing from what they copy in
@@ -1806,6 +1812,11 @@ var (
 // often, never count less.
 const jsJunkRate = 16 << 30
 
+// jsGarbageMin is the least garbage a check outside a join gives
+// Meter.Garbage (see measure in jsMemChecks): less adds up until the
+// next.
+const jsGarbageMin = 64 << 10
+
 // jsMemoryChecks wraps vm's built-ins for m (see jsMemPrelude): a
 // built-in over the limit throws, and interrupts vm so that a try can't
 // catch it. Its limits are the Sandbox's (jsMemChecks).
@@ -1909,28 +1920,80 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		vm.Interrupt(err)
 		panic(vm.NewGoError(err))
 	}
-	checker := func(do func(int64, func() string) error) func(float64, string) {
+	heapAllocs := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	budget := m.Budget()
+	if budget <= 0 {
+		budget = math.MaxInt64
+	}
+	// The garbage made between checks, outside joins (#959): what the
+	// heap allocated since the last check, less what the checks
+	// counted, is garbage (Meter.Garbage, as Meter.Junk), which collects
+	// the heap once the count and it near the ceiling but never fails
+	// the parse. A
+	// script's own push loop before a join, or goja's own slice, concat
+	// and fill (about 200 bytes an item, which take each item's index
+	// as a string and grow their result by doubling; their counts cover
+	// what they keep), made garbage no count saw: a push loop beside 48
+	// MiB kept reached 1.17 to 1.22 times a 64 MiB budget, and 40
+	// slices of 65,536 items 1.17 times. A join measures its own (meas),
+	// so the measure stops while one runs and starts again after it.
+	// With no budget it reads nothing.
+	var gAt, gCounted, gRatio float64
+	gRead := func() float64 {
+		metrics.Read(heapAllocs)
+		return float64(heapAllocs[0].Value.Uint64())
+	}
+	// measure(size): size is what the check about to run counts; what
+	// the built-in will allocate is taken as size and the garbage the
+	// last window made for each byte it counted (gRatio, at most 4), so
+	// that Junk collects ahead of a call whose garbage the room left
+	// can't take.
+	measure := func(size float64) {
+		if budget == math.MaxInt64 || depth > 0 {
+			return
+		}
+		a := gRead()
+		u := a - gAt - gCounted
+		switch {
+		case gAt == 0 || u < 0:
+			// The first read, or the checks counted more than was made.
+			gAt, gCounted, gRatio = a, 0, 0
+			return
+		case u < jsGarbageMin && size*(1+gRatio) < float64(budget/16):
+			// Too little to tell yet: it adds up until the next.
+			return
+		}
+		if gCounted > 0 {
+			gRatio = min(u/gCounted, 4)
+		}
+		if m.Garbage(int64(min(max(u, 1), 1<<62)), int64(min(size*(1+gRatio), 1<<62))) {
+			a = gRead()
+		}
+		gAt, gCounted = a, 0
+	}
+	checker := func(do func(int64, func() string) error, counts bool) func(float64, string) {
 		return func(n float64, name string) {
 			size := int64(n)
 			if !(n < 1<<62) {
 				size = 1 << 62
+			}
+			if counts {
+				measure(float64(size))
 			}
 			if err := do(size, func() string {
 				return fmt.Sprintf("macro %s's %s would make %s", macroName, name, memlimit.Size(size))
 			}); err != nil {
 				fail(memError(err))
 			}
+			if counts {
+				gCounted += float64(size)
+			}
 		}
 	}
 	// JSON.parse's scan stops past what any value may take.
 	frames := newJSFrames(vm)
-	heapAllocs := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
-	budget := m.Budget()
-	if budget <= 0 {
-		budget = math.MaxInt64
-	}
 	t0, jq := time.Now(), float64(budget/64)/jsJunkRate*1e9
-	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check)), vm.ToValue(checker(m.Fits)), vm.ToValue(checker(m.Made)),
+	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check, true)), vm.ToValue(checker(m.Fits, false)), vm.ToValue(checker(m.Made, true)),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(textWidth(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsonCostUpTo(call.Argument(0), budget)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1941,7 +2004,9 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsKind(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(quotedLen(call.Argument(0))) }),
-		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value { return newJSIters(vm, call) }),
+		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return newJSIters(vm, call, float64(budget), func() float64 { return float64(m.Live()) })
+		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return jsParts(vm, call.Argument(0)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsCalm(call.Argument(0), arrProto)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsQuiet(arrProto, objProto)) }),
@@ -1973,6 +2038,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 				fail(nestError(JSJoinNest, sandbox))
 			}
 			given := frames.enter(call.Argument(0).ToInteger())
+			measure(0)
 			depth++
 			inJoin.Store(true)
 			return vm.ToValue(given)
@@ -1989,6 +2055,9 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}
 			if depth == 0 {
 				inJoin.Store(false)
+				if budget != math.MaxInt64 {
+					gAt, gCounted = gRead(), 0
+				}
 				if pending != nil {
 					vm.Interrupt(pending)
 				}

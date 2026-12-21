@@ -253,7 +253,12 @@ var jsBuiltins struct {
 var jsTypes struct {
 	regexp, array reflect.Type
 	values        []int // arrayObject.values
-	rxSource      []int // regexpObject.source
+	// objCount is arrayObject.objCount (its items, not its holes), and
+	// sparse and items sparseArrayObject and its items (#959); nil where
+	// this goja's have other names.
+	objCount, items []int
+	sparse          reflect.Type
+	rxSource        []int // regexpObject.source
 	// plain is *baseObject, an ordinary object's (one JSON.parse
 	// makes), or nil if goja's has another name.
 	plain reflect.Type
@@ -298,6 +303,16 @@ func jsBuiltinsPatched() (ok bool) {
 		return false
 	}
 	jsTypes.values = vf.Index
+	if f, ok := jsTypes.array.Elem().FieldByName("objCount"); ok && f.Type.Kind() == reflect.Int {
+		jsTypes.objCount = f.Index
+	}
+	if sp, err := vm.RunString(`var s = []; s[100000000] = 1; s`); err == nil {
+		if t := dyn(sp.ToObject(vm)).Type(); t != jsTypes.array && t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			if f, ok := t.Elem().FieldByName("items"); ok && f.Type.Kind() == reflect.Slice {
+				jsTypes.sparse, jsTypes.items = t, f.Index
+			}
+		}
+	}
 	sf, found := jsTypes.regexp.Elem().FieldByName("source")
 	if !found || sf.Type != reflect.TypeOf((*goja.String)(nil)).Elem() {
 		return false
@@ -966,6 +981,20 @@ func jsArrayValues(o *goja.Object) []goja.Value {
 	vs := impl.Elem().FieldByIndex(jsTypes.values)
 	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
 	return vs.Interface().([]goja.Value)
+}
+
+// jsArrayHas is how many items o, an array goja made, has (not its
+// holes), or -1 if this goja's arrays aren't what jsBuiltinsPatched
+// found (#959): read where goja keeps it, without a step per item.
+func jsArrayHas(o *goja.Object) int {
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	switch t := impl.Type(); {
+	case t == jsTypes.array && jsTypes.objCount != nil:
+		return int(impl.Elem().FieldByIndex(jsTypes.objCount).Int())
+	case t == jsTypes.sparse && jsTypes.sparse != nil:
+		return impl.Elem().FieldByIndex(jsTypes.items).Len()
+	}
+	return -1
 }
 
 // jsRegExpOwnSource is the source o, one of goja's RegExps, was

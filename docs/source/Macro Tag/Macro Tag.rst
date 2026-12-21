@@ -477,6 +477,19 @@ Limit               Default                   With ``Sandbox``
 ``ParseTimeout``    none                      30 s
 ==================  ========================  ==========================
 
+With a memory budget (``Sandbox`` or ``ParseAlloc``), a JavaScript array's
+iteration (a ``for...of`` loop, a spread, ``Array.from``, ``new Map(pairs)``,
+``new Set(a)``, ``Object.fromEntries(pairs)``) counts each item as it steps to
+it, at what a spread keeps of it (about 20 bytes), so a loop over a long array
+goes on and a spread fails once its items are more than the budget has left;
+the garbage a macro makes between its checks (its own ``push`` loop, or goja's
+``slice``, ``concat`` and ``fill``) collects the heap near the budget, and the
+count rises to the live heap that finds (when it is more than a 32nd past it),
+so what a macro keeps that no check counts fails its next check once it is past
+the budget
+(`#959 <https://github.com/roc-ops/gottp/issues/959>`_). The User Guide's
+Sandbox section lists what is counted and how, and what still passes it.
+
 ``ParseOptions.Context`` cancels a parse: once the context is done, the parse
 stops at its next record, or in the macro call running then, and fails with
 an error that matches ``gottp.ErrMacroLimit`` and the context's error

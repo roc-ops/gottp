@@ -574,7 +574,21 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // ceiling by as much as it passes the estimate (a documented limit),
 // and a call whose garbage alone passes the budget still takes the
 // heap past it, by as much as that call does by itself.
-func (m *Meter) Junk(n, next int64) (collected bool) {
+func (m *Meter) Junk(n, next int64) (collected bool) { return m.junkIn(n, next, true) }
+
+// Garbage is Junk for what the heap allocated between a script's
+// checks past what they counted (#959): a script's own loop of pushes,
+// or a built-in's scratch the check doesn't count. Its collections
+// count from the live heap as Junk's do, but leave the count's floor
+// and the rebases' churn alone: the checks between them count values
+// the script may keep, and frequent collections that each found the
+// live heap within a 16th of the last, or set the floor at it, let a
+// loop keeping a spread of 64 KiB a step go to an eighth past the
+// budget, and a step more.
+func (m *Meter) Garbage(n, next int64) (collected bool) { return m.junkIn(n, next, false) }
+
+// junkIn is Junk, and Garbage when churn is false.
+func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return false
 	}
@@ -606,6 +620,14 @@ func (m *Meter) Junk(n, next int64) (collected bool) {
 	if t <= ceil-m.alloc/16 && !ahead {
 		return false
 	}
+	// A script's checks come every few KiB, and at a count near the
+	// ceiling each would collect: Garbage collects again only once a
+	// 32nd of the budget has been measured since the last, which the
+	// junkReserve covers (a spread of a 300,000-item Map at its budget
+	// took 86 s collecting at every check, and 2.7 s without; #959).
+	if !churn && !ahead && all-m.junkSet.Load() <= m.alloc/junkReserve {
+		return false
+	}
 	if now := time.Now().UnixNano(); held && !ahead && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
 		return false
 	}
@@ -623,16 +645,42 @@ func (m *Meter) Junk(n, next int64) (collected bool) {
 	// the hold, and make the join collect every few MiB, about as often
 	// as one holding that heap itself (68 collections, a fifth slower,
 	// beside other work holding 60 MiB of a 64 MiB budget).
+	// Garbage's leaves the count's floor and the rebases' churn as they
+	// were: the checks it measures between count values the script may
+	// keep, and a floor at the live heap it found let the ceiling rise
+	// to an eighth past that (flat of 500,000 items kept 8 times went to
+	// 72 MiB on 64; #959).
 	if live <= m.alloc && !held {
-		last := m.live.Swap(live)
-		m.churn.Store(last > 0 && live <= last+m.alloc/16)
+		if churn {
+			last := m.live.Swap(live)
+			m.churn.Store(last > 0 && live <= last+m.alloc/16)
+		}
 		for {
 			old := m.used.Load()
 			if old <= live {
 				break
 			}
 			if m.used.CompareAndSwap(old, live) {
-				m.floor.Store(live)
+				if churn {
+					m.floor.Store(live)
+				}
+				break
+			}
+		}
+	}
+	// Garbage's also raises the count to the live heap it found: what a
+	// script keeps that no check counts (an array of the literals a
+	// callback made) is there, and the next check's rebase fails once it
+	// is past the ceiling, where new Map(pairs) of such an array went on
+	// to 1.2 times its budget (#959). A gap within a 32nd is the count's
+	// own lag behind what the script made since its last check, and is
+	// left: taking it made the next rebase come a MiB of heap sooner,
+	// and a spread of a Map that should fail at three quarters of its
+	// size then passed by the eighth a rebase allows.
+	if !churn && !held {
+		for {
+			old := m.used.Load()
+			if old+m.alloc/junkReserve >= live || m.used.CompareAndSwap(old, live) {
 				break
 			}
 		}
@@ -736,6 +784,16 @@ func (m *Meter) Budget() int64 {
 		return m.alloc
 	}
 	return min(m.alloc, m.limit)
+}
+
+// Live collects the heap and returns what the process holds live (0
+// for nil): for a built-in that tells what a step keeps from what it
+// drops by how the live heap grows between two of them.
+func (m *Meter) Live() int64 {
+	if m == nil {
+		return 0
+	}
+	return int64(collect().live)
 }
 
 // Counted is what Check has counted since the last rebase (0 for nil).

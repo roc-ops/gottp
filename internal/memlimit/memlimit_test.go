@@ -736,3 +736,82 @@ func TestMeterStartStopRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Garbage is Junk for what a script's checks didn't count (#959): near
+// the ceiling it collects once a 32nd of the budget has been measured
+// since the last collection, not at every check (a Map's spread at its
+// budget took 86 s collecting at each), and its collections leave the
+// count's floor and the rebases' churn as they were, so the ceiling
+// doesn't rise to an eighth past the budget for values the script keeps.
+func TestMeterGarbageBetweenChecks(t *testing.T) {
+	const budget = 16 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	_, base := heap()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	// The script holds what it counted, up to the last 16th.
+	held := make([]byte, budget*15/16-int64(base))
+	for i := range held {
+		held[i] = 1
+	}
+	if err := m.Check(int64(len(held)), what("fill")); err != nil {
+		t.Fatal(err)
+	}
+	floor := m.floor.Load()
+	cycles := gcCycles()
+	var sink []byte
+	const steps = 2 * budget / Small
+	for i := 0; i < steps; i++ {
+		sink = make([]byte, Small)
+		sink[0] = 1
+		m.Garbage(Small, Small)
+	}
+	_ = sink
+	got := gcCycles() - cycles
+	if got == 0 {
+		t.Error("twice the budget of garbage measured at the ceiling collected nothing")
+	}
+	if most := int64(2*junkReserve + 2); int64(got) > most {
+		t.Errorf("twice the budget of garbage, %d checks, collected %d times, want at most %d (one a 32nd of the budget)", steps, got, most)
+	}
+	if m.churn.Load() || m.live.Load() != 0 {
+		t.Errorf("Garbage's collections set churn %v and the last live heap %d, want them left as they were", m.churn.Load(), m.live.Load())
+	}
+	if m.floor.Load() != floor {
+		t.Errorf("Garbage's collections set the count's floor %d, want %d", m.floor.Load(), floor)
+	}
+	if err := m.Err(); err != nil {
+		t.Fatal(err)
+	}
+	runtime.KeepAlive(held)
+}
+
+// What a script keeps that no check counts (an array of literals a
+// callback made) is in the live heap Garbage collects to: the count
+// rises to it, so the next check fails once the script holds more
+// than the ceiling, where it went on to 1.2 times its budget (#959).
+func TestMeterGarbageCountsLiveHeap(t *testing.T) {
+	const budget = 16 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	_, base := heap()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	// Held, never counted: a quarter past the budget.
+	held := make([]byte, budget*5/4-int64(base))
+	for i := range held {
+		held[i] = 1
+	}
+	// The checks measured it as allocated past what they counted.
+	if !m.Garbage(int64(len(held)), Small) {
+		t.Fatal("garbage past the budget collected nothing")
+	}
+	if used := m.used.Load(); used < budget {
+		t.Errorf("count %d after a collection found %d live, want it at the live heap", used, len(held))
+	}
+	if err := m.Check(Small, what("more")); err == nil {
+		t.Error("a check with the live heap past the ceiling passed")
+	}
+	runtime.KeepAlive(held)
+}
