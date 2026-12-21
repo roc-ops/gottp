@@ -1,0 +1,225 @@
+package test
+
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/roc-ops/gottp"
+)
+
+// Tests of the Sandbox's count of a JS array's iteration (#959).
+
+func iterOpts(budget int64) *gottp.CompileOptions {
+	return &gottp.CompileOptions{Sandbox: true, MacroLimits: &gottp.MacroLimits{ParseAlloc: budget, Timeout: -1, ParseTimeout: 5 * time.Minute}}
+}
+
+// iterKeeps is a script that keeps about mib MiB of its own: arrays of
+// numbers a push loop makes (no check counts them), or spreads of one
+// with a push loop's garbage between them.
+func iterKeeps(kind string, mib int) string {
+	if kind == "push" {
+		return fmt.Sprintf("var all = []; for (var k = 0; k < %d; k++) { var b = []; for (var i = 0; i < 65536; i++) b.push(i * 1.5 + k); all.push(b); } data.n = all.length;", mib)
+	}
+	return fmt.Sprintf("var src = []; for (var i = 0; i < 65536; i++) src.push(i * 1.5); var all = []; for (var k = 0; k < %d; k++) { var g = []; for (var i = 0; i < 20000; i++) g.push('x' + i); all.push([...src]); } data.n = all.length;", mib)
+}
+
+// Parses don't count against each other, nor the host's heap (#959
+// review r1016b M1): the iterators once told a for-of loop from a
+// spread by how the process's live heap grew, so three parses each
+// keeping 26 MiB of spreads at 64 MiB failed one in six, and a count
+// raised to the live heap the garbage measure found failed a parse
+// beside a host that held 44 MiB. What steps an iterator is now the
+// script's own instruction.
+func TestParseAllocIterOtherParses(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	for _, kind := range []string{"push", "spread"} {
+		for _, n := range []int{3, 4} {
+			t.Run(fmt.Sprintf("%s/%d", kind, n), func(t *testing.T) {
+				ct := compileT(t, jsMacro(iterKeeps(kind, 26))+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", iterOpts(budget))
+				for r := 0; r < 2; r++ {
+					var wg sync.WaitGroup
+					errs := make([]error, n)
+					for g := range n {
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							_, errs[g] = ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+						}()
+					}
+					wg.Wait()
+					for _, err := range errs {
+						if err != nil {
+							t.Errorf("one of %d parses keeping 26 MiB at 64 MiB: %v", n, err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+var iterBallast [][]byte
+
+func TestParseAllocIterBesideHostHeap(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	iterBallast = make([][]byte, 44)
+	for i := range iterBallast {
+		iterBallast[i] = make([]byte, 1<<20)
+		iterBallast[i][0] = 1
+	}
+	defer func() { iterBallast = nil }()
+	for _, kind := range []string{"push", "spread"} {
+		t.Run(kind, func(t *testing.T) {
+			for r := 0; r < 3; r++ {
+				if _, err := parsePeak(t, jsMacro(iterKeeps(kind, 20)), iterOpts(budget)); err != nil {
+					t.Errorf("20 MiB kept at 64 MiB beside 44 MiB the host holds: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A step that keeps an array's items fails, not passes, once the items a
+// push loop made (no check counted them) and what it makes are past the
+// budget (#959 review r1016a M2: a Map of 400,000 pushed pairs at 64
+// MiB passed with the heap at 4.4 times the budget). The push loops
+// alone pass well past it: that is a leftover of their own.
+func TestParseAllocIterPushBuilt(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	for _, tc := range []struct{ setup, step string }{
+		{"for (var i = 0; i < N; i++) a.push([i, i]);", "var m = new Map(a); data.m = m.size;"},
+		{"for (var i = 0; i < N; i++) a.push(['k' + i, i]);", "var o = Object.fromEntries(a); data.m = 1;"},
+		{"for (var i = 0; i < N; i++) a.push({i: i});", "var k = [...a]; data.m = k.length;"},
+		{"for (var i = 0; i < N; i++) a.push({i: i});", "var s = 0; for (var x of a) s += x.i; data.m = s;"},
+		{"a = new Array(N); for (var i = 0; i < a.length; i++) a[i] = [i, i];", "var m = new Map(a); data.m = m.size;"},
+	} {
+		t.Run(tc.step, func(t *testing.T) {
+			body := "var a = []; " + strings.ReplaceAll(tc.setup, "N", "200000") + " " + tc.step + " data.n = a.length;"
+			_, err := parsePeak(t, jsMacro(body), iterOpts(budget))
+			if err == nil || !strings.Contains(err.Error(), "ParseAlloc") {
+				t.Errorf("200,000 pushed items, then %s: err %v, want ParseAlloc", tc.step, err)
+			}
+		})
+	}
+}
+
+// A spread grows its array as goja's slices grow, holding the old copy
+// beside the new, so it asks that its peak fit, not only what it keeps
+// (#959 review r1016a M3: [...Array(3e6)] at 64 MiB peaked at 1.57
+// times the budget). Each passes within an eighth past the budget or
+// fails.
+func TestParseAllocIterPeakWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	for _, tc := range []struct {
+		name string
+		per  float64
+		body string
+	}{
+		{"one spread", 20, "var k = [...Array(N)]; data.n = k.length;"},
+		{"spread of spread", 40, "var a = [...Array(N)].fill(1); var k = [...a]; data.n = k.length;"},
+		{"Array.from of an array", 40, "var a = [...Array(N)].fill(1.5); var k = Array.from(a); data.n = k.length;"},
+		{"keys spread", 56, "var a = [...Array(N)].fill(1); var k = [...a.keys()]; data.n = k.length;"},
+		{"string spread", 56, "var s = 'ab'.repeat(N / 2); var k = [...s]; data.n = k.length;"},
+		{"rest element", 40, "var a = [...Array(N)].fill(1); var [x, ...k] = a; data.n = k.length;"},
+		{"call spread", 40, "var a = [...Array(N)].fill(1); function f() { return arguments.length; } data.n = f(...a);"},
+	} {
+		for _, f := range []float64{0.5, 0.75, 1.0} {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				n := int(f * budget / tc.per)
+				peak, err := parsePeak(t, jsMacro(strings.ReplaceAll(tc.body, "N", fmt.Sprint(n))), iterOpts(budget))
+				runtime.GC()
+				if err != nil {
+					if !strings.Contains(err.Error(), "ParseAlloc") {
+						t.Errorf("err %v, want ParseAlloc", err)
+					}
+					return
+				}
+				if most := int64(budget + budget/8); peak > most {
+					t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
+				}
+			})
+		}
+	}
+}
+
+// Valid scripts pass with a third more than they need: the most the
+// heap grew by with the Sandbox off, a tenth off for its own measure's
+// garbage (#959 review r1016a S1, S2: an array a fill made then
+// iterated, a concat of 2e6 holes at 16 MiB). A for-of loop, a for-of
+// over values() and a destructuring keep nothing of their arrays, so
+// they ask nothing for the peak a spread of them would hold.
+func TestParseAllocIterValid(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	off := &gottp.CompileOptions{MacroLimits: &gottp.MacroLimits{ParseAlloc: -1, Timeout: -1, ParseTimeout: 5 * time.Minute}}
+	for _, tc := range []struct{ name, body string }{
+		{"for-of", "var a = new Array(N).fill(1.5); var s = 0; for (var x of a) s += x; data.r = s > 0;"},
+		{"for-of values", "var a = new Array(N).fill(1.5); var s = 0; for (var x of a.values()) s += x; data.r = s > 0;"},
+		{"for-of entries", "var a = new Array(N).fill(1.5); var s = 0; for (var [i, x] of a.entries()) s += x; data.r = s > 0;"},
+		{"destructuring", "var a = new Array(N).fill(1.5); var [x, y] = a; data.r = x + y;"},
+		{"spread", "var a = new Array(N).fill(1); var k = [...a]; data.r = k.length;"},
+		{"Array.from", "var a = new Array(N).fill(1); var k = Array.from(a); data.r = k.length;"},
+		{"Map of entries", "var a = new Array(N/4|0).fill(0).map(function (_, i) { return i; }); var m = new Map(a.entries()); data.r = m.size;"},
+		{"sparse spread", "var a = []; a.length = N; a[0] = 1; var k = [...a]; data.r = k.length;"},
+		{"concat holey", "var a = []; a.length = 2 * N; a[5] = 1; var b = [].concat(a); data.r = b.length;"},
+		{"call spread", "var a = new Array(N).fill(1); data.r = Math.max(...a);"},
+		{"call spread to rest", "var a = new Array(N).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
+		{"call spread to arguments", "var a = new Array(N).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
+		{"pushed then spread", "var all = []; for (var i = 0; i < N; i++) all.push(i * 1.5); var k = [...all]; data.r = k.length;"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.ReplaceAll(tc.body, "N", "1000000")
+			var need int64
+			for range 2 {
+				peak, live, err := parseHeaps(t, jsMacro(body), off)
+				if err != nil {
+					t.Fatalf("Sandbox off: %v", err)
+				}
+				need = max(need, live, peak*10/11)
+			}
+			budget := max(need*135/100, 16<<20)
+			for range 2 {
+				if _, err := parsePeak(t, jsMacro(body), iterOpts(budget)); err != nil {
+					t.Errorf("needs %.1f MiB, given %.1f: %v", float64(need)/(1<<20), float64(budget)/(1<<20), err)
+				}
+			}
+			runtime.GC()
+		})
+	}
+}
+
+// A loop of garbage beside a heap near the budget collects at most a
+// geometric few times, not at each check (#959 review r1016a S3: 316
+// collections in 5.4 seconds).
+func TestParseAllocIterGarbageCollectsFew(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	body := "var keep = []; for (var k = 0; k < 50; k++) keep.push([...Array(65536)]); var s = 0; for (var k = 0; k < 200; k++) { var g = []; for (var i = 0; i < 5000; i++) g.push('x' + i); s += [...g].length; } data.r = s;"
+	ct := compileT(t, jsMacro(body)+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", iterOpts(64<<20))
+	runtime.GC()
+	f0 := forcedGCs()
+	if _, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := forcedGCs() - f0; n > 200 {
+		t.Errorf("%d forced collections, want 200 at most", n)
+	}
+}

@@ -61,7 +61,9 @@ func TestJSMemIteratorLoopsCountItems(t *testing.T) {
 	// unit is what an item is counted for: 640 a Map pair, 16 a key or
 	// a Set item, and for an array's iterator what its spread keeps (20
 	// an item, 36 a key, 660 an entry: #959). A result counted too would
-	// add 544.
+	// add 544. An array the setup pushed, which no check counted, is
+	// counted too the first time it is iterated, 32 an item (#959 review
+	// r1016a M2).
 	for _, tc := range []struct {
 		loop string
 		unit int64
@@ -69,10 +71,10 @@ func TestJSMemIteratorLoopsCountItems(t *testing.T) {
 		{"var n = 0; for (var e of m.entries()) n++;", 640},
 		{"var n = 0; for (var e of m.keys()) n++;", 16},
 		{"var n = 0; for (var e of st.values()) n++;", 16},
-		{"var n = 0; for (var e of a.values()) n++;", 20},
-		{"var n = 0; for (var e of a.entries()) n++;", 660},
-		{"var n = [...m.keys()].length + [...st.values()].length + [...a.values()].length;", 2*16 + 20},
-		{"var n = Array.from(st.values()).length + Array.from(a.keys()).length;", 16 + 36},
+		{"var n = 0; for (var e of a.values()) n++;", 20 + 32},
+		{"var n = 0; for (var e of a.entries()) n++;", 660 + 32},
+		{"var n = [...m.keys()].length + [...st.values()].length + [...a.values()].length;", 2*16 + 20 + 32},
+		{"var n = Array.from(st.values()).length + Array.from(a.keys()).length;", 16 + 36 + 32},
 		{"var it = m.entries(); it[Symbol.iterator](); var n = 0; while (!it.next().done) n++;", 640},
 	} {
 		t.Run(tc.loop, func(t *testing.T) {

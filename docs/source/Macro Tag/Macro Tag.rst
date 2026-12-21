@@ -481,12 +481,14 @@ With a memory budget (``Sandbox`` or ``ParseAlloc``), a JavaScript array's
 iteration (a ``for...of`` loop, a spread, ``Array.from``, ``new Map(pairs)``,
 ``new Set(a)``, ``Object.fromEntries(pairs)``) counts each item as it steps to
 it, at what a spread keeps of it (about 20 bytes), so a loop over a long array
-goes on and a spread fails once its items are more than the budget has left;
-the garbage a macro makes between its checks (its own ``push`` loop, or goja's
-``slice``, ``concat`` and ``fill``) collects the heap near the budget, and the
-count rises to the live heap that finds (when it is more than a 32nd past it),
-so what a macro keeps that no check counts fails its next check once it is past
-the budget
+goes on and a spread fails once its items are more than the budget has left.
+A spread, a rest element or ``Array.from`` first asks that what it holds at
+once as its array grows fit beside the live heap, so it fails rather than pass
+the budget by more than an eighth; an array's items no check counted (a
+``push`` loop's) are counted when it is first iterated; and the garbage a macro
+makes between its checks collects the heap near the budget, less often while
+each collection finds the live heap no bigger. Other parses' memory and the
+host's never count against a parse
 (`#959 <https://github.com/roc-ops/gottp/issues/959>`_). The User Guide's
 Sandbox section lists what is counted and how, and what still passes it.
 

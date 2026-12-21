@@ -168,19 +168,21 @@ const Small = 1 << 16
 // Meter is one parse's memory limits; see the package comment. Its
 // methods are safe for concurrent use, and a nil Meter limits nothing.
 type Meter struct {
-	alloc   int64         // ParseAlloc; 0 for none
-	used    atomic.Int64  // what Check has counted against alloc
-	floor   atomic.Int64  // used as the last rebase left it; 0 for none
-	live    atomic.Int64  // the live heap the last rebase found; 0 for none
-	churn   atomic.Bool   // the last rebase found the live heap no bigger
-	junk    atomic.Int64  // garbage Junk has measured since the last collection
-	junkGC  atomic.Uint64 // the runtime's count of collections at Junk's last call
-	junkNo  atomic.Bool   // Junk's last collection found the live heap past the budget
-	junkAt  atomic.Int64  // when a held Junk may next collect (UnixNano)
-	junkBy  atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
-	junkTo  atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
-	junkAll atomic.Int64  // all the garbage Junk has been given
-	junkSet atomic.Int64  // junkAll at Junk's last collection
+	alloc    int64         // ParseAlloc; 0 for none
+	used     atomic.Int64  // what Check has counted against alloc
+	floor    atomic.Int64  // used as the last rebase left it; 0 for none
+	live     atomic.Int64  // the live heap the last rebase found; 0 for none
+	churn    atomic.Bool   // the last rebase found the live heap no bigger
+	junk     atomic.Int64  // garbage Junk has measured since the last collection
+	junkGC   atomic.Uint64 // the runtime's count of collections at Junk's last call
+	junkNo   atomic.Bool   // Junk's last collection found the live heap past the budget
+	junkAt   atomic.Int64  // when a held Junk may next collect (UnixNano)
+	junkBy   atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
+	junkTo   atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
+	junkAll  atomic.Int64  // all the garbage Junk has been given
+	junkSet  atomic.Int64  // junkAll at Junk's last collection
+	junkGap  atomic.Int64  // what Garbage measures before it collects again (0: a 32nd of the budget)
+	junkLive atomic.Int64  // the live heap Garbage's last collection found
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -468,6 +470,11 @@ func (m *Meter) Made(n int64, what func() string) error {
 // eighth past the budget. A rebase that finds the heap grown goes back
 // to the budget, so a parse that keeps what it makes fails at it.
 func (m *Meter) rebase(n, extra int64, count bool) bool {
+	// A value bigger than the budget alone fails whatever the heap
+	// holds: collecting can't help it (#959 review r1016a S3).
+	if extra > m.alloc {
+		return false
+	}
 	live := int64(min(collect().live, uint64(m.alloc)+1))
 	if live > m.alloc-extra {
 		return false
@@ -625,7 +632,22 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	// 32nd of the budget has been measured since the last, which the
 	// junkReserve covers (a spread of a 300,000-item Map at its budget
 	// took 86 s collecting at every check, and 2.7 s without; #959).
-	if !churn && !ahead && all-m.junkSet.Load() <= m.alloc/junkReserve {
+	//
+	// Near the budget, with what the parse keeps leaving little room
+	// below the ceiling, that was still a collection every 32nd measured
+	// (50 spreads of 65,536 items kept at 64 MiB and 200 rounds of a
+	// push loop's garbage: 316 collections and 5.4 s, against 1.4 s with
+	// the Sandbox off; #959 review r1016a S3). So each Garbage collection
+	// that finds the live heap no bigger than the last one did (within a
+	// 64th of the budget: what was measured was garbage) doubles what
+	// must be measured before the next, up to half the budget, and one
+	// that finds it grown starts again from a 32nd. Whatever that gap,
+	// Garbage collects once the count and its garbage pass the budget by
+	// a 16th (top), within the eighth past it a parse may go.
+	top := max(ceil-m.alloc/16, m.alloc+m.alloc/16)
+	gap := max(m.junkGap.Load(), m.alloc/junkReserve)
+	since := all - m.junkSet.Load()
+	if !churn && !ahead && since <= gap && (t <= top || since <= m.alloc/64) {
 		return false
 	}
 	if now := time.Now().UnixNano(); held && !ahead && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
@@ -668,21 +690,11 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 			}
 		}
 	}
-	// Garbage's also raises the count to the live heap it found: what a
-	// script keeps that no check counts (an array of the literals a
-	// callback made) is there, and the next check's rebase fails once it
-	// is past the ceiling, where new Map(pairs) of such an array went on
-	// to 1.2 times its budget (#959). A gap within a 32nd is the count's
-	// own lag behind what the script made since its last check, and is
-	// left: taking it made the next rebase come a MiB of heap sooner,
-	// and a spread of a Map that should fail at three quarters of its
-	// size then passed by the eighth a rebase allows.
-	if !churn && !held {
-		for {
-			old := m.used.Load()
-			if old+m.alloc/junkReserve >= live || m.used.CompareAndSwap(old, live) {
-				break
-			}
+	if !churn {
+		if last := m.junkLive.Swap(live); last > 0 && live <= last+m.alloc/64 {
+			m.junkGap.Store(min(gap*2, m.alloc/2))
+		} else {
+			m.junkGap.Store(m.alloc / junkReserve)
 		}
 	}
 	m.junkFrom(live, true)
@@ -786,14 +798,41 @@ func (m *Meter) Budget() int64 {
 	return min(m.alloc, m.limit)
 }
 
-// Live collects the heap and returns what the process holds live (0
-// for nil): for a built-in that tells what a step keeps from what it
-// drops by how the live heap grows between two of them.
-func (m *Meter) Live() int64 {
-	if m == nil {
+// Room is how much the parse may still make before its heap would
+// reach the ceiling (0 for nil, or for no ParseAlloc budget): what is
+// left below it of the count and the garbage measured since the last
+// collection (Garbage, Junk). Other work's heap is never in it: while
+// other work holds the heap, the garbage is only what was measured
+// since the hold began.
+func (m *Meter) Room() int64 {
+	if m == nil || m.alloc <= 0 {
 		return 0
 	}
-	return int64(collect().live)
+	return max(m.ceiling()-m.used.Load()-max(m.junk.Load(), 0), 0)
+}
+
+// Peak is Fits for a value whose making holds n bytes at once beside
+// the parse's heap, garbage included, though it keeps less (an array a
+// spread grows, which holds its old copy while it makes the new; #959
+// review r1016a M3): when n is more than Room, the heap is collected,
+// and n fails unless the live heap and n fit in the budget. Like Fits,
+// it counts nothing.
+func (m *Meter) Peak(n int64, what func() string) error {
+	if m == nil || n < Small {
+		return nil
+	}
+	if e := m.err.Load(); e != nil {
+		return e
+	}
+	if m.limit > 0 && !m.room(n) {
+		return &Error{Limit: m.limit, What: what()}
+	}
+	if m.alloc > 0 && n > m.Room() {
+		if !m.rebase(n, n, false) {
+			return &Error{Limit: m.alloc, Alloc: true, What: what()}
+		}
+	}
+	return nil
 }
 
 // Counted is what Check has counted since the last rebase (0 for nil).

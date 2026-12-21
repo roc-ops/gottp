@@ -2,8 +2,12 @@ package macro
 
 import (
 	"runtime"
+	"runtime/metrics"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/roc-ops/gottp/internal/memlimit"
@@ -56,7 +60,8 @@ func TestJSMemArrayIterationNearBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := liveHeap()
-			if _, err := vm.RunString(tc.expr); err != nil {
+			need, err := heapPeak(func() error { _, err := vm.RunString(tc.expr); return err })
+			if err != nil {
 				t.Fatal(err)
 			}
 			size := liveHeap() - before
@@ -70,9 +75,15 @@ func TestJSMemArrayIterationNearBudget(t *testing.T) {
 				if _, err := vm.RunString(setup); err != nil {
 					t.Fatal(err)
 				}
-				// A loop keeps nothing: it is given 2 MiB, a 16th of its
-				// array's slots.
+				// It passes with a third more room than it needs: the most
+				// the heap grew while it ran (a spread holds its array's
+				// old copy beside the new as it grows: #959 review r1016b),
+				// and fails with a quarter less than it keeps. A loop keeps
+				// nothing: it is given 2 MiB, a 16th of its array's slots.
 				room := max(int64(f*float64(size)), 2<<20)
+				if f > 1 {
+					room = max(int64(f*float64(max(size, need))), 2<<20)
+				}
 				alloc := liveHeap() + room
 				m := memlimit.Start(alloc, 0, nil)
 				if err := jsMemoryChecks(vm, m, "m"); err != nil {
@@ -88,11 +99,50 @@ func TestJSMemArrayIterationNearBudget(t *testing.T) {
 					t.Errorf("room %.2f of its %d bytes: passed, want it to fail", f, size)
 				}
 				if f > 1 && err != nil {
-					t.Errorf("room %d bytes (%.2f of its %d): %v, want it to pass", room, f, size, err)
+					t.Errorf("room %d bytes (%.2f of its %d, %d at its peak): %v, want it to pass", room, f, size, need, err)
 				}
 			}
 		})
 	}
+}
+
+// heapPeak runs do and returns the most the heap's objects grew by
+// while it ran, garbage included: what a step needs room for.
+func heapPeak(do func() error) (int64, error) {
+	runtime.GC()
+	base := heapObjects()
+	var peak atomic.Uint64
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	sample := func() {
+		if h := heapObjects(); h > peak.Load() {
+			peak.Store(h)
+		}
+	}
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			sample()
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+	err := do()
+	close(done)
+	wg.Wait()
+	sample()
+	return int64(peak.Load()) - int64(base), err
+}
+
+func heapObjects() uint64 {
+	s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
 }
 
 // Spreads kept fail within the budget and an eighth of ParseAlloc, the

@@ -787,31 +787,151 @@ func TestMeterGarbageBetweenChecks(t *testing.T) {
 	runtime.KeepAlive(held)
 }
 
-// What a script keeps that no check counts (an array of literals a
-// callback made) is in the live heap Garbage collects to: the count
-// rises to it, so the next check fails once the script holds more
-// than the ceiling, where it went on to 1.2 times its budget (#959).
-func TestMeterGarbageCountsLiveHeap(t *testing.T) {
+// The live heap Garbage collects to is the process's: other parses'
+// values and the host's are in it, so its collections never raise the
+// count to it (#959 review r1016a M1: raising it failed 2 of 6 parses
+// keeping a third of their budget each, run 3 at once, and every parse
+// beside a host holding 40 MiB). A check that fits in what the parse
+// counted passes.
+func TestMeterGarbageLeavesOthersHeap(t *testing.T) {
+	const budget = 16 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	// Other work's, never counted: a quarter past the budget.
+	held := make([]byte, budget*5/4)
+	for i := range held {
+		held[i] = 1
+	}
+	if err := m.Check(budget/4, what("own")); err != nil {
+		t.Fatal(err)
+	}
+	// The checks measured it as allocated past what they counted.
+	if !m.Garbage(int64(len(held)), Small) {
+		t.Fatal("garbage past the budget collected nothing")
+	}
+	if used := m.used.Load(); used > budget/4 {
+		t.Errorf("count %d after a collection found %d live, want what the parse counted, %d", used, len(held), budget/4)
+	}
+	if err := m.Check(budget/2, what("more")); err != nil {
+		t.Errorf("a check that fits in the parse's own count failed beside other work's heap: %v", err)
+	}
+	runtime.KeepAlive(held)
+}
+
+// Peak tests what a value holds at once against the budget, beside the
+// live heap, and counts nothing: a value bigger than the budget fails
+// without a collection (#959 review r1016a S3), one that fits passes,
+// and one that the live heap leaves no room for fails, though it is
+// within the eighth past the budget a count may go (#959 review r1016a
+// M3: a spread of a spread peaked at 1.38 times its budget with it).
+func TestMeterPeak(t *testing.T) {
+	const budget = 64 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	cycles := gcCycles()
+	if err := m.Peak(budget+1, what("past")); !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "past") {
+		t.Fatalf("Peak past the budget = %v", err)
+	}
+	if got := gcCycles() - cycles; got != 0 {
+		t.Errorf("Peak past the budget collected %d times, want none", got)
+	}
+	if err := m.Peak(40<<20, what("40 MiB")); err != nil {
+		t.Fatalf("Peak of 40 MiB, little live = %v", err)
+	}
+	if used := m.used.Load(); used != 0 {
+		t.Errorf("Peak counted %d, want nothing", used)
+	}
+	if err := m.Peak(Small-1, what("small")); err != nil {
+		t.Fatalf("a small value is tested: %v", err)
+	}
+	held := make([]byte, 40<<20)
+	for i := range held {
+		held[i] = 1
+	}
+	if err := m.Check(int64(len(held)), what("held")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Peak(30<<20, what("30 MiB more")); !errors.Is(err, ErrLimit) {
+		t.Errorf("Peak of 30 MiB beside 40 MiB live, at 64 MiB = %v, want ErrLimit", err)
+	}
+	runtime.KeepAlive(held)
+	var nilm *Meter
+	if err := nilm.Peak(budget*2, what("nil")); err != nil {
+		t.Errorf("nil Meter's Peak = %v", err)
+	}
+}
+
+// Room is what is left below the ceiling of the count and the garbage
+// measured since the last collection.
+func TestMeterRoom(t *testing.T) {
+	const budget = 64 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(8<<20, what("8 MiB")); err != nil {
+		t.Fatal(err)
+	}
+	room := m.Room()
+	if want := m.ceiling() - m.used.Load(); room != want {
+		t.Fatalf("Room = %d, want the ceiling less the count, %d", room, want)
+	}
+	if m.Garbage(Small, Small) {
+		t.Fatal("a 64 KiB of garbage collected")
+	}
+	junk := m.junk.Load()
+	if junk < Small {
+		t.Fatalf("garbage measured %d, want at least the 64 KiB given", junk)
+	}
+	if got, want := m.Room(), max(room-junk, 0); got != want {
+		t.Errorf("Room after %d of garbage = %d, want %d", junk, got, want)
+	}
+	if (*Meter)(nil).Room() != 0 || Start(0, 0, nil).Room() != 0 {
+		t.Error("Room without a ParseAlloc budget is not 0")
+	}
+}
+
+// Garbage that finds the live heap no bigger at each collection waits
+// twice as long for the next, up to half the budget (#959 review r1016a
+// S3: a push loop's garbage at its budget collected 316 times and took
+// 5.4 s, against 1.4 s with the Sandbox off).
+func TestMeterGarbageBacksOff(t *testing.T) {
 	const budget = 16 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	runtime.GC()
 	_, base := heap()
 	m := Start(budget, 0, nil)
 	defer m.Stop()
-	// Held, never counted: a quarter past the budget.
-	held := make([]byte, budget*5/4-int64(base))
+	// The script holds what it counted, up to the last 16th.
+	held := make([]byte, budget*15/16-int64(base))
 	for i := range held {
 		held[i] = 1
 	}
-	// The checks measured it as allocated past what they counted.
-	if !m.Garbage(int64(len(held)), Small) {
-		t.Fatal("garbage past the budget collected nothing")
+	if err := m.Check(int64(len(held)), what("fill")); err != nil {
+		t.Fatal(err)
 	}
-	if used := m.used.Load(); used < budget {
-		t.Errorf("count %d after a collection found %d live, want it at the live heap", used, len(held))
+	cycles := gcCycles()
+	var sink []byte
+	const steps = 8 * budget / Small
+	for i := 0; i < steps; i++ {
+		sink = make([]byte, Small)
+		sink[0] = 1
+		m.Garbage(Small, Small)
 	}
-	if err := m.Check(Small, what("more")); err == nil {
-		t.Error("a check with the live heap past the ceiling passed")
+	_ = sink
+	got := gcCycles() - cycles
+	if got == 0 {
+		t.Error("8 times the budget of garbage collected nothing")
+	}
+	// A 32nd at a time would be 256; with the gap at half the budget,
+	// one each 8th the count and its garbage pass the budget's 16th
+	// past it by is 64.
+	if got > 80 {
+		t.Errorf("8 times the budget of garbage, the live heap flat, collected %d times, want at most 80", got)
+	}
+	if err := m.Err(); err != nil {
+		t.Fatal(err)
 	}
 	runtime.KeepAlive(held)
 }

@@ -983,6 +983,21 @@ func jsArrayValues(o *goja.Object) []goja.Value {
 	return vs.Interface().([]goja.Value)
 }
 
+// jsDense is the items of o when goja keeps them in one slice (a plain
+// array that isn't sparse), and false for any other object (#959).
+func jsDense(o *goja.Object) ([]goja.Value, bool) {
+	if jsTypes.array == nil || jsTypes.values == nil {
+		return nil, false
+	}
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	if impl.Type() != jsTypes.array {
+		return nil, false
+	}
+	vs := impl.Elem().FieldByIndex(jsTypes.values)
+	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
+	return vs.Interface().([]goja.Value), true
+}
+
 // jsArrayHas is how many items o, an array goja made, has (not its
 // holes), or -1 if this goja's arrays aren't what jsBuiltinsPatched
 // found (#959): read where goja keeps it, without a step per item.

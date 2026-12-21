@@ -36,6 +36,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// (elem: a value), more for one it grows an item at a time (grown,
 	// spread: the growth's garbage included), measured on goja.
 	var small = 65536, elem = 16, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
+	// sourced is how many of an array's items an iteration of it has
+	// counted (jsIters.source), or a fill made (#959 review r1016a M2).
+	var sourced = new WeakMap();
 	var apply = Reflect.apply, construct = Reflect.construct, defineProperty = Object.defineProperty,
 		getProto = Object.getPrototypeOf, setProto = Object.setPrototypeOf, objectKeys = Object.keys, isArray = Array.isArray, create = Object.create,
 		mmax = Math.max, mmin = Math.min, trunc = Math.trunc, Num = Number, Str = String, Obj = Object,
@@ -57,7 +60,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		call = Function.prototype.call, bind = Function.prototype.bind, callF = apply(bind, call, [call]),
 		mapSize = ownDesc(Map.prototype, "size").get, setSize = ownDesc(Set.prototype, "size").get,
 		bufBytes = ownDesc(ArrayBuffer.prototype, "byteLength").get,
-		TA = getProto(Int8Array.prototype), taLength = ownDesc(TA, "length").get, taBytes = ownDesc(TA, "byteLength").get;
+		TA = getProto(Int8Array.prototype), taLength = ownDesc(TA, "length").get, taBytes = ownDesc(TA, "byteLength").get,
+		isExt = Object.isExtensible, wmSet = WeakMap.prototype.set;
 	// noSym throws as ToString does on a Symbol, which the String
 	// function names instead: a join's items and separator test for one
 	// before Str, inline, so a conversion costs no call depth of the
@@ -670,9 +674,25 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// sparse one (new Array(n)), whose first or last item is missing. Its
 	// result is its this, made before the call: it has no backstop, and
 	// its size is the span it fills, read once (a locked this).
+	//
+	// A sparse plain array that fill fills whole has its last item set
+	// first: goja then makes it dense once, at an eighth of the way, with
+	// a slot an item, 40 bytes an item made and 16 kept, where filling it
+	// from its first item made it dense at every growth, 157 bytes an
+	// item, and was counted 128 (#959 review r1016a S1: new
+	// Array(1e6).fill(1.5) and a for-of failed at 1.35 times what they
+	// take). Its last item is what fill sets there; a calm array with
+	// quiet prototypes and room for items has no setter or trap to see
+	// the order. Its items are then counted, all one value: an iteration
+	// of it doesn't count them again (sourced).
 	wrap(A, "Array.prototype.", "fill", function (o, a) {
-		var n = span(o, a, 1, 2), l = len(o);
-		return n * (l > 0 && 0 in o && (l - 1) in o ? elem : grown);
+		var n = span(o, a, 1, 2), l = len(o), whole = l > 0 && n === l, dense = l > 0 && 0 in o && (l - 1) in o;
+		if (!dense && whole && n * grown >= small && !((l - 1) in o) && calm(o) && isExt(o) && quiet()) {
+			o[l - 1] = a[0];
+			dense = true;
+		}
+		if (whole && kind(o) === 1) apply(wmSet, sourced, [o, l]);
+		return n * (dense ? elem : grown);
 	}, false, null, "--nn", true, true);
 	// join reads each item once and converts it once (#952 review r952h
 	// M2, S1): a length getter, a Proxy or an item's toString can't give
@@ -1087,9 +1107,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			n = est(n * grown);
 			if (n >= small) check(n, what);
 			var r = apply(orig, first, args);
-			back(r, spent - s0, what);
+			back(r, spent - s0, what, items);
 			return r;
 		}));
+		// items is what the result's items take, its holes none: [].concat
+		// of an array of 2,000,000 holes made a slot for each item it has,
+		// but was measured 16 bytes a hole, and failed a 16 MiB budget
+		// (#959 review r1016a S2).
+		function items(r) { return isArray(r) ? nat.has(r, len(r)) * elem : 0; }
 	})();
 	(function () {
 		// flat: the items of the nested arrays, flattened here, each
@@ -1290,10 +1315,12 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// Array.from: its items' [Symbol.iterator] read once. An iterable is
 	// given to the built-in as one whose [Symbol.iterator] is the one
 	// read (its steps are each a call); an array-like is locked with the
-	// length read and no [Symbol.iterator], and checked with it.
+	// length read and no [Symbol.iterator], and checked with it. Its
+	// frame, named from, tells an array's iterator that what steps it
+	// keeps the items (#959).
 	(function () {
 		var orig = Array.from, what = "Array.from";
-		define(Array, "from", named("from", function (items) {
+		define(Array, "from", named("from", function from(items) {
 			if (items == null) return apply(orig, this, arguments);
 			var s0 = spent, args = fresh(), m = items[symIterator];
 			for (var i = 0; i < arguments.length; i++) args[i] = arguments[i];
@@ -1326,7 +1353,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// S4). These run for every loop and destructuring, so they are Go's
 	// (jsIters): a script's function is a frame and a scope a call.
 	var result = 544, nat = iters(check, fits, new WeakMap(), WeakMap.prototype.get, WeakMap.prototype.set,
-		small, grown, result);
+		small, grown, result, sourced);
 	function stepper(P, what, lost) {
 		var next = P && P.next;
 		if (typeof next === "function") define(P, "next", named("next", nat.stepper(next, what, lost || 0)));
@@ -1849,7 +1876,7 @@ var JSJoinNest = 1_000
 // Sandbox's (its errors match sandbox.ErrDisallowed). See jsStops for
 // what it gives the call.
 func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox bool) (stops *jsStops, err error) {
-	jsMemOnce.Do(func() { jsMemProg, jsMemErr = goja.Compile("gottp-memory", jsMemPrelude, true) })
+	jsMemOnce.Do(func() { jsMemProg, jsMemErr = goja.Compile(jsMemSrc, jsMemPrelude, true) })
 	if jsMemErr != nil {
 		return nil, jsMemErr
 	}
@@ -1971,13 +1998,18 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		}
 		gAt, gCounted = a, 0
 	}
-	checker := func(do func(int64, func() string) error, counts bool) func(float64, string) {
+	// checker is do as the prelude's: counts measures the garbage made
+	// since the last check first and takes size off what is measured
+	// next, as made; measures (a Peak's) only measures, so that what a
+	// step holds at once is asked beside all the garbage made yet.
+	const measures = 2
+	checker := func(do func(int64, func() string) error, counts int) func(float64, string) {
 		return func(n float64, name string) {
 			size := int64(n)
 			if !(n < 1<<62) {
 				size = 1 << 62
 			}
-			if counts {
+			if counts != 0 {
 				measure(float64(size))
 			}
 			if err := do(size, func() string {
@@ -1985,7 +2017,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}); err != nil {
 				fail(memError(err))
 			}
-			if counts {
+			if counts == 1 {
 				gCounted += float64(size)
 			}
 		}
@@ -1993,7 +2025,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	// JSON.parse's scan stops past what any value may take.
 	frames := newJSFrames(vm)
 	t0, jq := time.Now(), float64(budget/64)/jsJunkRate*1e9
-	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check, true)), vm.ToValue(checker(m.Fits, false)), vm.ToValue(checker(m.Made, true)),
+	_, err = fn(goja.Undefined(), vm.ToValue(checker(m.Check, 1)), vm.ToValue(checker(m.Fits, 0)), vm.ToValue(checker(m.Made, 1)),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(textWidth(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsonCostUpTo(call.Argument(0), budget)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -2005,7 +2037,8 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsKind(call.Argument(0))) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(quotedLen(call.Argument(0))) }),
 		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			return newJSIters(vm, call, float64(budget), func() float64 { return float64(m.Live()) })
+			return newJSIters(vm, call, float64(budget),
+				checker(m.Made, 0), checker(m.Peak, measures), func() float64 { return float64(m.Room()) })
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return jsParts(vm, call.Argument(0)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsCalm(call.Argument(0), arrProto)) }),
