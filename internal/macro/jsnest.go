@@ -45,20 +45,52 @@ func sourceNestError(at int) error {
 // strings, comments, template text and regular expression literals, so
 // a bracket inside one doesn't count, and it tells a regular expression
 // from a division by what goja's parser reads next, as closely as it
-// can (see ctxStmt); it alone counts the names and operators of one
-// unbroken expression. Where it reads a / or } other than goja does,
-// it can read code as text and miss what nests there; so the second,
+// can (see ctxStmt). Where it reads a / or } other than goja does, it
+// can read code as text and miss what nests there; so the second,
 // jsShadowNest, which reads src every way at once and needs no such
-// choice, counts brackets and regular expression literals never below
-// what goja nests, whatever it reads (PR #997 round 11).
+// choice, counts everything goja's parser and compiler recurse on
+// (brackets, regular expression literals, and the chains of names and
+// operators between them) never below what goja nests, whatever it
+// reads (PR #997 rounds 11 and 12). Nothing is counted by the lexer
+// alone: it only refuses sooner.
 func jsSourceNest(src string) int {
+	at, _ := jsSourceNestDead(src)
+	return at
+}
+
+// jsSourceNestDead is jsSourceNest, and whether its second pass ended
+// at the byte it reports because no reading of src went on past it.
+func jsSourceNestDead(src string) (int, bool) {
 	if len(src) < JSSourceNest/2 {
-		return -1
+		return -1, false
 	}
 	if at := jsSourceNestScan(src, nil); at >= 0 {
-		return at
+		return at, false
 	}
-	return jsShadowNest(src, nil)
+	s := shadowNest(src, nil, int64(JSSourceNest))
+	return s.at, s.dead
+}
+
+// jsSourceCheck is the error of a source gottp refuses before goja
+// compiles it, or nil: one that nests past JSSourceNest, or one that
+// jsShadowNest can't read past a byte in any way goja's lexer may (no
+// reading goes on there, so goja can't parse it either, and the pass
+// can't count what follows: it is refused rather than run uncounted).
+func jsSourceCheck(src string) error {
+	at, dead := jsSourceNestDead(src)
+	switch {
+	case dead:
+		return sourceUnreadError(at)
+	case at >= 0:
+		return sourceNestError(at)
+	}
+	return nil
+}
+
+// sourceUnreadError is the error of a source that jsShadowNest can't
+// read past byte offset at.
+func sourceUnreadError(at int) error {
+	return &limitError{fmt.Sprintf("JavaScript source gottp can't read past byte %d as goja's parser would, so can't check how deeply it nests (JSSourceNest); goja can't parse it either", at), ErrLimit}
 }
 
 // jsSourceNestScan is jsSourceNest's pass over src, whatever its

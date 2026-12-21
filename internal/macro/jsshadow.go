@@ -6,26 +6,28 @@ import (
 	"strings"
 )
 
-// jsShadowNest is a second count of how deeply src nests (brackets, a
-// template's ${, and a regular expression literal's groups and
-// subtracted classes), one that needs no lexer: it is at least what
-// goja nests at every byte of a program goja's parser accepts, however
-// goja splits that program into tokens (PR #997 round 11). It returns
-// the byte at which that count first passes JSSourceNest, or -1.
-// onClose, when it isn't nil, gets the offset of each regular
-// expression literal's last byte and its depth, once for each reading
-// that closes one there (a test takes the deepest).
+// jsShadowNest counts how deeply goja recurses on src, without trusting
+// a lexer: its count is at least what goja's parser and compiler nest at
+// every byte of a program goja's parser accepts, however goja splits
+// that program into tokens (PR #997 rounds 11 and 12). That covers
+// brackets, a template's ${, a regular expression literal's groups and
+// subtracted classes, and every chain goja's parser and compiler recurse
+// on without one: if, else, label and loop chains, arrow, unary,
+// ternary and assignment chains, member and call chains, and binary
+// operator chains. It returns the byte at which that count first passes
+// JSSourceNest, or -1. onClose, when it isn't nil, gets the offset of
+// each regular expression literal's last byte and its depth, once for
+// each reading that closes one there (a test takes the deepest).
 //
-// jsSourceNest's lexer decides, at each /, whether goja reads a regular
-// expression or a division, and at each }, whether it closes a block
-// or a template's ${; where it decides wrong, it can read code as text
-// or text as code, and so miss brackets and literals that goja nests.
-// This pass doesn't decide where the bytes alone can't: it runs every
-// way of reading src at once. It reads each byte as goja's lexer does
-// in each lexical state (code, a string, a template's text, a comment,
-// a regular expression's body, a class in it, an escape), and where
-// the next state depends on what goja's parser expects, it goes on in
-// each that may be goja's:
+// A lexer decides, at each /, whether goja reads a regular expression
+// or a division, and at each }, whether it closes a block or a
+// template's ${; where it decides wrong, it can read code as text or
+// text as code, and so miss what goja nests. This pass doesn't decide
+// where the bytes alone can't: it runs every way of reading src at
+// once. It reads each byte as goja's lexer does in each lexical state
+// (code, a string, a template's text, a comment, a regular expression's
+// body, a class in it, an escape), and where the next state depends on
+// what goja's parser expects, it goes on in each that may be goja's:
 //   - a / in code is a division unless the code byte before it (but
 //     for spaces) leaves goja's parser expecting an operand
 //     (shDivAfter), and a regular expression unless that byte ends a
@@ -34,54 +36,90 @@ import (
 //     innermost ${, and closes the ${ if one may be open and no
 //     bracket need be.
 //
+// A #! at byte 0 starts a comment, as goja's lexer reads it at the very
+// start of any source it parses, a string eval's included.
+//
+// Each reading carries a model of how tall goja's AST is (shLevel,
+// shNode): per bracket level, the tokens since the last point where
+// goja's parser must start a sibling (tok), the tallest bracket or
+// regular expression closed since (maxOp), and the most of those at a
+// reset (best). goja builds each node of a run of tokens from at least
+// one of them and nests a bracket's contents under one, so no path of
+// its AST is taller than the tokens and brackets counted on it; the
+// count is checked against JSSourceNest at every token. A reset is
+// taken only where goja's parser can't go on with the same expression
+// (a , counts the tokens before it since the last reset, which hold
+// its owner's, as each later item's start: shLevel's base; a ; or line
+// break only before a token that must start a statement), so a reading never resets
+// where goja nests.
+//
 // Readings in the same state are merged into one that keeps the most
 // of each count (and, of the brackets open since the innermost ${, the
 // least too) and either of each "may" (and, for the ${ bookkeeping,
 // only readings with the same number of ${ open, up to shTK; past it,
-// a ${'s close falls back to a count that is never less). Every step
-// only adds to, takes from, or keeps a count, and only adds readings
-// as a "may" grows; so the merged reading never counts less than any
-// reading merged into it, and never drops a turn one of them takes.
-// A reading also ends where goja can't parse what follows (a \ in code
-// that doesn't start a \u escape, a number, quote or \ right after a
-// regular expression's closing /, a } with no bracket or ${ open):
-// goja's own reading of a program it parses never does that. Where
-// goja's lexer reads a regular expression's class past what the
-// language allows, this pass reads it the same way: a line break in a
-// class ends the literal with an empty pattern and code goes on, and
-// the end of src closes it.
+// a ${'s close falls back to a count that is never less). Two depth
+// models as deep as each other merge level by level, each keeping the
+// most of each count (shZip); otherwise the merge keeps the deeper
+// stack and adds the other's sums over the levels it doesn't share
+// (shSpare) to the innermost level's tokens: a sum is never less than
+// the levels it stands for add when they close. Every step only adds
+// to, takes from, or keeps a count, and only adds readings as a "may"
+// grows; so the merged reading never counts less than any reading
+// merged into it, and never drops a turn one of them takes. A reading
+// ends where goja can't parse what follows (a \ in code that doesn't
+// start a \u escape, an @, a # past a source's #! that no name
+// follows, a number, quote or \ right after a regular
+// expression's closing /, a } with no bracket or ${ open): goja's own
+// reading of a program it parses never does that. Where goja's lexer
+// reads a regular expression's class past what the language allows,
+// this pass reads it the same way: a line break in a class ends the
+// literal with an empty pattern and code goes on, and the end of src
+// closes it.
 //
-// So goja's own reading is one of those this pass runs, and the
-// brackets it has open at a byte, and the depth of a regular
-// expression literal it compiles (regexpDepth: jsGroupDepth's groups
-// and regexp2Bound's bound on regexp2's classes, which this pass
-// counts from the same bytes), are never above this pass's count
-// there; no way of splitting src into tokens that goja may take can
-// hide a literal or a bracket from it. The states are finite and each
-// byte moves each one once: one pass, linear in len(src), with no
-// recursion.
+// So, for a program goja parses, goja's own reading is one of those
+// this pass runs, and nothing goja nests there is above this pass's
+// count. If no reading is left alive, goja's own isn't either, so goja
+// can't parse src: shadowNest
+// says so (dead) and jsSourceCheck refuses src loudly rather than go
+// on uncounted. The states are finite, each byte moves each one once,
+// and a reading's levels are a shared, immutable list: one pass, linear
+// in len(src), with no recursion and bounded state per byte.
 //
 // It can count more than goja does, where a reading goja never makes
-// is merged with goja's, but only by the brackets that reading reads
-// as code in a string, comment or regular expression goja reads, or
-// hides in text around a / or } it reads both ways; in real code that
-// stays far under the limit (TestJSShadowNestBundle).
+// is merged with goja's, and because a token may own no node; in real
+// code that stays far under the limit (TestJSShadowNestBundle).
 func jsShadowNest(src string, onClose func(at int, depth int64)) int {
-	return shadowNest(src, onClose, int64(JSSourceNest))
+	return shadowNest(src, onClose, int64(JSSourceNest)).at
 }
 
-// shadowNest is jsShadowNest, taking a literal's exact count where the
-// bound passes exactFrom: JSSourceNest, or less in a test, to check the
-// exact counts against goja's.
-func shadowNest(src string, onClose func(at int, depth int64), exactFrom int64) int {
-	s := shScan{src: src, limit: int64(JSSourceNest), exactFrom: exactFrom, onClose: onClose}
-	s.alive[0] = 1 << shCode
-	s.buf[0][0][shCode] = shReading{re: true}
+// shadowNest runs jsShadowNest's pass over src, taking a literal's
+// exact count where the bound passes exactFrom: JSSourceNest, or less
+// in a test, to check the exact counts against goja's. It returns the
+// pass's state at its end: at is jsShadowNest's result, and dead
+// whether no reading of src went on past it.
+func shadowNest(src string, onClose func(at int, depth int64), exactFrom int64) *shScan {
+	s := &shScan{src: src, limit: int64(JSSourceNest), exactFrom: exactFrom, onClose: onClose}
+	// goja's lexer reads #! at the very start of any source it parses
+	// (a script, or a string eval or Function compiles) as the start of
+	// a comment that runs to the end of the line.
+	start := shCode
+	if len(src) >= 2 && src[0] == '#' && src[1] == '!' {
+		start = shLine
+	}
+	s.alive[0] = 1 << start
+	s.buf[0][0][start] = shReading{re: true}
+	s.at = s.run()
+	return s
+}
+
+func (s *shScan) run() int {
+	src := s.src
 	n := len(src)
 	for i := 0; i < n; i++ {
 		if s.idle() && shPlain[src[i]] {
-			// No state changes on these bytes: skip to the next byte
-			// that could change one. The last that isn't a space
+			// No lexical state changes on these bytes: skip to the
+			// next byte that could change one, counting the tokens of
+			// the readings in code. The last byte that isn't a space
 			// says, in code, whether a / after it may be a division
 			// or start a regular expression.
 			i0 := i
@@ -92,19 +130,34 @@ func shadowNest(src string, onClose func(at int, depth int64), exactFrom int64) 
 			for j >= i0 && shBlank(src[j]) {
 				j--
 			}
+			var re, div bool
 			if j >= i0 {
-				re, div := shReAfter(src, j), shDivAfter(src, j)
-				for t := range s.alive {
-					if s.alive[t]&(1<<shCode) != 0 {
-						r := &s.buf[s.p][t][shCode]
-						r.re, r.div = re, div
+				re, div = shReAfter(src, j), shDivAfter(src, j)
+			}
+			for t := range s.alive {
+				if s.alive[t]&(1<<shCode) != 0 {
+					r := &s.buf[s.p][t][shCode]
+					for k := i0; k <= i; k++ {
+						s.plain(r, k)
+					}
+					if j >= i0 {
+						r.re, r.div, r.ends = re, div, !re
 					}
 				}
+			}
+			if s.failed {
+				return i
 			}
 			continue
 		}
 		s.step(i)
 		if s.failed {
+			return i
+		}
+		if s.alive == [shTK + 2]uint32{} {
+			// No reading goes on: goja can't parse src (see
+			// jsShadowNest), and this pass can't count what follows.
+			s.dead = true
 			return i
 		}
 	}
@@ -114,29 +167,33 @@ func shadowNest(src string, onClose func(at int, depth int64), exactFrom int64) 
 	return -1
 }
 
-// atEnd closes the regular expression literals that src ends inside a
-// class of: goja's lexer reads the end of src as the class's close (a
-// class's end and the end of src are both -1 to it) and compiles the
-// bytes between the opening / and the last byte. It reports whether one
-// nests past the limit.
+// atEnd ends the pass: it closes the regular expression literals that
+// src ends inside a class of (goja's lexer reads the end of src as the
+// class's close, a class's end and the end of src both being -1 to it,
+// and compiles the bytes between the opening / and the last byte), and
+// closes every bracket each reading still has open (fold). It reports
+// whether a count passes the limit.
 func (s *shScan) atEnd() bool {
 	n := int64(len(s.src))
 	for t := range s.alive {
-		for _, st := range []int{shReCls, shReClsEsc, shReClsEscCR} {
-			if s.alive[t]&(1<<st) == 0 {
-				continue
-			}
+		for a := s.alive[t]; a != 0; a &= a - 1 {
+			st := bits.TrailingZeros32(a)
 			r := s.buf[s.p][t][st]
-			depth := s.depth(&r, len(s.src)-1)
-			if s.onClose != nil {
-				s.onClose(int(n-1), depth)
+			if st == shReCls || st == shReClsEsc || st == shReClsEscCR {
+				depth := s.depth(&r, len(s.src)-1)
+				if s.onClose != nil {
+					s.onClose(int(n-1), depth)
+				}
+				s.closeRe(&r, depth)
 			}
-			if 2*r.d+1+depth > s.limit {
-				return true
+			v := 1 + r.fold()
+			s.peak = max(s.peak, v)
+			if v > s.limit {
+				s.failed = true
 			}
 		}
 	}
-	return false
+	return s.failed
 }
 
 // depth is how deeply r's regular expression literal, whose pattern
@@ -155,7 +212,7 @@ func (s *shScan) depth(r *shReading, end int) int64 {
 	if r.b {
 		depth = max(depth, 1+r.k)
 	}
-	if 2*r.d+1+depth <= s.exactFrom || r.many {
+	if r.p+r.lv.tok+1+depth <= s.exactFrom || r.many {
 		return depth
 	}
 	if s.exactS0 != r.s0+1 || s.exactEnd != end {
@@ -181,6 +238,11 @@ type shScan struct {
 	alive   [shTK + 2]uint32
 	nalive  [shTK + 2]uint32
 	failed  bool
+	// The pass's result (jsShadowNest's), whether it ended where no
+	// reading went on, and the most any count reached.
+	at   int
+	dead bool
+	peak int64
 	// The last exact count depth took: of src[exactS0:exactEnd]; it
 	// takes them where its bound passes exactFrom.
 	exactFrom int64
@@ -234,14 +296,13 @@ func (s *shScan) put(st int, r *shReading) {
 	s.buf[1-s.p][t][st].merge(r)
 }
 
-// open is code's (, [ or {.
-func (s *shScan) open(r shReading) {
+// open is code's (, [ or {, or a template's ${; ctl, that it may be
+// the ( of an if, while, for or with.
+func (s *shScan) open(r shReading, ctl bool) {
 	r.d++
 	r.e++
 	r.en++
-	if 2*r.d > s.limit {
-		s.failed = true
-	}
+	s.push(&r, ctl)
 	s.put(shCode, &r)
 }
 
@@ -249,6 +310,7 @@ func (s *shScan) open(r shReading) {
 // text, with the count of brackets open since the ${ around it back.
 func (s *shScan) closeTpl(r shReading) {
 	r.d = max(r.d-1, 0)
+	s.pop(&r)
 	r.tpl--
 	switch l := r.tpl; {
 	case l >= shTK:
@@ -270,22 +332,36 @@ func (s *shScan) closeTpl(r shReading) {
 func (s *shScan) code(r shReading) {
 	src, i, c := s.src, s.i, s.c
 	switch {
-	case c == '/':
+	case c == '/', shBlank(c):
 	case s.lt:
 		r.re = true
-	case !shBlank(c):
+		if r.ends && r.pend == shPendNone {
+			r.pend = shPendLine
+		}
+		s.put(shCode, &r)
+		return
+	default:
 		r.re = shReAfter(src, i)
 		r.div = shDivAfter(src, i)
+		r.ends = !r.re
 	}
 	switch c {
 	case '(', '[', '{':
-		s.open(r)
+		s.resolve(&r, i)
+		s.open(r, c == '(' && shCtlBefore(src, i))
 	case ')', ']':
+		s.resolve(&r, i)
 		r.d = max(r.d-1, 0)
 		r.e = max(r.e-1, 0)
 		r.en = max(r.en-1, 0)
+		if ctl := s.pop(&r); c == ')' {
+			// A line break after the ) of if (...) doesn't end the
+			// statement: the statement it heads goes on.
+			r.ends = !ctl
+		}
 		s.put(shCode, &r)
 	case '}':
+		s.resolve(&r, i)
 		if r.e > 0 {
 			// It closes a bracket opened since the innermost ${
 			// (with none open, e is d).
@@ -293,6 +369,10 @@ func (s *shScan) code(r shReading) {
 			b.d--
 			b.e--
 			b.en = max(b.en-1, 0)
+			s.pop(&b)
+			// A name right after a } starts a statement, or a class's
+			// next member (shCut).
+			b.ends, b.pend = true, shPendLine
 			s.put(shCode, &b)
 		}
 		if r.tpl > 0 && r.en == 0 {
@@ -300,12 +380,17 @@ func (s *shScan) code(r shReading) {
 			// open since.
 			s.closeTpl(r)
 		}
-	case '\'':
-		s.put(shSq, &r)
-	case '"':
-		s.put(shDq, &r)
-	case '`':
-		s.put(shTpl, &r)
+	case '\'', '"', '`':
+		s.resolve(&r, i)
+		s.addTok(&r, 1)
+		switch c {
+		case '\'':
+			s.put(shSq, &r)
+		case '"':
+			s.put(shDq, &r)
+		default:
+			s.put(shTpl, &r)
+		}
 	case '/':
 		s.put(shSlash, &r)
 	case '\\':
@@ -313,10 +398,81 @@ func (s *shScan) code(r shReading) {
 		// with another (a regular expression's \( read as code) isn't
 		// goja's, and ends.
 		if i+1 < len(src) && src[i+1] == 'u' {
+			s.resolve(&r, i)
+			s.addTok(&r, 1)
 			s.put(shCode, &r)
 		}
+	case '#':
+		// Past the #! that starts a source, goja reads a # in code only
+		// as a private name's start, so a name must follow it.
+		if i+1 < len(src) && shPrivStart(src[i+1]) {
+			s.plain(&r, i)
+			s.put(shCode, &r)
+		}
+	case '@':
+		// goja reads no token from an @ in code.
 	default:
+		s.plain(&r, i)
 		s.put(shCode, &r)
+	}
+}
+
+// shPrivStart reports whether goja's lexer may read c, after a # in
+// code, as the start of a private name: an ASCII letter, $ or _, a // (a \u escape) or a byte of a character past ASCII.
+func shPrivStart(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '$' || c == '_' || c == '\\' || c >= 0x80
+}
+
+// plain counts the byte at i, one that changes no lexical state, in
+// the code that r reads: a , or ; ends a run of tokens (reset, or a
+// reset that waits on the next token: pend; a , is a token after it,
+// that of the node that holds both runs), and each name or number,
+// and each other byte that isn't a space, is a token. That is at least
+// one count for each of goja's tokens: a name is the longest run of
+// ASCII name bytes, as goja's lexer reads it, and a number with a
+// letter in it (1in, maybe a number and a keyword) counts 2; past
+// ASCII, each character counts.
+func (s *shScan) plain(r *shReading, i int) {
+	src := s.src
+	switch c := src[i]; {
+	case shBlank(c), 0x80 <= c && c < 0xC0:
+	case c == ',':
+		// What follows is a sibling of what came before, in a node that
+		// owns the comma (a sequence, say), under whatever owns that node
+		// (a label, an if, a return). Those owners are tokens before the
+		// first comma since the last reset, so each item after it counts
+		// from there (base): a bound that doesn't grow with the list.
+		s.addTok(r, 1)
+		b := r.lv.base
+		if b == 0 {
+			b = r.lv.tok
+		}
+		r.reset()
+		r.pend = shPendNone
+		s.addTok(r, b)
+		r.lv.base = b
+	case c == ';':
+		r.pend = shPendSemi
+	case shNameByte(c):
+		if i > 0 && shNameByte(src[i-1]) {
+			return
+		}
+		s.resolve(r, i)
+		k := int64(1)
+		if c <= '9' {
+			// A number may run into a keyword (1in): two of goja's
+			// tokens.
+			for j := i + 1; j < len(src) && shNameByte(src[j]); j++ {
+				if src[j] > '9' {
+					k = 2
+					break
+				}
+			}
+		}
+		s.addTok(r, k)
+	default:
+		s.resolve(r, i)
+		s.addTok(r, 1)
 	}
 }
 
@@ -349,16 +505,14 @@ func (s *shScan) regexp(r shReading, st int) {
 			if s.onClose != nil {
 				s.onClose(i, depth)
 			}
-			if 2*r.d+1+depth > s.limit {
-				s.failed = true
-			}
+			s.closeRe(&r, depth)
 			if i+1 < len(src) && shNoAfterRegexp(src, i+1) {
 				// goja can't parse what follows: this reading isn't
 				// goja's.
 				break
 			}
 			r.c, r.m, r.k, r.b = 0, 0, 0, false
-			r.re, r.div = false, true
+			r.re, r.div, r.ends = false, true, true
 			s.put(shCode, &r)
 		default:
 			s.put(shRe, &r)
@@ -373,6 +527,10 @@ func (s *shScan) regexp(r shReading, st int) {
 			// goja's lexer ends a class's literal here without an
 			// error: an empty pattern, and code goes on past the line
 			// break.
+			if s.onClose != nil {
+				s.onClose(int(r.s0)+1, 0)
+			}
+			s.closeRe(&r, 0)
 			r.c, r.m, r.k, r.b = 0, 0, 0, false
 			r.re, r.div = true, true
 			s.put(shCode, &r)
@@ -406,10 +564,13 @@ func (s *shScan) read(st int, r shReading) {
 		case '*':
 			s.put(shBlock, &r)
 		default:
+			// A division or a regular expression: a token either way.
+			s.resolve(&r, s.i-1)
 			re := r.re
 			if r.div {
 				dv := r
-				dv.re, dv.div = true, false // the / is an operator
+				dv.re, dv.div, dv.ends = true, false, false // the / is an operator
+				s.addTok(&dv, 1)
 				s.code(dv)
 			}
 			if re {
@@ -425,7 +586,7 @@ func (s *shScan) read(st int, r shReading) {
 		}
 		switch c {
 		case q:
-			r.re, r.div = false, true
+			r.re, r.div, r.ends = false, true, true
 			s.put(shCode, &r)
 		case '\\':
 			s.put(st+1, &r)
@@ -449,7 +610,7 @@ func (s *shScan) read(st int, r shReading) {
 		case '\n':
 			s.put(str, &r)
 		case q:
-			r.re, r.div = false, true
+			r.re, r.div, r.ends = false, true, true
 			s.put(shCode, &r)
 		case '\\':
 			s.put(str+1, &r)
@@ -460,7 +621,9 @@ func (s *shScan) read(st int, r shReading) {
 	case shTpl:
 		switch c {
 		case '`':
-			r.re, r.div = false, true
+			// The template's text is a node under it.
+			r.re, r.div, r.ends = false, true, true
+			s.addTok(&r, 1)
 			s.put(shCode, &r)
 		case '\\':
 			s.put(shTplEsc, &r)
@@ -482,9 +645,11 @@ func (s *shScan) read(st int, r shReading) {
 			r.tpl++
 			r.e, r.en = -1, -1
 			r.re, r.div = true, false
-			s.open(r)
+			s.open(r, false)
 		case '`':
-			r.re, r.div = false, true
+			// The template's text is a node under it.
+			r.re, r.div, r.ends = false, true, true
+			s.addTok(&r, 1)
 			s.put(shCode, &r)
 		case '\\':
 			s.put(shTplEsc, &r)
@@ -496,13 +661,20 @@ func (s *shScan) read(st int, r shReading) {
 	case shLine:
 		if lt {
 			r.re = true
+			if r.ends && r.pend == shPendNone {
+				r.pend = shPendLine
+			}
 			s.put(shCode, &r)
 		} else {
 			s.put(shLine, &r)
 		}
 	case shBlock, shBlockStar:
 		if lt {
+			// goja reads a comment that holds a line break as one.
 			r.re = true
+			if r.ends && r.pend == shPendNone {
+				r.pend = shPendLine
+			}
 		}
 		switch {
 		case c == '*':
@@ -540,7 +712,315 @@ type shReading struct {
 	// ones (many).
 	s0   int64
 	many bool
+	// The AST height model (see shLevel): the innermost level's counts
+	// (lv), the levels around it (up, dep of them), and their sums (p and
+	// u, as in shNode); and, in code, a reset that waits on the next
+	// token (pend), and whether the last token may end a statement
+	// (ends: a line break after it may, shPendLine).
+	lv   shLevel
+	p, u int64
+	up   *shNode
+	dep  int64
+	pend uint8
+	ends bool
 }
+
+// shLevel is what jsShadowNest counts in one bracket of a reading (or
+// in the source outside any): the tokens since the last reset (tok),
+// the most a bracket closed since then or a regular expression literal
+// read since then nests (maxOp), the most tok+maxOp was at a reset
+// (best), the tokens up to and with the first comma since the last
+// reset, if one was read (base, which each item after a comma counts
+// from), and whether the bracket may be the ( of an if, while, for or
+// with (ctl). goja's parser builds, from the tokens between two resets,
+// nodes that each own at least one of them, and nests a bracket's
+// contents in one of them; so no path of its AST through the bracket's
+// tokens since a reset is taller than tok+maxOp, and none through the
+// bracket taller than 1+max(best, tok+maxOp) under the bracket's token.
+type shLevel struct {
+	tok, maxOp, best, base int64
+	ctl                    bool
+}
+
+// shNode is a level a reading has a bracket open in: its counts when
+// the bracket opened (lv), the node of the level around it (parent),
+// and the sums over the levels below it, p of 1+tok and u of
+// 1+tok+maxOp+best (tok counting the bracket). Nodes are never changed: readings that fork share
+// theirs.
+type shNode struct {
+	lv     shLevel
+	p, u   int64
+	parent *shNode
+}
+
+// Pending resets.
+const (
+	shPendNone = iota
+	// After a line break that follows a token that may end a statement,
+	// or after a } in code: a reset if the next token is a name that
+	// starts a statement (shStmtStart).
+	shPendLine
+	// After a ;: a reset unless the next token is else or while (an if
+	// or do statement goes on past it) or starts with a \.
+	shPendSemi
+)
+
+// push opens a bracket in r; ctl, that it may be the ( of an if,
+// while, for or with.
+func (s *shScan) push(r *shReading, ctl bool) {
+	// The bracket is a token of the level around it: the node that
+	// holds what the bracket holds (a call, an array, a block) owns it.
+	r.lv.tok++
+	r.up = &shNode{lv: r.lv, p: r.p, u: r.u, parent: r.up}
+	r.p += 1 + r.lv.tok
+	r.u += 1 + r.lv.tok + r.lv.maxOp + r.lv.best
+	r.lv = shLevel{ctl: ctl}
+	r.dep++
+	s.check(r)
+}
+
+// pop closes r's innermost bracket: in the level around it, what the
+// bracket held nests under the bracket's token, and one node more (a
+// statement or a comma's sequence, which owns no token counted). It
+// reports whether the bracket was ctl.
+func (s *shScan) pop(r *shReading) bool {
+	n := r.up
+	if n == nil {
+		return false
+	}
+	ctl := r.lv.ctl
+	h := 1 + max(r.lv.best, r.lv.tok+r.lv.maxOp)
+	r.lv, r.p, r.u, r.up = n.lv, n.p, n.u, n.parent
+	r.dep--
+	r.lv.maxOp = max(r.lv.maxOp, h)
+	s.check(r)
+	return ctl
+}
+
+// addTok counts k tokens in r's innermost level.
+func (s *shScan) addTok(r *shReading, k int64) {
+	r.lv.tok += k
+	s.check(r)
+}
+
+// closeRe counts a regular expression literal that nests depth: a
+// token, and what goja's regular expression parser nests under it.
+func (s *shScan) closeRe(r *shReading, depth int64) {
+	r.lv.maxOp = max(r.lv.maxOp, 1+depth)
+	s.addTok(r, 1)
+}
+
+// check fails the pass where r's count passes the limit: the brackets
+// it has open and the tokens before each, what its innermost level
+// holds, and the statement around it all (which owns no token counted).
+func (s *shScan) check(r *shReading) {
+	v := 1 + r.p + r.lv.tok + r.lv.maxOp
+	s.peak = max(s.peak, v)
+	if v > s.limit {
+		s.failed = true
+	}
+}
+
+// reset starts r's innermost level's count again: what goja's parser
+// builds after it is a sibling of what it built before.
+func (r *shReading) reset() {
+	r.lv.best = max(r.lv.best, r.lv.tok+r.lv.maxOp)
+	r.lv.tok, r.lv.maxOp, r.lv.base = 0, 0, 0
+}
+
+// resolve settles r's pending reset at the token that starts at i.
+func (s *shScan) resolve(r *shReading, i int) {
+	switch r.pend {
+	case shPendSemi:
+		if !shSemiGoesOn(s.src, i) {
+			r.reset()
+		}
+	case shPendLine:
+		if shStmtStart(s.src, i) {
+			r.reset()
+		}
+	}
+	r.pend = shPendNone
+}
+
+// fold closes the brackets r has open, at the end of src: how tall
+// goja's AST may be through r's tokens.
+func (r *shReading) fold() int64 {
+	v := max(r.lv.best, r.lv.tok+r.lv.maxOp)
+	for n := r.up; n != nil; n = n.parent {
+		v = max(n.lv.best, n.lv.tok+max(n.lv.maxOp, 1+v))
+	}
+	return v
+}
+
+// shWord is the ASCII name run that starts at i, and whether a \ or a
+// byte past ASCII follows it (then the name goes on, or is spelled
+// with escapes).
+func shWord(src string, i int) (string, bool) {
+	j := i
+	for j < len(src) && shNameByte(src[j]) {
+		j++
+	}
+	return src[i:j], j < len(src) && (src[j] == '\\' || src[j] >= 0x80)
+}
+
+// shSemiGoesOn reports whether a statement may go on past a ; at the
+// token at i: an else, a do statement's while, or a name that starts
+// with a \ (that may spell either).
+func shSemiGoesOn(src string, i int) bool {
+	if src[i] == '\\' {
+		return true
+	}
+	w, more := shWord(src, i)
+	return more && w != "" || w == "else" || w == "while"
+}
+
+// shStmtStart reports whether the token at i, after a line break that
+// follows a token that may end a statement (or after a } in code),
+// surely starts a new statement or class member in goja's reading: a
+// name, spelled in ASCII, that no rule lets continue the one before
+// (shCut).
+func shStmtStart(src string, i int) bool {
+	c := src[i]
+	if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_' || c == '$') {
+		return false
+	}
+	w, more := shWord(src, i)
+	return !more && !shCut[w]
+}
+
+// shCut are the names that may continue a statement or expression past
+// a line break or a }: else, a do statement's while, try's catch and
+// finally, the operators in and instanceof, for-of's of, import's and
+// export's from and as, and a class's extends.
+var shCut = map[string]bool{
+	"else": true, "while": true, "catch": true, "finally": true, "in": true,
+	"instanceof": true, "of": true, "from": true, "as": true, "extends": true,
+}
+
+// shCtlBefore reports whether the ( at i may be the ( of an if, while,
+// for (and for await) or with: the name before it is one of those, or
+// may be (spelled with escapes, past ASCII, or behind a comment or a
+// line break).
+func shCtlBefore(src string, i int) bool {
+	k := i - 1
+	for k >= 0 && shBlank(src[k]) {
+		k--
+	}
+	if k < 0 {
+		return false
+	}
+	switch c := src[k]; {
+	case c == '/', c == '\n', c == '\r', c >= 0x80:
+		return true
+	case !shNameByte(c):
+		return false
+	}
+	j := k
+	for j > 0 && shNameByte(src[j-1]) {
+		j--
+	}
+	if j > 0 && (src[j-1] == '\\' || src[j-1] >= 0x80) {
+		return true
+	}
+	switch src[j : k+1] {
+	case "if", "while", "for", "with", "await":
+		return true
+	}
+	return false
+}
+
+// shSpare is what merging a reading whose levels are b (bd of them,
+// with u sums bu) adds to the innermost level of one whose levels are a
+// (ad of them, at least bd): nothing for the levels they share, found
+// within shSpareSteps steps up from the depth b's are at, and the sums
+// over b's others, never less than they add when they close (fold). A
+// reading that keeps the shared levels and the rest of a's, with b's
+// own on top of its innermost level, nests at least as deep as either.
+func shSpare(a *shNode, ad int64, b *shNode, bd int64, bu int64) int64 {
+	if ad-bd > shSpareSteps {
+		return bu
+	}
+	for ; ad > bd; ad-- {
+		a = a.parent
+	}
+	for range shSpareSteps {
+		if a == b {
+			if a == nil {
+				return bu
+			}
+			return bu - (a.u + 1 + a.lv.tok + a.lv.maxOp + a.lv.best)
+		}
+		if a == nil || b == nil {
+			return bu
+		}
+		a, b = a.parent, b.parent
+	}
+	return bu
+}
+
+// shMaxLevel is a level that counts at least what a and b each do: the
+// most of each count, and a base only if both have one (a level that
+// has read no comma since its reset counts its next comma's items from
+// its tokens then, which are never below a base either level had).
+func shMaxLevel(a, b shLevel) shLevel {
+	l := shLevel{
+		tok:   max(a.tok, b.tok),
+		maxOp: max(a.maxOp, b.maxOp),
+		best:  max(a.best, b.best),
+		ctl:   a.ctl || b.ctl,
+	}
+	if a.base > 0 && b.base > 0 {
+		l.base = max(a.base, b.base)
+	}
+	return l
+}
+
+// shZip merges two lists of levels as long as each other, a level of
+// one with the level of the other as deep, up to where they share a
+// node, found within shSpareSteps steps; ok is false if none is.
+func shZip(a, b *shNode) (*shNode, bool) {
+	var as, bs [shSpareSteps]*shNode
+	n := 0
+	for a != b {
+		if a == nil || b == nil || n == shSpareSteps {
+			return nil, false
+		}
+		as[n], bs[n] = a, b
+		a, b = a.parent, b.parent
+		n++
+	}
+	up := a
+	for k := n - 1; k >= 0; k-- {
+		up = shNewNode(shMaxLevel(as[k].lv, bs[k].lv), up)
+	}
+	return up, true
+}
+
+// shNewNode is the node of a level lv with a bracket open, in the level
+// of the node parent.
+func shNewNode(lv shLevel, parent *shNode) *shNode {
+	n := &shNode{lv: lv, parent: parent}
+	if parent != nil {
+		n.p = parent.p + 1 + parent.lv.tok
+		n.u = parent.u + 1 + parent.lv.tok + parent.lv.maxOp + parent.lv.best
+	}
+	return n
+}
+
+// setUp sets r's levels below its innermost to the list up, and their
+// sums.
+func (r *shReading) setUp(up *shNode) {
+	r.up, r.p, r.u = up, 0, 0
+	if up != nil {
+		r.p = up.p + 1 + up.lv.tok
+		r.u = up.u + 1 + up.lv.tok + up.lv.maxOp + up.lv.best
+	}
+}
+
+// shSpareSteps bounds the steps shSpare takes up a reading's levels, so
+// a merge costs at most a constant.
+const shSpareSteps = 64
 
 func (r *shReading) merge(o *shReading) {
 	r.d = max(r.d, o.d)
@@ -558,6 +1038,34 @@ func (r *shReading) merge(o *shReading) {
 	r.re = r.re || o.re
 	r.div = r.div || o.div
 	r.many = r.many || o.many || r.s0 != o.s0
+	// The depth model. As deep as each other, the readings' levels are
+	// merged one by one, each keeping the most of each count (shZip):
+	// every step only adds to, keeps or takes the most of a count, so
+	// the merged levels never count less than either's. Otherwise, or
+	// past shSpareSteps levels apart, keep the deeper reading's levels,
+	// and add the other's sums over the levels it doesn't share to the
+	// innermost level's tokens (shSpare). A sum is never less than its
+	// levels add when they close, so the merged reading's counts, now
+	// and after any bytes, are never less than either's.
+	var add int64
+	switch {
+	case o.dep > r.dep:
+		add = shSpare(o.up, o.dep, r.up, r.dep, r.u)
+		r.up, r.p, r.u, r.dep = o.up, o.p, o.u, o.dep
+	case r.up != o.up:
+		if up, ok := shZip(r.up, o.up); ok {
+			r.setUp(up)
+		} else {
+			add = shSpare(r.up, r.dep, o.up, o.dep, o.u)
+		}
+	}
+	r.lv = shMaxLevel(r.lv, o.lv)
+	r.lv.tok += add
+	if r.lv.base > 0 {
+		r.lv.base += add
+	}
+	r.pend = min(r.pend, o.pend)
+	r.ends = r.ends && o.ends
 }
 
 // jsShadowNest's lexical states.
@@ -593,7 +1101,7 @@ var shPlain = func() (p [256]bool) {
 	for c := range p {
 		p[c] = true
 	}
-	for _, c := range []byte("/*\\'\"`${}()[]\n\r\xE2") {
+	for _, c := range []byte("/*\\'\"`${}()[]\n\r\xE2#@") {
 		p[c] = false
 	}
 	return p

@@ -527,18 +527,29 @@ that holds itself fails well within the default ``Timeout``. Without
 that holds itself fails the macro with ``RecursionError`` naming it, where
 goja's own join overflowed Go's stack and ended the process. A JavaScript
 block, or a string given to ``eval`` or ``Function``, nested about 100,000
-brackets deep fails with an error naming gottp's limit (``JSSourceNest``,
+brackets deep, or with about 200,000 names and operators in one chain that
+goja's parser nests (one unbroken expression such as ``q+q+...q``, or a
+chain of ``if``, ``else``, labels or loops), fails with an error naming gottp's limit (``JSSourceNest``,
 matching ``gottp.ErrMacroLimit``), the block at the compile, with or
 without ``Sandbox`` (`#975 <https://github.com/roc-ops/gottp/issues/975>`_):
 goja's parser overflowed Go's stack at about 480,000. A source shorter than
 100,000 bytes is not scanned for it. In a regular expression literal, its
 depth counts as for ``JSRegexpNest`` below. The scan never counts less
-than goja nests, however goja's lexer splits the source into tokens: where
-a ``/`` may start a regular expression or divide (after a ``}``, a keyword
+than goja nests, however goja's lexer splits the source into tokens, for
+every kind of nesting goja's parser and compiler recurse on (brackets,
+regular expression literals, and chains of operators, unary operators,
+arrows, ternaries, assignments, member accesses and calls, ``if``, ``else``,
+labels and loops): where a ``/`` may start a regular expression or divide (after a ``}``, a keyword
 used as a name, or a line break), or a ``}`` may close a block or a
 template's ``${}``, it counts each reading at once and keeps the deepest.
-It can count more than goja does, but real code stays far under the limit
-(minified bundles of up to 9 MB count at most 50 levels), and
+A ``#!`` line at the very start of a source (an ``eval`` string's included)
+is a comment, as goja reads it. A source the scan can't read past some byte
+in any way goja's lexer may, which goja can't parse either, fails loudly
+(``JavaScript source gottp can't read past byte N ...``, matching
+``gottp.ErrMacroLimit``) rather than run unchecked. It can count more than
+goja does, but real code stays far under the limit (401 real bundles of up
+to 9 MB, 193 MB in all, minified or not and with or without a leading
+``#!`` line, count at most as much as 5,500 brackets), and
 ``var a = {} / 2`` runs as before. With or without ``Sandbox``, ``flat`` of
 an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a

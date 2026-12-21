@@ -106,9 +106,6 @@ func checkDepthLikeGoja(t *testing.T, src string) (parsed, exact, over bool) {
 		}
 		got, ok := closes[l.end]
 		switch {
-		case !ok && want == 0:
-			// Nothing to count: goja's empty pattern for a class a line
-			// break ends, say.
 		case !ok:
 			t.Errorf("jsShadowNest reads no regular expression closing at %d, goja reads /%s/ there, in:\n%q", l.end, l.pattern, src)
 		case got < int64(want):
@@ -351,7 +348,8 @@ func TestJSSourceNestRegexpLikeGojaGenerated(t *testing.T) {
 	}
 	parsed, inexact, over := jsGenCheck(t, 970, runs)
 	t.Logf("%d of %d generated programs parsed; jsSourceNestScan read / other than goja in %d, jsShadowNest counted more in %d", parsed, runs, inexact, over)
-	if parsed < runs/4 {
+	// About a quarter parse; this only catches a generator gone wrong.
+	if parsed < runs/5 {
 		t.Errorf("only %d of %d generated programs parsed", parsed, runs)
 	}
 }
@@ -364,7 +362,7 @@ func jsGenCheck(t *testing.T, seed int64, runs int) (parsed, inexact, over int) 
 	r := rand.New(rand.NewSource(seed))
 	for range runs {
 		g := &jsGen{r: r}
-		g.stmts(3, false, false, false)
+		g.program()
 		ok, exact, more := checkDepthLikeGoja(t, g.String())
 		if ok {
 			parsed++
@@ -438,6 +436,24 @@ func (g *jsGen) sep() {
 }
 
 func (g *jsGen) pick(n int) int { return g.r.Intn(n) }
+
+// program writes a program: statements, after a #! line one time in
+// four (goja reads #! at the very start of any source it parses, a
+// script or a string eval compiles, as a comment's start), whose text
+// would read as code otherwise.
+func (g *jsGen) program() {
+	if g.pick(4) == 0 {
+		g.out.WriteString("#!")
+		for range g.pick(3) + 1 {
+			g.out.WriteString(jsGenHashbang[g.pick(len(jsGenHashbang))])
+		}
+		g.out.WriteString([]string{"\n", "\r\n", "\r", "\u2028", "\u2029"}[g.pick(5)])
+	}
+	g.stmts(3, false, false, false)
+}
+
+// jsGenHashbang is what a #! line holds.
+var jsGenHashbang = []string{"/usr/bin/env node", "\\x", "'", "\"", "`", "}", "${", "/*", "[", "(", "/", " "}
 
 func (g *jsGen) stmts(d int, fn, gen, async bool) {
 	for range g.pick(3) + 1 {

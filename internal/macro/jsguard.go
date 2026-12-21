@@ -94,8 +94,8 @@ func (g *jsGuard) checkSource(src string) {
 	if src == g.trusted {
 		return
 	}
-	if at := jsSourceNest(src); at >= 0 {
-		g.fail(sourceNestError(at))
+	if err := jsSourceCheck(src); err != nil {
+		g.fail(err)
 	}
 	// A regular expression literal's constructor is RegExp: guarded
 	// before the script can reach it.
@@ -117,8 +117,8 @@ func CheckJSSource(source string) error {
 // checkSources checks registered sources before they run (validateJS).
 func checkSources(sources ...string) error {
 	for _, s := range sources {
-		if at := jsSourceNest(s); at >= 0 {
-			return sourceNestError(at)
+		if err := jsSourceCheck(s); err != nil {
+			return err
 		}
 	}
 	return nil
