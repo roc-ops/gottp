@@ -392,7 +392,11 @@
     //    r1006b). Only where no section of the start has deeper lines past
     //    a blank line that don't; a lone section, or the last one, goes on
     //    only as in 30 (goesOnToNext).
-    const GENERATOR_VERSION = 'generate-core/65';
+    // 66: a rule line of "=" runs under a header marks its columns as one
+    //    of "-" or "~" runs does (headerSpans), when every run of the rule
+    //    is of "=" (#692): "Time Stamp" over "==========" is one column.
+    //    A rule mixing "=" and "-" runs is still no column rule.
+    const GENERATOR_VERSION = 'generate-core/66';
 
     // ------------------------------------------------------------ samples
 
@@ -2951,8 +2955,13 @@
     function headerSpans(H, rows, rule, split) {
         const words = tokensOf(H.raw);
         // (A run of "~", xr's rule, marks a column as one of "-" does:
-        // "~~~~~~~~~~" under "Time Stamp" is one column, #692.)
-        const runs = rule ? tokensOf(rule.raw).filter(t => /^(?:-+|~+)$/.test(t.text)) : [];
+        // "~~~~~~~~~~" under "Time Stamp" is one column, #692. So does a
+        // run of "=", when every run of the rule is one: "==========" under
+        // "Time Stamp" too. A rule that mixes "=" runs with "-" runs is no
+        // column rule, as in ruleDoubts (#1002), #692.)
+        const ruleToks = rule ? tokensOf(rule.raw) : [];
+        const eqRule = ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text));
+        const runs = ruleToks.filter(t => /^(?:-+|~+)$/.test(t.text) || (eqRule && /^=+$/.test(t.text)));
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
             const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
             const wordsOf = new Map(out.map(c => [c, []]));

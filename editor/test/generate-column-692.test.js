@@ -1,0 +1,218 @@
+// Tests for #692 (the column model for fixed-width tables). A rule line of
+// "=" runs under a header ("====  ========") marks the header's columns as
+// a rule of "-" or "~" runs does: each run is one column, split only on
+// the evidence a "-" run is split on. Before, the "=" rule was no column
+// rule there, so "Time Stamp" over "Tue Jun  7 14:42:19 2016" was cut in
+// two and gate 1 failed where the "-" twin passed. A rule mixing "=" and
+// "-" runs stays no column rule (#1002). By positions alone.
+//
+// The rest of #692 is a documented limit (docs/PARSER_LIBRARY.md): the
+// todo tests below pin the right reading, and each has a twin that pins
+// what the heuristic does now (loud: gate 1 fails), so a change can't make
+// it silent. Run from the repo root:
+//   node --test editor/test/*.test.js
+// The inputs are invented (made-up names, documentation-range addresses).
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const gc = require('../js/generate-core.js');
+const { engine } = require('./engine.js');
+
+/** withEngine runs fn with the real engine, or skips the test with the reason. */
+function withEngine(fn) {
+    return async t => {
+        const { bridge, skip } = await engine();
+        if (!bridge) {
+            t.skip(skip);
+            return;
+        }
+        await fn(t, bridge);
+    };
+}
+
+const lines = (...ls) => ls.join('\n') + '\n';
+const named = texts => texts.map((text, i) => ({ name: `s${i + 1}`, text }));
+
+/** check generates a template from samples and runs gate 1 on them. */
+async function check(bridge, samples) {
+    const tpl = gc.heuristicTemplate(samples);
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic' });
+    assert.equal(r.error, '', tpl);
+    return { tpl, r, fail: JSON.stringify(r.gate1.failures) + '\n' + tpl };
+}
+
+/** records is every record of a parse result's list groups, in order. */
+function records(data) {
+    const out = [];
+    const walk = x => {
+        if (Array.isArray(x)) x.forEach(walk);
+        else if (x && typeof x === 'object') {
+            const vals = Object.values(x);
+            if (vals.some(v => v === null || typeof v !== 'object')) out.push(x);
+            vals.filter(v => v && typeof v === 'object').forEach(walk);
+        }
+    };
+    walk(data);
+    return out;
+}
+
+/** restyle turns each run of "-" in the rule line (line 1) into a run of ch. */
+const restyle = (ls, ch) => ls.map((l, i) => (i === 1 ? l.replace(/-/g, ch) : l));
+
+const COMMITS = [
+    'SNo. Label/ID    User      Line                Client      Time Stamp',
+    '---- --------    ----      ----                ------      ----------',
+    '1    1000000093  alice     vty0:node0_RP0_CPU  CLI         Tue Jun  7 14:42:19 2016',
+    '2    1000000092  bob       vty0:node0_RP0_CPU  CLI         Tue Jun  7 14:40:05 2016',
+    '3    1000000091  bob       vty1:node0_RP0_CPU  Rollback    Fri Jun  3 14:33:27 2016',
+    '4    1000000090  carol     vty0:node0_RP0_CPU  CLI         Wed May 25 13:43:18 2016',
+    '10   1000000084  alice     vty0:node0_RP0_CPU  CLI         Wed May 11 13:32:10 2016',
+];
+
+for (const ch of ['-', '~', '=']) {
+    test(`#692: a commit list under a rule of "${ch}" runs reads "Time Stamp" whole and passes gate 1`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([lines(...restyle(COMMITS, ch))]));
+        assert.equal(r.gate1.passed, true, fail);
+        const recs = records(r.samples[0].output);
+        assert.equal(recs.length, 5, fail);
+        assert.ok(recs.some(x => Object.values(x).includes('Fri Jun  3 14:33:27 2016') && Object.values(x).includes('Rollback')), fail);
+    }));
+}
+
+test('#692: the "=" rule reads a commit list as its "-" twin does, record for record', withEngine(async (t, bridge) => {
+    const dash = await check(bridge, named([lines(...COMMITS)]));
+    const eq = await check(bridge, named([lines(...restyle(COMMITS, '='))]));
+    assert.deepEqual(eq.r.samples[0].output, dash.r.samples[0].output, eq.fail);
+}));
+
+// A run under two header words with evidence of two columns is split, on
+// an "=" rule as on a "-" rule (#753's "Admin Oper" over "~~~~~~~~~~").
+const PORTS = [
+    'Port      Admin Oper   Speed',
+    '--------  ----------   -----',
+    'Gi0/1     up    down   1000',
+    'Gi0/2     down  up     100',
+    'Gi0/3     up    up     10',
+    'Gi0/4     down  down   1000',
+];
+test('#692: a run under "Admin Oper" with values of two columns is split under an "=" rule as under a "-" rule', withEngine(async (t, bridge) => {
+    const dash = await check(bridge, named([lines(...PORTS)]));
+    const eq = await check(bridge, named([lines(...restyle(PORTS, '='))]));
+    assert.equal(dash.r.gate1.passed, true, dash.fail);
+    assert.equal(eq.r.gate1.passed, true, eq.fail);
+    assert.deepEqual(eq.r.samples[0].output, dash.r.samples[0].output, eq.fail);
+    assert.ok(records(eq.r.samples[0].output).some(x => Object.values(x).includes('down') && Object.values(x).includes('Gi0/1')), eq.fail);
+}));
+
+test('#692: a rule of "=" runs and "-" runs mixed is still no column rule: "Time Stamp" is cut and gate 1 fails, as before', withEngine(async (t, bridge) => {
+    // A mixed rule is not one rule's columns (#1002): the header is read
+    // by its own cells, as on generate-core/65.
+    const ls = COMMITS.map((l, i) => (i === 1 ? '==== --------    ====      ----                ======      ----------' : l));
+    const { r, fail } = await check(bridge, named([lines(...ls)]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+// ---- Documented limits (#692). Each todo test pins the right reading;
+// its twin pins today's loud one. ----
+
+// Numbers that touch: a right-aligned column wider than its header pushes
+// the values after it right, into the next header's span ("TblVer" over
+// "123456789" runs into "InQ"). Which column a pushed value is in can't be
+// told from positions when the push differs row to row.
+const BGP = [
+    'Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd',
+    '192.0.2.1       4        65000 2746767 2396274 512185206    0    0 3w0d       558720',
+    '192.0.2.2       4        65001 2855873 2409742 512185206    0    0 3w0d       558720',
+    '192.0.2.3       4        65002  695143  689871 512185203    0    0 1y10w           0',
+    '192.0.2.5       4        65004 26552304 14931352 512185206    0    0 19w5d      558720',
+    '192.0.2.7       4        65006 12245684 9181569 512185203    0    0 1y10w          82',
+];
+test('#692 limit: values pushed right by a touching number are read in their columns', { todo: 'positions alone cannot place a value pushed by a varying amount (docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...BGP)]));
+    assert.equal(r.gate1.passed, true, fail);
+}));
+test('#692 limit twin: values pushed right by a touching number fail gate 1 (loud, not silent)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...BGP)]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+test('#692 limit twin: the same table with no value wider than its header passes, InQ read', withEngine(async (t, bridge) => {
+    // The same rows with TblVer no wider than its header's span.
+    const ls = [BGP[0], ...[['1', '65000', '2746767 2396274', '3w0d       558720'], ['2', '65001', '2855873 2409742', '3w0d       558720'],
+        ['3', '65002', ' 695143  689871', '1y10w           0'], ['5', '65004', '2655230 1493135', '19w5d      558720'],
+        ['7', '65006', '1224568 9181569', '1y10w          82']].map(([h, as, msgs, tail]) => `192.0.2.${h}       4        ${as} ${msgs}  5121852    0    0 ${tail}`)];
+    const { r, fail } = await check(bridge, named([lines(...ls)]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = records(r.samples[0].output);
+    assert.equal(recs.length, 5, fail);
+    assert.ok(recs.every(x => x.inq === 0 && x.outq === 0), fail);
+}));
+
+// A header cell that spans two columns: "OutQ Up/Down", one space apart,
+// over values that start a column left of the header ("05:48:47" under
+// the space before "Up/Down"), reads as one cell, so rows whose values
+// fill both columns don't match. The same layout can be one column of two words
+// ("Last Change" over "Jan  5"), so positions don't tell (#973).
+const PEERS = [
+    'Neighbor        V         AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd',
+    '192.0.2.84     4      65302   43173   43182        0    0    0 09w3d01h Active',
+    '192.0.2.95     4      65302  107081  107168       12    0    0 05:48:47        1',
+    '198.51.100.17   4       4224       0       0        0    0    0    never Idle',
+    '198.51.100.21   4       4224       0       0        0    0    0    never Idle',
+];
+test('#692 limit: "OutQ Up/Down" one space apart is read as two columns', { todo: 'a header cell of words one space apart may be one column or two (#973, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...PEERS)]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('never') && Object.values(x).includes('Idle')), fail);
+}));
+test('#692 limit twin: a table under "OutQ Up/Down" with values that start left of their headers fails gate 1 (loud, not silent)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...PEERS)]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+// A row whose first cell overflows its header pushes every later value
+// right by the same amount ("1 192.0.2.25" under "IKE Peer", each later
+// value 4 places right of its header). The pushed values overlap other
+// headers, so positions alone can't tell a constant push from values in
+// the columns they overlap (#973).
+const IKE = [
+    'IKE Peer      Type  Dir   Rky  State      Encrypt Hash  Auth    Lifetime',
+    '1 192.0.2.25      User  Resp  No   AM_Active  aes     SHA   preshrd 86400',
+    'IKE Peer      Type  Dir   Rky  State      Encrypt Hash  Auth    Lifetime',
+    '2 192.0.2.26      User  Resp  No   MM_Active  aes256  SHA   preshrd 28800',
+];
+test('#692 limit: values pushed right by a constant amount are read in their columns', { todo: 'a constant push is not told from position alone (#973, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...IKE)]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('MM_Active') && Object.values(x).includes(28800)), fail);
+}));
+test('#692 limit twin: values pushed right by a constant amount fail gate 1 (loud, not silent)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...IKE)]));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+// Header lines stacked over a "-+-" rule (#974): the "+"-split runs pin no
+// column of the rows yet, so the rows read as col1… (their values right),
+// and the header line over the rule is read as one record of its words,
+// with gate 1 passing: silent, as a second header line over no rule is.
+// The same table under a one-line header reads right.
+const STACKED = [
+    '                       DETECTED           CONFIGURED',
+    'Slot/ AutoNego  Speed Duplex Hybrid  Speed   Duplex Hybrid  Trap',
+    'Port           (Mbps)         Type   (Mbps)         Mode   LinkUpDown',
+    '-----+--------+------+------+------+--------+------+------+------',
+    ' 1/1   Enable   1000   Full    NA      Auto   Auto    NA      -',
+    ' 1/2   Enable    -      -      -       Auto   Auto    NA      -',
+    ' 1/3   Enable   100    Half    NA      100    Half    NA      -',
+    ' 1/4   Disable   -      -      -       Auto   Auto    NA      -',
+];
+test('#692 limit: header lines stacked over a "-+-" rule are no record', { todo: 'stacked header lines are a known limit (#974, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...STACKED)]));
+    assert.ok(!records(r.samples[0].output).some(x => Object.values(x).includes('LinkUpDown')), fail);
+}));
+test('#692 limit twin: the same table under a one-line header and its "-+-" rule reads each row whole', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(STACKED[1], ...STACKED.slice(3))]));
+    assert.equal(r.gate1.passed, true, fail);
+    const recs = records(r.samples[0].output);
+    assert.equal(recs.length, 4, fail);
+    assert.ok(recs.some(x => Object.values(x).includes('1/3') && Object.values(x).includes('Half') && Object.values(x).includes('100')), fail);
+}));
