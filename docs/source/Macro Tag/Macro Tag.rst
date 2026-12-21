@@ -547,12 +547,23 @@ is a comment, as goja reads it. A source the scan can't read past some byte
 in any way goja's lexer may, which goja can't parse either, fails loudly
 (``JavaScript source gottp can't read past byte N ...``, matching
 ``gottp.ErrMacroLimit``) rather than run unchecked. It can count more than
-goja does, but real code stays far under the limit (401 real bundles of up
-to 9 MB, 193 MB in all, minified or not and with or without a leading
-``#!`` line, count at most as much as 5,500 brackets), and
-``var a = {} / 2`` runs as before, as do long runs of statements without
-semicolons that have a ``}`` and then a regular expression on the next
-line, and lookup tables of 25,000 ternaries (``x===1?"v1":...``). A source
+goja does, never less. In the real code measured it stays far under the
+limit: 401 real JavaScript files of 100 KB to 9 MB that goja parses (bundles
+and libraries, minified or not, 193 MB in all), each with and without a
+leading ``#!`` line, count at most as much as 2,009 brackets, against the
+limit of 100,000, and a 3 MB bundle of five libraries counts the same
+however many copies of it follow each other. That covers the files measured
+and the forms named here, not every source: a statement the scan reads more
+than one way, repeated many thousands of times, can still add a little each
+time (``{}/[)]/`` on a line of its own, an empty block and then a regular
+expression, adds about 2 a line, and ``{}/a/`` about 4), so a long generated
+source of such statements can reach the limit (about 50,000 lines of
+``{}/a/``). ``var a = {} / 2`` runs as before, as do long runs of statements
+without semicolons that have a ``}`` and then a regular expression on the
+next line, lookup tables of 25,000 ternaries (``x===1?"v1":...``), and long
+runs of statements that divide bracketed operands (``h = Math.sqrt((a - b) /
+c) / Math.cos((d - e) / f);``): a ``/`` after the ``)`` of a call or a
+grouping is a division, never a regular expression. A source
 with a syntax error isn't covered: see the known limits below. With or without ``Sandbox``, ``flat`` of
 an array that holds itself, or of arrays nested more than 1,000 deep, fails
 the macro with ``RecursionError`` (``arrays flattened 1000 deep``); a
@@ -613,6 +624,15 @@ macros parsed without it.
      error and can nest deeper than the count there, so such a source of
      100,000 bytes or more can still overflow Go's stack before goja reports
      the error;
+   * a host that lowers Go's stack limit: macros compile and run on the
+     caller's goroutine, so their stack limit is the process's
+     (``debug.SetMaxStack``, 1 GB by default on 64-bit systems), which
+     neither gottp nor the Sandbox sets. The ``JSSourceNest`` scan, and its
+     100,000-byte threshold below which a source isn't scanned, assume that
+     default; with a lower limit, a source just under the threshold can still
+     crash the process (a 99 KB chain of 33,000 arrow functions,
+     ``a=>a=>…``, ends a process whose limit is 64 MB, and fails loudly at
+     128 MB and above);
    * a Starlark tuple nested about 1.5 million deep (``a = (a,)`` in a loop,
      well within the default ``MaxSteps``) used as a dict key, put in a set, or
      given to ``str()``.

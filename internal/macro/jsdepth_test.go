@@ -456,6 +456,7 @@ var jsMixFrags = []string{
 	"a.if\n++\n/ 1;", "x\n/q/g;", "{", "}", "#p", "class C{#p=1; m(){return this.#p}}", ",", "/*]*/", "//\n",
 	"{}\n/};[[[[]/; ", "{}\n/}];[[]/g; ", "if(q){}\n/[[]/; ", "{}\n/}/g; ", "[function(){ ", " }]", "function(){ ",
 	"/[(]///\nx/", "/a/*\n*/q",
+	"(q)\n/q/g;", "if(q)\n/[(]/.x;", "q(q)/*\n*/ /q/g;", "while(0)/[)]/.x;", "(q)//\n/(((q)));", "if(q)/((a))/g;",
 }
 
 // jsMix is a program of jsMixFrags.

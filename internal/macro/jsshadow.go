@@ -178,7 +178,7 @@ func (s *shScan) run() int {
 						}
 					}
 					if j >= i0 {
-						r.re, r.div, r.ends = re, div, !re
+						r.re, r.div, r.ends, r.noRe = re, div, !re, false
 					}
 				}
 			}
@@ -397,6 +397,7 @@ func (s *shScan) code(r shReading) {
 		r.re = shReAfter(src, i)
 		r.div = shDivAfter(src, i)
 		r.ends = !r.re
+		r.noRe = false
 	}
 	switch c {
 	case '(':
@@ -425,8 +426,12 @@ func (s *shScan) code(r shReading) {
 		}
 		if c == ')' {
 			// A line break after the ) of if (...) doesn't end the
-			// statement: the statement it heads goes on.
+			// statement: the statement it heads goes on. After any
+			// other ), a / is a division, even past a line break or a
+			// comment (a / goes on with the expression, so no ;
+			// goes in before it).
 			r.ends = !ctl
+			r.noRe = !ctl
 		}
 		s.put(shCode, &r)
 	case '}':
@@ -820,10 +825,10 @@ func (s *shScan) read(st int, r shReading) {
 		default:
 			// A division or a regular expression: a token either way.
 			s.resolve(&r, s.i-1)
-			re := r.re
+			re := r.re && !r.noRe
 			if r.div {
 				dv := r
-				dv.re, dv.div, dv.ends = true, false, false // the / is an operator
+				dv.re, dv.div, dv.ends, dv.noRe = true, false, false, false // the / is an operator
 				s.addTok(&dv, 1)
 				// What follows must start an operand (or be the = of /=).
 				dv.opReq = true
@@ -982,6 +987,10 @@ type shReading struct {
 	// Whether r just read a / as a division, so goja's parser wants an
 	// operand next (see plain).
 	opReq bool
+	// Whether r's last token is the ) of a bracket that isn't the ( of
+	// an if, while, for or with: a / next is a division, never the start
+	// of a regular expression.
+	noRe bool
 }
 
 // shLevel is what jsShadowNest counts in one bracket of a reading (or
@@ -1203,7 +1212,8 @@ var shCut = map[string]bool{
 // shCtlBefore reports whether the ( at i may be the ( of an if, while,
 // for (and for await) or with: the name before it is one of those, or
 // may be (spelled with escapes, past ASCII, or behind a comment or a
-// line break).
+// line break). A / before it that isn't the end of a */ is a division
+// or ends a regular expression: an expression's ( follows it.
 func shCtlBefore(src string, i int) bool {
 	k := i - 1
 	for k >= 0 && shBlank(src[k]) {
@@ -1213,7 +1223,9 @@ func shCtlBefore(src string, i int) bool {
 		return false
 	}
 	switch c := src[k]; {
-	case c == '/', c == '\n', c == '\r', c >= 0x80:
+	case c == '/':
+		return k > 0 && src[k-1] == '*'
+	case c == '\n', c == '\r', c >= 0x80:
 		return true
 	case !shNameByte(c):
 		return false
@@ -1369,6 +1381,7 @@ func (r *shReading) merge(o *shReading) {
 	r.pend = min(r.pend, o.pend)
 	r.ends = r.ends && o.ends
 	r.opReq = r.opReq && o.opReq
+	r.noRe = r.noRe && o.noRe
 }
 
 // jsShadowNest's lexical states.
