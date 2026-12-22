@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/dop251/goja"
@@ -44,8 +45,9 @@ type jsIters struct {
 	// args is whether the call whose spread stepBy last found (stepCall)
 	// makes its items an arguments object (callArgs).
 	args bool
-	// callFn is Function.prototype.call, whose callee is its this.
-	callFn *goja.Object
+	// callFn and bindFn are Function.prototype.call and bind, whose
+	// callee is their this (makesArgs).
+	callFn, bindFn *goja.Object
 }
 
 // newJSIters makes the prelude's iterator wrappers: its arguments are
@@ -64,6 +66,7 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 	if fn, ok := vm.Get("Function").(*goja.Object); ok {
 		if p, ok := fn.Get("prototype").(*goja.Object); ok {
 			s.callFn, _ = p.Get("call").(*goja.Object)
+			s.bindFn, _ = p.Get("bind").(*goja.Object)
 		}
 	}
 	o := vm.NewObject()
@@ -127,6 +130,9 @@ type iterState struct {
 	res                  float64 // what of it the Meter holds for this step (Reserve), till its last item
 	wait                 int
 	what                 goja.Value
+	// argsOnly is whether only a call's spread that makes an arguments
+	// object asks (ask: the rest fit).
+	argsOnly bool
 }
 
 func (s *jsIters) seen(o *goja.Object, st *iterState) {
@@ -325,13 +331,18 @@ func (s *jsIters) sized(l, kept float64, what goja.Value) *iterState {
 // Map's, a Set's or a typed array's iterator (tag) asks it too: a
 // spread of a Set of 500,000 numbers at 64 MiB peaked at 1.74 times
 // the budget. Whether a call's spread makes an arguments object is
-// known only with its step (callArgs), so the most it may hold is what
-// is asked of the room first.
+// known only with its step (callArgs): where all but that fit, only
+// such a call's spread asks (#959 review r1016c SF: asking it of every
+// spread made 10 to 15 times the collections).
 func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 	st.peak, st.call = l*(kept+slack), l*callPeak
 	st.hold, st.holdCall = l*slack, st.call
-	if most := max(st.peak, l*(callPeak+argsPeak)); l*kept <= s.budget && (most < s.budget/32 || most <= s.room()) {
-		return
+	fits := func(n float64) bool { return n < s.budget/32 || n <= s.room() }
+	if l*kept <= s.budget && fits(max(st.peak, st.call)) {
+		if fits(l * (callPeak + argsPeak)) {
+			return
+		}
+		st.argsOnly = true
 	}
 	st.what = what
 	switch by := s.stepBy(what); by {
@@ -350,6 +361,9 @@ func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 // collections, spaced as for a heap whose live part stays put, let the
 // heap reach 1.31 times the budget at its array's last growth).
 func (s *jsIters) asked(st *iterState, by int) {
+	if st.argsOnly && (by != stepCall || !s.args) {
+		return
+	}
 	switch by {
 	case stepKeeps:
 		s.peak(st.peak, st.what.String())
@@ -537,12 +551,12 @@ func jsInstrName(in reflect.Value) string {
 
 // callArgs reports whether the call the spread at f (a script's frame,
 // at its _pushSpread) pushes its items for makes an arguments object of
-// them too (argsPeak): when its callee is a script function whose code
-// makes one, a bound function whose target does, Function.prototype.call
-// of one, or a callee this can't read (a Proxy; goja changed). goja
-// keeps the callee on its stack past the marker a call's spread starts
-// with, and the call that ends it is the first in f's code past its
-// own spreads' calls: both are read with reflection.
+// them too (argsPeak), now or later (makesArgs). goja keeps the callee
+// on its stack past the marker a call's spread starts with, and the
+// call that ends it is the first in f's code past its own spreads'
+// calls: both are read with reflection. Where either can't be read, or
+// the marker isn't found (it is goja's own symbol, not one a script
+// named as it: #959 review r1016c MF-A), it does.
 func (s *jsIters) callArgs(f *goja.StackFrame) bool {
 	code, pc, _ := jsFrameCode(f)
 	if !code.IsValid() {
@@ -560,43 +574,78 @@ func (s *jsIters) callArgs(f *goja.StackFrame) bool {
 			depth--
 		}
 	}
+	marker := jsMarker()
 	stack, ok := jsVMStack(s.vm)
-	if !ok {
+	if !ok || marker == nil {
 		return true
 	}
 	at := len(stack) - 1
-	for ; at >= 0; at-- {
-		if sym, ok := stack[at].(*goja.Symbol); ok && sym.String() == jsVariadicMarker {
-			break
-		}
+	for ; at >= 0 && stack[at] != marker; at-- {
 	}
 	switch {
 	case at < 0 || kind == "" || kind == "_superCallVariadic":
 		return true
 	case kind == "_newVariadic": // the marker, the callee, its arguments
-		return at+1 >= len(stack) || s.makesArgs(stack[at+1], nil, 0)
+		return at+1 >= len(stack) || s.makesArgs(stack[at+1], nil, stack[at+2:], 0)
 	}
 	// A call's (or eval's): the marker, this, the callee, its arguments.
-	return at+2 >= len(stack) || s.makesArgs(stack[at+2], stack[at+1], 0)
+	return at+2 >= len(stack) || s.makesArgs(stack[at+2], stack[at+1], stack[at+3:], 0)
 }
 
 // jsVariadicMarker is the description of the symbol goja's stack holds
 // where a call's spread starts.
 const jsVariadicMarker = "[variadic marker]"
 
-// makesArgs reports whether a call of callee (with this) makes an
-// arguments object of what it is given (callArgs); depth counts the
-// bound functions and calls it has followed.
-func (s *jsIters) makesArgs(callee, this goja.Value, depth int) bool {
+var (
+	jsMarkerOnce sync.Once
+	jsMarkerVal  goja.Value
+)
+
+// jsMarker is the symbol goja's stack holds where a call's spread starts
+// (one value for every Runtime), found once on a Runtime of its own whose
+// script makes no symbol of its own; nil where it can't be.
+func jsMarker() goja.Value {
+	jsMarkerOnce.Do(func() {
+		vm := goja.New()
+		_ = vm.Set("probe", func(goja.FunctionCall) goja.Value {
+			stack, _ := jsVMStack(vm)
+			for i := len(stack) - 1; i >= 0; i-- {
+				if sym, ok := stack[i].(*goja.Symbol); ok && sym.String() == jsVariadicMarker {
+					jsMarkerVal = sym
+					break
+				}
+			}
+			return goja.Undefined()
+		})
+		_, _ = vm.RunString("probe(...[0])")
+	})
+	return jsMarkerVal
+}
+
+// makesArgs reports whether a call of callee, with this and args (the
+// items on the stack before the spread's), makes an arguments object of
+// what it is given (callArgs), or a function it makes will: a script
+// function whose code makes one, a bound function whose target does,
+// Function.prototype.call of one, Function.prototype.bind of one (the
+// bound function's call makes it of the spread's items: #959 review
+// r1016c MF-A), or a callee this can't read (a Proxy; goja changed). A
+// value the spread itself gives (nil: the args ran out) may be any, as
+// may a bound function's this, which goja keeps where it can't be read:
+// either makes one. depth counts the functions followed.
+func (s *jsIters) makesArgs(callee, this goja.Value, args []goja.Value, depth int) bool {
+	if callee == nil || depth > 8 {
+		return true
+	}
 	o, ok := callee.(*goja.Object)
 	if !ok {
 		return false // the call throws
 	}
-	if depth > 8 {
-		return true
-	}
-	if o == s.callFn {
-		return s.makesArgs(this, nil, depth+1)
+	if o == s.callFn || o == s.bindFn {
+		var next goja.Value
+		if len(args) > 0 {
+			next, args = args[0], args[1:]
+		}
+		return s.makesArgs(this, next, args, depth+1)
 	}
 	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
 	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct {
@@ -617,7 +666,7 @@ func (s *jsIters) makesArgs(callee, this goja.Value, depth int) bool {
 	}
 	if w := v.FieldByName("wrapped"); w.IsValid() && w.Type() == reflect.TypeOf(o) { // a bound function
 		w = reflect.NewAt(w.Type(), unsafe.Pointer(w.UnsafeAddr())).Elem()
-		return s.makesArgs(w.Interface().(*goja.Object), nil, depth+1)
+		return s.makesArgs(w.Interface().(*goja.Object), nil, nil, depth+1)
 	}
 	// A built-in (a Go function) makes none; anything else may.
 	return !v.FieldByName("f").IsValid()
@@ -707,39 +756,36 @@ const (
 	jsPropBytes = 80
 )
 
-// jsItemsBytes is what the items vs take: their slots and a sample of up
-// to 64 of them, evenly spaced, as a share of all. An object the sample
-// finds twice is one object many items hold (a fill's), counted once:
-// the sample's objects count as many as its share of different ones.
+// jsItemsBytes is what the items vs take: their slots and a sample of
+// them (jsSample: 64 to 256, one for each 64 items), as a share of all.
+// An object the sample finds twice is one object many items hold (a
+// fill's), counted once: the sample's objects count as many as its
+// share of different ones.
 func jsItemsBytes(vs []goja.Value) float64 {
 	n := len(vs)
 	if n == 0 {
 		return 0
 	}
-	k := min(n, 64)
-	step := n / k
+	k := min(n, max(64, min(n/64, 256)))
+	step := jsSample(n)
 	var prim, objs float64
-	var seen [64]*goja.Object
+	var seen map[*goja.Object]struct{}
 	m, u := 0, 0
-	for i := 0; i < k; i++ {
-		v := vs[i*step]
+	for i := range k {
+		v := vs[i*step%n]
 		o, ok := v.(*goja.Object)
 		if !ok {
 			prim += jsValueBytes(v)
 			continue
 		}
 		m++
-		dup := false
-		for _, p := range seen[:u] {
-			if p == o {
-				dup = true
-				break
-			}
+		if seen == nil {
+			seen = make(map[*goja.Object]struct{}, k)
 		}
-		if dup {
+		if _, dup := seen[o]; dup {
 			continue
 		}
-		seen[u] = o
+		seen[o] = struct{}{}
 		u++
 		objs += jsObjectBytes(o, true)
 	}
@@ -756,6 +802,32 @@ func jsItemsBytes(vs []goja.Value) float64 {
 		total += objs / float64(u) * diff
 	}
 	return total
+}
+
+// jsSample is the step a sample of n items takes, wrapping past the
+// last (item i*step%n): the integer nearest n/φ that shares no factor
+// with n. Its items fall on every residue of any period that divides n
+// in turn, and spread over the array as evenly as a golden-ratio
+// sequence does, so no layout repeating every few items keeps the
+// sample to one kind of them (#959 review r1016c MF-B: a step of n/64,
+// even for n a multiple of 128, sampled an array of alternating
+// numbers and arrays at its numbers only).
+func jsSample(n int) int {
+	if n < 3 {
+		return 1
+	}
+	step := int(float64(n) * 0.6180339887498949)
+	for jsGCD(step, n) != 1 {
+		step++
+	}
+	return step
+}
+
+func jsGCD(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
 }
 
 // jsValueBytes is what v, not an object, takes past its slot.
@@ -778,7 +850,7 @@ func jsValueBytes(v goja.Value) float64 {
 }
 
 // jsObjectBytes is what o takes: an array its items' slots and (deep) a
-// sample of up to 16 of them, any other object its own properties
+// sample of up to 16 of them (jsSample), any other object its own properties
 // (none read for a Proxy, whose keys are a trap's).
 func jsObjectBytes(o *goja.Object, deep bool) float64 {
 	switch jsKind(o) {
@@ -791,14 +863,14 @@ func jsObjectBytes(o *goja.Object, deep bool) float64 {
 		if !deep || len(vs) == 0 {
 			return n
 		}
-		k := min(len(vs), 16)
-		step := len(vs) / k
+		k, step := min(len(vs), 16), jsSample(len(vs))
 		var items float64
-		for i := 0; i < k; i++ {
-			if c, ok := vs[i*step].(*goja.Object); ok {
+		for i := range k {
+			v := vs[i*step%len(vs)]
+			if c, ok := v.(*goja.Object); ok {
 				items += jsObjectBytes(c, false)
 			} else {
-				items += jsValueBytes(vs[i*step])
+				items += jsValueBytes(v)
 			}
 		}
 		return n + items*float64(len(vs))/float64(k)

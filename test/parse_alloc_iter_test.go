@@ -161,7 +161,14 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 		{"new with a spread to arguments", 120, "var a = new Array(N).fill(1.5); function F() { this.n = arguments.length; } data.n = new F(...a).n;"},
 		{"call spread of an index-built array to arguments", 120, "var a = new Array(N); for (var i = 0; i < a.length; i++) a[i] = i * 1.5; function f() { return arguments.length; } data.n = f(...a);"},
 		{"call spread through call to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } data.n = f.call(null, ...a);"},
-		{"bound call spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var g = f.bind(null); data.n = g(...a);"},
+		{"bound function spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var g = f.bind(null); data.n = g(...a);"},
+		// A callee reached through Function.prototype.call or bind, or
+		// past a script's symbol named as goja's marker (#959 review
+		// r1016c MF-A: up to 2.5 times the budget).
+		{"call.call spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } data.n = Function.prototype.call.call(f, null, ...a);"},
+		{"bound call spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var c = Function.prototype.call.bind(f); data.n = c(null, ...a);"},
+		{"bind of a spread, called", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var g = f.bind(null, ...a); data.n = g();"},
+		{"spread past a marker-named symbol", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var S = Symbol('[variadic marker]'); data.n = f(S, 0, Math.max, ...a);"},
 		{"Set call spread to arguments", 140, "var s = new Set([...Array(N)].map(function (_, i) { return i; })); function f() { return arguments.length; } data.n = f(...s);"},
 	} {
 		for _, f := range []float64{0.5, 0.75, 1.0} {
@@ -180,6 +187,48 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// What a script's own loop gave an array's items is counted from a
+// sample of them, which no layout repeating every few items can keep
+// to the small ones (#959 review r1016c MF-B: sampled every n/64th
+// item, an array of 245,760 alternating numbers and arrays was counted
+// at its numbers, and its spread passed at up to 2.45 times the
+// budget). The sample inside an item's array is the same (rows).
+func TestParseAllocIterSampledItems(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	for _, tc := range []struct {
+		name string
+		n    int
+		body string
+	}{
+		{"period 2", 245760, "a.push(i % 2 ? [i, i, i, i] : i);"},
+		{"period 3", 245760, "a.push(i % 3 ? [i, i, i, i] : i);"},
+		{"period 4", 245760, "a.push(i % 4 < 2 ? i : [i, i, i, i]);"},
+		{"period 8", 245760, "a.push(i % 8 < 4 ? i : [i, i, i, i]);"},
+		{"period 64", 245760, "a.push(i % 64 < 32 ? i : [i, i, i, i]);"},
+		{"period 128", 245760, "a.push(i % 128 < 64 ? i : [i, i, i, i]);"},
+		{"pairs", 245760, "if (i % 2 == 0) a.push('k' + i, [i, i, i, i]);"},
+		{"rows of period 2", 7680, "var r = []; for (var j = 0; j < 32; j++) r.push(j % 2 ? [i, j, i, j] : j); a.push(r);"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf("var a = []; for (var i = 0; i < %d; i++) { %s } var k = [...a]; data.n = k.length;", tc.n, tc.body)
+			peak, err := parsePeak(t, jsMacro(body), iterOpts(budget))
+			runtime.GC()
+			if err != nil {
+				if !strings.Contains(err.Error(), "ParseAlloc") {
+					t.Errorf("err %v, want ParseAlloc", err)
+				}
+				return
+			}
+			if most := int64(budget + budget/8); peak > most {
+				t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
+			}
+		})
 	}
 }
 
@@ -228,12 +277,13 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"Map of entries", "var a = new Array(N/4|0).fill(0).map(function (_, i) { return i; }); var m = new Map(a.entries()); data.r = m.size;"},
 		{"sparse spread", "var a = []; a.length = N; a[0] = 1; var k = [...a]; data.r = k.length;"},
 		{"concat holey", "var a = []; a.length = 2 * N; a[5] = 1; var b = [].concat(a); data.r = b.length;"},
-		{"call spread", "var a = new Array(N).fill(1); data.r = Math.max(...a);"},
-		{"call spread to rest", "var a = new Array(N).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
-		{"call spread to arguments", "var a = new Array(N).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
-		{"call spread to a parameter", "var a = new Array(N).fill(1); function f(x) { return x; } data.r = f(...a);"},
-		{"call spread to an arrow", "var a = new Array(N).fill(1); var f = (x) => x; data.r = f(...a);"},
-		{"call spread through call", "var a = new Array(N).fill(1); function f(x) { return x; } data.r = f.call(null, ...a);"},
+		{"call spread", "var a = new Array(N/4|0).fill(1); data.r = Math.max(...a);"},
+		{"call spread to rest", "var a = new Array(N/4|0).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
+		{"call spread to arguments", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
+		// A call spread of 1e6 items takes 9 seconds, so these spread a
+		// quarter of them. No arguments object: a parameter's, an
+		// arrow's, f.call's, and call's of call or bind, in one script.
+		{"call spreads to a parameter", "var a = new Array(N/4|0).fill(1); function f(x) { return x; } var g = (x) => x; var c = Function.prototype.call; data.r = f(...a) + g(...a) + f.call(null, ...a) + c.call(f, null, ...a) + f.bind(null, ...a)();"},
 		{"for-of a Set", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var n = 0; for (var x of s) n += x; data.r = n > 0;"},
 		{"Set spread", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var k = [...s]; data.r = k.length;"},
 		{"Set destructured", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var [x, ...k] = s; data.r = k.length;"},
