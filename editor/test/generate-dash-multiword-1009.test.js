@@ -209,3 +209,197 @@ test('#1009 known limit: a digit header whose word runs across two dash runs hea
     const { tpl, r, fail } = await check(bridge, lines('Vlan    Up/Down State              Mode    Vlan7', RULE, ...ROWS));
     assert.ok(!r.gate1.passed || !/\bcol\d+\b/.test(tpl), fail);
 }));
+
+// ------------------------------------------------ review round 2 (#1015)
+
+test('#1009 review: a header with two digit words ("Uptime7  State  Count4") over a dash rule reads one value per run, never word by word', withEngine(async (t, bridge) => {
+    // Before: one anchor word left, so the table was read by word
+    // positions: count4 "Jan", a col4, gate 1 passing.
+    const { r, fail } = await check(bridge, lines(
+        'Uptime7  State           Count4',
+        '-------- --------------  ---------------',
+        'down     192.0.2.19      Jan 28 14:45:29',
+        'edge-8   192.0.2.25      Aug 16 01:06:46',
+        'Gi0/48   198.51.100.145  Jul 17 04:28:14'));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), [
+        ['down', '192.0.2.19', 'Jan 28 14:45:29'],
+        ['edge-8', '192.0.2.25', 'Aug 16 01:06:46'],
+        ['Gi0/48', '198.51.100.145', 'Jul 17 04:28:14'],
+    ]);
+}));
+
+const SPEED_ROWS = [
+    '44662  full duplex    Nov 18 22:35:21   core',
+    '854198 no link        May 13 07:33:55   eth44',
+    '674    admin down     Dec 18 01:11:38   Gi0/48',
+];
+const SPEED_WANT = [
+    ['44662', 'full duplex', 'Nov 18 22:35:21', 'core'],
+    ['854198', 'no link', 'May 13 07:33:55', 'eth44'],
+    ['674', 'admin down', 'Dec 18 01:11:38', 'Gi0/48'],
+];
+
+test('#1009 review: one header cell over one "~" run holding two columns (first chunks ending in other places, the next starting in one) is never joined: gate 1 fails', withEngine(async (t, bridge) => {
+    // Before: speed_name "44662  full duplex", gate 1 passing: silent.
+    const { r, fail } = await check(bridge, lines('Speed Name            Uptime            Admin',
+        '~~~~~~~~~~~~~~~~~~~   ~~~~~~~~~~~~~~~   ~~~~~~~~~~', ...SPEED_ROWS));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#1009 review: such a run, its second header word where every row has a word start, is split there: two columns', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, lines('Speed2 Name           Uptime            Admin',
+        '~~~~~~~~~~~~~~~~~~~   ~~~~~~~~~~~~~~~   ~~~~~~~~~~', ...SPEED_ROWS));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), SPEED_WANT);
+}));
+
+test('#1009 review: the same run of "=" is never joined either: two columns, or gate 1 fails', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, lines('Speed Name            Uptime            Admin',
+        '===================   ===============   ==========', ...SPEED_ROWS));
+    if (r.gate1.passed) same(records(r.samples[0].output), SPEED_WANT);
+    else assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#1009 review: rows with their first cell empty are not joined under the dash runs: gate 1 fails, as before', withEngine(async (t, bridge) => {
+    // Before: count 9, last_change "Jun", last_change_2 "08:41:29"…:
+    // silent.
+    const { r, fail } = await check(bridge, lines(
+        ' Index    Last Change        Count',
+        ' -----    ---------------    ---------------',
+        '          Jun  9 08:41:29    Feb 22 08:33:23',
+        '          Oct 11 05:02:54    Nov  3 08:56:22'));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#1009 review: a row with its first cell empty among filled ones is not joined either: gate 1 fails, as before', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, lines(
+        '         Type    Card Type        Admin Oper  Tx Bytes',
+        '~~~~~~~~~~~~~    ~~~~~~~~~~~~~~~  ~~~~~~~~~~  ~~~~~~~~~~~~~~~',
+        '                 Jan 18 22:41:18  access  49  Apr 14 17:37:04',
+        '198.51.100.26    Jul 21 01:48:46  edge  45    Sep 11 10:34:57',
+        '  192.0.2.249    Jun  9 04:35:36  edge  17    Sep  8 19:00:54'));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#1009 review: one "=" run under two header cells ("Port List  Oper Status"), a row overflowing, reads by the header words as before', withEngine(async (t, bridge) => {
+    // Before: the run was taken for one column with two chunks in
+    // doubt, and the overflowing row went unmatched: loud.
+    const { r, fail } = await check(bridge, lines(
+        '  Peer     Descr      Port List  Oper Status     Link Mode',
+        '  =======  =======    ========================   =========',
+        '  eth51    6700451    790650     192.0.2.3        58649080',
+        '  corexxxxx 6          4686282    192.0.2.106     625348377',
+        '  srv-982  4172       4          192.0.2.95      289696214'));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), [
+        ['eth51', '6700451', '790650', '192.0.2.3', '58649080'],
+        ['corexxxxx', '6', '4686282', '192.0.2.106', '625348377'],
+        ['srv-982', '4172', '4', '192.0.2.95', '289696214'],
+    ]);
+}));
+
+const TX_ROWS = [
+    '  11778   Oct  9 20:45:31                      vrf=310',
+    ' 857233   Oct  8 03:39:45   Sep  8 06:06:53    cost=287',
+    ' 554353   Sep 26 10:31:19   May  7 09:16:59    cost=939',
+];
+const TX_RULE = ' ------   -- ------------   ---------------    --------';
+const TX_WANT = [
+    ['11778', 'Oct  9 20:45:31', 'vrf=310'],
+    ['857233', 'Oct  8 03:39:45', 'Sep  8 06:06:53', 'cost=287'],
+    ['554353', 'Sep 26 10:31:19', 'May  7 09:16:59', 'cost=939'],
+];
+
+test('#1009 review: a header cell over two runs one space apart, every row\'s word running on over the space ("Tx Bytes" over "-- ------------"), is one column, its table repeated', withEngine(async (t, bridge) => {
+    // Before: the digit header was read as a row of words, the table as
+    // records of col1…; then (round 1) loud.
+    const head = '  Type7   Tx Bytes          Last Change9       Name1';
+    const { r, fail } = await check(bridge, lines(head, TX_RULE, ...TX_ROWS, head, TX_RULE, ...TX_ROWS.slice(0, 2)));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), [...TX_WANT, ...TX_WANT.slice(0, 2)]);
+}));
+
+test('#1009 review twin: the same table with no digit in its header reads the same', withEngine(async (t, bridge) => {
+    const head = '  Type    Tx Bytes          Last Change        Name ';
+    const { r, fail } = await check(bridge, lines(head, TX_RULE, ...TX_ROWS, head, TX_RULE, ...TX_ROWS.slice(0, 2)));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), [...TX_WANT, ...TX_WANT.slice(0, 2)]);
+}));
+
+test('#1009 review: a right-aligned row indented more than the row before, over a banner of "=", stays the table\'s last row', withEngine(async (t, bridge) => {
+    // Before (this round, first cut): the row was taken for a header
+    // repeated over its rule and left out, silent.
+    const { r, fail } = await check(bridge, lines(
+        '   Port    Peer           Type   Last Change   Mode  Name',
+        '-------    -------   ---------   -----------  -----  -------------',
+        '      7    srv-769   658883281   half duplex      5  203.0.113.252',
+        '  43706    core      490574048   admin down   86237  203.0.113.57',
+        '9995035    eth83      66052674   not present   6046  192.0.2.218',
+        '    485    Gi0/10    537374526   no link         58  203.0.113.229',
+        '=============================='));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), [
+        ['7', 'srv-769', '658883281', 'half duplex', '5', '203.0.113.252'],
+        ['43706', 'core', '490574048', 'admin down', '86237', '203.0.113.57'],
+        ['9995035', 'eth83', '66052674', 'not present', '6046', '192.0.2.218'],
+        ['485', 'Gi0/10', '537374526', 'no link', '58', '203.0.113.229'],
+    ]);
+}));
+
+test('#1009 review: two words one space apart over one dash run, the first word\'s end varying and the next word\'s start fixed ("Index Role"), are never joined: gate 1 fails, as before', withEngine(async (t, bridge) => {
+    // A right-aligned address and a date: two columns sharing one run.
+    const { r, fail } = await check(bridge, lines(
+        '          Index Role                       Port',
+        ' ---------------------------------------   ----',
+        '  198.51.100.11 Wed Oct 22 18:45:51 2021     32',
+        ' 198.51.100.193 Mon Oct  3 17:24:30 2013     51',
+        '  198.51.100.30 Mon Feb 12 14:24:13 2017   6500',
+        '    192.0.2.133 Mon Jan 20 00:43:26 2014      7'));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#1009 review: two dash runs one space apart under one header cell are not merged on one row alone (the rows after a note line split there): gate 1 fails, as before', withEngine(async (t, bridge) => {
+    // Before (this round, first cut): tx "no", bytes "link", silent.
+    const { r, fail } = await check(bridge, lines(
+        'Role    Tx Bytes   Peer',
+        '-----   -- -----   --------------',
+        '33538   upxxxxxxxx 198.51.100.128',
+        'Note: entries below were learned on the standby unit.',
+        '30691              203.0.113.177',
+        '85      no link    198.51.100.198'));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#1009 review: a header repeated over its rule, indented more than the row before it, heads the rows under it too: one value per run', withEngine(async (t, bridge) => {
+    // Before (this round, first cut): the copy read as a line of its
+    // words and the rows under it split word by word, col2…col13, silent.
+    const head = '        Prefix   Name                      Port     Rx Pkts                     Admin Oper';
+    const rule = ' -------------   ------------------------  -------  ------------------------    ----------';
+    const rows = [
+        ' 198.51.100.85   Fri Sep  7 22:26:54 2023  srv-963  Tue Oct  9 21:30:17 2022    vrf=378',
+        ' 198.51.100.27   Tue Dec  8 09:17:05 2018  Gi0/40   Thu Jan  7 20:33:37 2018    id=408',
+    ];
+    const want = [
+        ['198.51.100.85', 'Fri Sep  7 22:26:54 2023', 'srv-963', 'Tue Oct  9 21:30:17 2022', 'vrf=378'],
+        ['198.51.100.27', 'Tue Dec  8 09:17:05 2018', 'Gi0/40', 'Thu Jan  7 20:33:37 2018', 'id=408'],
+    ];
+    const { r, fail } = await check(bridge, lines(head, rule, ...rows, head, rule, ...rows));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), [...want, ...want]);
+}));
+
+test('#1009 review: a row with its first cell empty, alone in its table, is not read in order with its first chunk as the empty cell: gate 1 fails, as before', withEngine(async (t, bridge) => {
+    // Before (this round, first cut): type "Nov 13 05:26:03", vlan5
+    // "down", silent.
+    const { r, fail } = await check(bridge, lines(
+        'Type     Vlan5            Index',
+        '-------  ---------------  -----------',
+        '         Nov 13 05:26:03  down  72',
+        'access   Aug 18 05:43:37  bravo  13',
+        'lab-8    trunkxxxxxxxxxxxxxx bravo  99',
+        '         Jun  3 20:45:56  standby  28',
+        'none     Sep 19 23:55:03  spare  82',
+        'trunk-1  Jan  9 19:12:11  active  39'));
+    assert.equal(r.gate1.passed, false, fail);
+}));
