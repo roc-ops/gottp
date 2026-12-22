@@ -311,21 +311,56 @@ const TX_WANT = [
     ['554353', 'Sep 26 10:31:19', 'May  7 09:16:59', 'cost=939'],
 ];
 
-test('#1009 review: a header cell over two runs one space apart, every row\'s word running on over the space ("Tx Bytes" over "-- ------------"), is one column, its table repeated', withEngine(async (t, bridge) => {
+test('#1009 review: a header cell over two runs one space apart, every row\'s word running on over the space ("Tx Bytes" over "-- ------------"), its table repeated, is never read wrong: gate 1 fails, or one value per run', withEngine(async (t, bridge) => {
     // Before: the digit header was read as a row of words, the table as
-    // records of col1…; then (round 1) loud.
+    // records of col1…. Layout can't tell "Tx Bytes" from two header
+    // cells one space apart ("Port Vlan" over "---- ----", below), so the
+    // runs stay two columns and the date across them leaves gate 1
+    // failing (round 2 joined the runs, which read "Port Vlan" wrong).
     const head = '  Type7   Tx Bytes          Last Change9       Name1';
     const { r, fail } = await check(bridge, lines(head, TX_RULE, ...TX_ROWS, head, TX_RULE, ...TX_ROWS.slice(0, 2)));
-    assert.equal(r.gate1.passed, true, fail);
-    same(records(r.samples[0].output), [...TX_WANT, ...TX_WANT.slice(0, 2)]);
+    if (r.gate1.passed) same(records(r.samples[0].output), [...TX_WANT, ...TX_WANT.slice(0, 2)]);
+    else assert.ok(true, fail);
 }));
 
-test('#1009 review twin: the same table with no digit in its header reads the same', withEngine(async (t, bridge) => {
+test('#1009 review twin: the same table with no digit in its header is never read wrong either', withEngine(async (t, bridge) => {
     const head = '  Type    Tx Bytes          Last Change        Name ';
     const { r, fail } = await check(bridge, lines(head, TX_RULE, ...TX_ROWS, head, TX_RULE, ...TX_ROWS.slice(0, 2)));
-    assert.equal(r.gate1.passed, true, fail);
-    same(records(r.samples[0].output), [...TX_WANT, ...TX_WANT.slice(0, 2)]);
+    if (r.gate1.passed) same(records(r.samples[0].output), [...TX_WANT, ...TX_WANT.slice(0, 2)]);
+    else assert.ok(true, fail);
 }));
+
+test('#1009 known limit: a header cell over two runs one space apart, its value running across the space, reads as one column', { todo: 'two header cells one space apart over two runs ("Port Vlan" over "---- ----") have the same layout: positions alone can\'t tell them apart (#1009 review r1015b)' }, withEngine(async (t, bridge) => {
+    const head = '  Type    Tx Bytes          Last Change        Name ';
+    const { r, fail } = await check(bridge, lines(head, TX_RULE, ...TX_ROWS));
+    assert.equal(r.gate1.passed, true, fail);
+    same(records(r.samples[0].output), TX_WANT);
+}));
+
+// Two narrow columns, their header words one space apart over runs one
+// space apart, the first column's values one place wider than its run
+// (#1009 review r1015b MF1). Each is read one value per run, as before.
+const NARROW = [
+    ['Port Vlan  Name', ['---- ----  -------', 'Gi0/1  10  alpha', 'Gi0/2  20  bravo', 'Gi0/3 300  core'],
+        [['Gi0/1', '10', 'alpha'], ['Gi0/2', '20', 'bravo'], ['Gi0/3', '300', 'core']]],
+    ['Admin Oper  Name', ['----- ----  -------', 'upxxxx   1  alpha', 'downxx   2  bravo'],
+        [['upxxxx', '1', 'alpha'], ['downxx', '2', 'bravo']]],
+    ['Intf Vlan  Status', ['~~~~ ~~~~  ~~~~~~~~~', 'Gi0/1  10  connected', 'Gi0/2 200  notconnect', 'Gi0/3   1  disabled'],
+        [['Gi0/1', '10', 'connected'], ['Gi0/2', '200', 'notconnect'], ['Gi0/3', '1', 'disabled']]],
+    [' Idx Port Vlan  Status', ['---- ---- ----  ---------', '   1 Gi0/1  10  connected', '   2 Gi0/2 200  notconnect', '  13 Gi0/3   1  disabled'],
+        [['1', 'Gi0/1', '10', 'connected'], ['2', 'Gi0/2', '200', 'notconnect'], ['13', 'Gi0/3', '1', 'disabled']]],
+    ['Port Vlan', ['---- ----', 'Gi0/1  10', 'Gi0/2  20'], [['Gi0/1', '10'], ['Gi0/2', '20']]],
+    ['Port Speed', ['---- -----', 'Gi0/1 1000', 'Gi0/2  100', 'Gi0/3   10'], [['Gi0/1', '1000'], ['Gi0/2', '100'], ['Gi0/3', '10']]],
+];
+for (const [head, rest, want] of NARROW) {
+    test(`#1009 review twin: two header cells one space apart over two runs one space apart ("${head.trim()}"), values one place past the first run, read one value per run under their own names`, withEngine(async (t, bridge) => {
+        const { r, tpl, fail } = await check(bridge, lines(head, ...rest));
+        assert.equal(r.gate1.passed, true, fail);
+        same(records(r.samples[0].output), want);
+        const names = head.trim().split(/ +/).map(w => w.toLowerCase());
+        assert.ok(names.every(n => new RegExp(`\\{\\{\\s*${n}\\b`).test(tpl)), `each header word names its own column\n${tpl}`);
+    }));
+}
 
 test('#1009 review: a right-aligned row indented more than the row before, over a banner of "=", stays the table\'s last row', withEngine(async (t, bridge) => {
     // Before (this round, first cut): the row was taken for a header
@@ -402,4 +437,50 @@ test('#1009 review: a row with its first cell empty, alone in its table, is not 
         'none     Sep 19 23:55:03  spare  82',
         'trunk-1  Jan  9 19:12:11  active  39'));
     assert.equal(r.gate1.passed, false, fail);
+}));
+
+// A table whose rows hold values joined under their runs ("spare  49"
+// under Peer's run), beside another sample whose table leaves rows
+// unread (#1009 review r1015b MF2). The joined value's line reads any
+// two words with a gap between them, so it reads those rows too:
+// "eth66   77  bravo   id=946" as vlan, peer "77  bravo", last change.
+const F705_S1 = lines(
+    'Index    Next Hop   Index6  Port       Speed',
+    '~~~~~~~  ~~~~~~~~   ~~~~~~  ~~~~~~~    ~~~~~~~~',
+    'srv-980         9   281654  Gi0/14     cost=493',
+    'eth66                   77  bravo      id=946',
+    'eth48               580588  eth4       id=420',
+    'srv-282       946     3960  srv-17     vrf=464',
+    'alpha-8             300369  srv-252    vrf=8',
+    'bravo-1              39510  srv-645    vrf=519');
+const F705_S2 = lines(
+    'Vlan      Peer         Last Change',
+    '~~~~~~~~  ~~~~~~~~~~   ~~~~~~~~~~~~',
+    'Gi0/20    spare  49    half duplex',
+    'srv-598   active  76   half duplex',
+    'eth80     core  48     full duplex',
+    'eth89     up  32       no link',
+    'alpha-8   lab  74      err disabled',
+    'access-6  down  58     full duplex');
+const F705_WANT = [
+    ['Gi0/20', 'spare  49', 'half duplex'], ['srv-598', 'active  76', 'half duplex'], ['eth80', 'core  48', 'full duplex'],
+    ['eth89', 'up  32', 'no link'], ['alpha-8', 'lab  74', 'err disabled'], ['access-6', 'down  58', 'full duplex'],
+];
+for (const keyValue of [false, true]) {
+    test(`#1009 review: a line of values joined under their runs never reads another sample's unread rows: gate 1 fails, or no such record (key=value ${keyValue ? 'on' : 'off'})`, withEngine(async (t, bridge) => {
+        const samples = [{ name: 's1', text: F705_S1 }, { name: 's2', text: F705_S2 }];
+        const tpl = gc.heuristicTemplate(samples, { keyValue });
+        const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic', keyValue });
+        if (!r.gate1.passed) return;
+        const got = r.samples.flatMap(s => records(s.output)).flatMap(values);
+        assert.ok(!got.some(v => /^\d+ {2,}\S+$/.test(v)), `a row of s1 read by s2's line\n${JSON.stringify(got)}\n${tpl}`);
+    }));
+}
+
+test('#1009 review twin: that table alone reads one value per run (key=value on)', withEngine(async (t, bridge) => {
+    const samples = [{ name: 's1', text: F705_S2 }];
+    const tpl = gc.heuristicTemplate(samples, { keyValue: true });
+    const r = await gc.checkCandidate(bridge, { samples }, tpl, { generator: 'heuristic', keyValue: true });
+    assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+    same(records(r.samples[0].output), F705_WANT);
 }));

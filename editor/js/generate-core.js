@@ -412,15 +412,17 @@
     //    the rows show a column edge (first chunks ending in other places,
     //    the next in one place) joins nothing, and is split at a header
     //    word starting at that edge; a row with its first cell empty joins
-    //    nothing; two runs one space apart under one header cell, every
-    //    row's word running on over the space and no further (two rows
-    //    or more), are one column; under a "-" or "~" rule, a line over
+    //    nothing; each run is a column, two runs one space apart too
+    //    (layout can't tell "Tx Bytes" over "-- ------------" from "Port
+    //    Vlan" over "---- ----", r1015b); under a "-" or "~" rule, a line over
     //    the same rule line (the same marks) indented more than the row before it ends the rows, and is
     //    the header again, heading the rows under it, when it is the
     //    header's copy; a row before a rule of other runs stays a row; two
     //    words one space apart over one run, the first's end varying and
     //    the next's start fixed, join nothing; a row with its first cell
-    //    empty, alone in its table, stays in doubt.
+    //    empty, alone in its table, stays in doubt; a line of values
+    //    joined under their runs that also matches a line its group was
+    //    not made from (another sample's row) leaves its rows in doubt.
     const GENERATOR_VERSION = 'generate-core/66';
 
     // ------------------------------------------------------------ samples
@@ -2321,9 +2323,13 @@
         const inRun = w => runs.some(t => w.start >= t.start && w.end <= t.end);
         // (Never a line over a rule line: a header repeated further
         // down, "  Count  Vlan …" over "-------  -----…", is no row.)
-        const overRule = b => { const x = lines[lines.indexOf(b) + 1]; return !!x && x.kind === 'sep'; };
-        const inRuns = (a, b) => !!runs && (a.kind === 'data' || a.kind === 'text') && (b.kind === 'data' || b.kind === 'text') && !a.kv && !b.kv &&
-            a.tokens.length >= 2 && b.tokens.length >= 2 && a.tokens[0].end === b.tokens[0].end && a.tokens.every(inRun) && b.tokens.every(inRun) && !overRule(a) && !overRule(b);
+        // (By the line's index, ia and ib: lines[ia] is a, #1009 review
+        // r1015b, never a search of the lines for it, once a row.)
+        const overRule = i => { const x = lines[i + 1]; return !!x && x.kind === 'sep'; };
+        const inRuns = (a, b, ia, ib) => !!runs && (a.kind === 'data' || a.kind === 'text') && (b.kind === 'data' || b.kind === 'text') && !a.kv && !b.kv &&
+            a.tokens.length >= 2 && b.tokens.length >= 2 && a.tokens[0].end === b.tokens[0].end && a.tokens.every(inRun) && b.tokens.every(inRun) && !overRule(ia) && !overRule(ib);
+        // (rows[0] is lines[j0]: rows are lines[j] in order from here.)
+        const j0 = j;
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
@@ -2353,7 +2359,7 @@
             // eth2", #916 item 3. By positions, never by the words' kinds
             // or lengths.)
             const marks = (a, b) => markedRow(a, b) || markedRow(b, a);
-            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r) && !(inRuns(rows[0], r) && (rows.byRuns = true))) break;
+            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r) && !(inRuns(rows[0], r, j0, j) && (rows.byRuns = true))) break;
             // (Under a rule line of "-" or "~" runs, R0, a line indented
             // more after a row, over a rule line, is a header repeated
             // further down, no nested line: the row before it is still the
@@ -2363,10 +2369,10 @@
             // a line of other runs, or of "=" runs over the same spans,
             // under a row, a banner closing the table or a line of it,
             // keeps the row the table's, #1003.)
-            const reRule = b => { const x = lines[lines.indexOf(b) + 1]; return !!x && x.kind === 'sep' && x.tokens.length === R0.tokens.length && x.tokens.every((t, k) => t.start === R0.tokens[k].start && t.end === R0.tokens[k].end && t.text === R0.tokens[k].text); };
-            if (dashRule && rows.length && reRule(r) && r.indent.length > rows[rows.length - 1].indent.length) break;
+            const reRule = i => { const x = lines[i + 1]; return !!x && x.kind === 'sep' && x.tokens.length === R0.tokens.length && x.tokens.every((t, k) => t.start === R0.tokens[k].start && t.end === R0.tokens[k].end && t.text === R0.tokens[k].text); };
+            if (dashRule && rows.length && reRule(j) && r.indent.length > rows[rows.length - 1].indent.length) break;
             const n = lines[j + 1];
-            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n) && !(dashRule && reRule(n)) && !(inRuns(r, n) && (rows.byRuns = true))) break;
+            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n) && !(dashRule && reRule(j + 1)) && !(inRuns(r, n, j, j + 1) && (rows.byRuns = true))) break;
             rows.push(r);
             j++;
         }
@@ -3088,29 +3094,15 @@
         // "~~~~~~~~~~" under "Time Stamp" is one column, #692.)
         const runs = rule ? tokensOf(rule.raw).filter(t => /^(?:-+|~+)$/.test(t.text)) : [];
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
-            // Two runs one space apart, under the words of one header cell
-            // (one space apart too, one over each run), where every row
-            // with a word in the first run has a word running on past its
-            // end, over the space and no further, are one column: "Tx
-            // Bytes" over "-- ------------" over "Oct  9 20:45:31" (#1009
-            // review). The space in the rule is no column edge there. (Two
-            // such rows or more: one row, before a note line say, is too
-            // few to tell, and rows read apart from it may split at the
-            // space, "no link" under "Tx Bytes". A word running on into the
-            // next run is a value off its column, show dmvpn's
-            // "198.51.100.1" one place into "State"'s run: #753, the runs
-            // stay apart.)
-            const spans = [];
-            runs.forEach(t => {
-                const p = spans[spans.length - 1];
-                const hw = c => words.filter(w => overlap(w, c) > 0);
-                const a = p && hw(p);
-                const b = hw(t);
-                const inP = p ? rows.filter(r => r.tokens.some(x => overlap(x, p) > 0)) : [];
-                if (p && t.start - p.end === 1 && a.length > 0 && b.length > 0 && b[0].start - a[a.length - 1].end === 1 && a[a.length - 1].end === p.end && b[0].start === t.start &&
-                    inP.length >= 2 && inP.every(r => r.tokens.some(x => x.start < p.end && x.end > p.end && x.end <= t.start))) p.end = t.end;
-                else spans.push({ start: t.start, end: t.end });
-            });
+            // Each run is a column of its own, two runs one space apart
+            // under two header words one space apart included: "Port Vlan"
+            // over "---- ----" over "Gi0/1  10" is two columns, a value
+            // one place past its run. Layout can't tell that from one
+            // header cell over two runs, "Tx Bytes" over "-- ------------"
+            // over "Oct  9 20:45:31", so that one stays two columns too and
+            // its rows' chunks across the space leave gate 1 failing
+            // (#1009 review r1015b).
+            const spans = runs.map(t => ({ start: t.start, end: t.end }));
             const out = spans.map(t => ({ start: t.start, end: t.end, words: [] }));
             const wordsOf = new Map(out.map(c => [c, []]));
             words.forEach(w => {
@@ -3821,7 +3813,10 @@
                 if (!chunks) return;
                 // (A row in doubt makes no column wide, #513.)
                 if (chunks.length > 1 && !doubt.has(i)) wide.add(cols[k].name);
-                if (chunks.length > 1 && !doubt.has(i) && sliced[i].joined && sliced[i].joined.has(k)) joinWide.add(cols[k].name);
+                if (chunks.length > 1 && !doubt.has(i) && sliced[i].joined && sliced[i].joined.has(k)) {
+                    joinWide.add(cols[k].name);
+                    if (joinRead) joinRead.add(r);
+                }
                 cells[cols[k].name] = chunks.flat().map(t => t.text);
             });
             // (unsure: the columns in doubt, by name; null for all.)
@@ -9883,6 +9878,42 @@
      * "Gi1 up") may be two columns that share a rule, and a row read in
      * its columns is a reading by position: both are left as they were.
      */
+    /**
+     * joinRead holds the rows sliceRow read with a chunk joined to its
+     * cell under a ruled run (#1009), for joinDoubts; set per build.
+     */
+    let joinRead = null;
+
+    /**
+     * joinDoubts (#1009 review r1015b MF2): a line made from rows read with
+     * a chunk joined under a ruled run reads its joined value as words
+     * with any gaps between them ("spare  49" under Peer's run), so it
+     * reads any line of as many chunks: another sample's row its group's
+     * lines were not made from, of a table left unread or read by another
+     * group ("eth66      77  bravo  id=946", a key=value line's), would
+     * give a record read by no column. Where it matches such a line, the
+     * rows it was made from are in doubt: gate 1 fails, as it did before
+     * the join.
+     */
+    function joinDoubts(ctx, groups, all) {
+        if (!joinRead || !ctx.doubts) return;
+        const entries = dataEntries(groups);
+        const joins = entries.filter(e => !e.tl.pipe && (e.tl.src || []).some(L => L && joinRead.has(L)));
+        if (!joins.length) return;
+        const madeIn = new Map(); // sample line → the groups whose lines were made from it
+        entries.forEach(e => (e.tl.src || []).forEach(L => {
+            if (!L) return;
+            if (!madeIn.has(L)) madeIn.set(L, new Set());
+            madeIn.get(L).add(e.g);
+        }));
+        const lines = all.flat().filter(L => L.kind !== 'blank' && L.raw !== undefined);
+        const hit = new Set();
+        matchMap(joins, lines).forEach((es, L) => es.forEach(e => {
+            if (!(madeIn.get(L) || new Set()).has(e.g)) hit.add(e);
+        }));
+        hit.forEach(e => (e.tl.src || []).forEach(L => L && joinRead.has(L) && ctx.doubts.push({ L, g: e.g })));
+    }
+
     function ruleDoubts(ctx, groups, all) {
         const by = new Map();
         dataEntries(groups).forEach(({ tl, g }) => {
@@ -15347,6 +15378,7 @@
     function heuristicBuild(samples, opts) {
         const list = normalizeSamples(samples);
         let built;
+        joinRead = new WeakSet();
         budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };
         try {
             try {
@@ -15366,6 +15398,7 @@
                     strayDoubts(built.ctx, built.groups, built.all);
                     sparseDoubts(built.ctx, built.groups, built.all);
                     ruleDoubts(built.ctx, built.groups, built.all);
+                    joinDoubts(built.ctx, built.groups, built.all);
                 } catch (err) {
                     if (!(err instanceof BudgetExceeded)) throw err;
                 } finally {
