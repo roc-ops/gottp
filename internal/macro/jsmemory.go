@@ -2041,7 +2041,8 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return newJSIters(vm, call, float64(budget),
 				checker(m.Made, 0), checker(m.Peak, measures), func() float64 { return float64(m.Room()) },
-				func(n float64) { m.Reserve(int64(n)) })
+				func(n float64) { m.Reserve(int64(n)) },
+				func(n float64) int64 { return m.Hold(int64(n)) }, func(n float64, gen int64) { m.Unhold(int64(n), gen) })
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return jsParts(vm, call.Argument(0)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsCalm(call.Argument(0), arrProto)) }),

@@ -357,9 +357,14 @@ type MacroLimits struct {
 	// within the budget, and its steps' garbage is collected within what
 	// is left beside that peak while it runs. An array's items no check counted (a push
 	// loop's) are counted when it is iterated, and what they grew by
-	// since each time it is iterated again, from a sample of 64 to 256
-	// of them that no layout repeating every few items keeps to the
-	// small ones. A call's spread asks 84 bytes an item more, and 112
+	// since each time it is iterated again. Every item is counted, none
+	// sampled: a number, a string's characters, an object's own
+	// properties, an array's slots and its own items (a level deeper
+	// counts at its slot and fixed size only); an object repeated next
+	// to itself counts once, and the count stops past twice the budget.
+	// A call's spread's ask is held until its callee returns, and the
+	// garbage measured after a runtime collection is bounded by what was
+	// allocated since. A call's spread asks 84 bytes an item more, and 112
 	// more when the function it reaches makes an arguments object of
 	// them: one that reads arguments, called directly, bound, through
 	// Function.prototype.call, or with the spread given to bind (its

@@ -82,60 +82,68 @@ func TestJSItersMakesArgs(t *testing.T) {
 	}
 }
 
-// The sample of an array's items falls on each kind of item of a layout
-// repeating every few of them as often as the array holds it (#959
-// review r1016c MF-B: a step of n/64 counted alternating numbers and
-// arrays at the numbers only), the items of the arrays it holds too:
-// within a tenth under all of them, and 15% over (the safe side: 64
-// samples of a period of 128 fall on half its residues).
-func TestJSItersSampleLayouts(t *testing.T) {
+// Every item of an array is counted (#959 review r1016d MUST-2: a
+// sample spread over the array missed periods that don't divide its
+// length, records of 24 and blocks of 656 among them), and every item of
+// the arrays it holds: the count is the bytes each layout takes, an
+// item array of four numbers 590 bytes, its slots and its numbers.
+func TestJSItersItemsBytes(t *testing.T) {
 	vm := goja.New()
-	for _, n := range []int{1024, 128 * 300, 245760, 245760 + 64} {
-		for _, p := range []int{2, 3, 4, 8, 64, 128} {
+	const four = jsArrBytes + 4*16 + 4*jsNumBytes
+	for _, n := range []int{1024, 128 * 300, 240001, 317811, 400000} {
+		for _, p := range []int{2, 3, 4, 8, 24, 64, 128, 322, 656} {
 			vs := make([]goja.Value, n)
+			want := 16 * float64(n)
 			for i := range vs {
 				if i%p < p/2 {
 					vs[i] = vm.ToValue(i)
+					want += jsNumBytes
 				} else {
 					vs[i] = vm.ToValue(vm.NewArray(i, i, i, i))
+					want += four
 				}
 			}
-			var exact float64
-			for _, v := range vs {
-				if o, ok := v.(*goja.Object); ok {
-					exact += jsObjectBytes(o, true)
-				} else {
-					exact += jsValueBytes(v)
-				}
-			}
-			exact += 16 * float64(n)
-			if got := jsItemsBytes(vs); got < 0.9*exact || got > 1.15*exact {
-				t.Errorf("n %d, period %d: sampled %.0f bytes, all of them %.0f", n, p, got, exact)
+			if got := jsItemsBytes(vs, 1e15, true); got != want {
+				t.Errorf("n %d, period %d: counted %.0f bytes, want %.0f", n, p, got, want)
 			}
 		}
 	}
-	for _, l := range []int{32, 48, 64, 96} {
-		for _, p := range []int{2, 4, 8} {
-			row := make([]any, l)
-			for j := range row {
-				if j%p < p/2 {
-					row[j] = j
-				} else {
-					row[j] = vm.NewArray(j, j, j, j)
-				}
-			}
-			o := vm.NewArray(row...)
-			var exact float64 = jsArrBytes + 16*float64(l)
-			for _, v := range row {
-				if a, ok := v.(*goja.Object); ok {
-					exact += jsObjectBytes(a, false)
-				} else {
-					exact += jsValueBytes(vm.ToValue(v))
-				}
-			}
-			if got := jsObjectBytes(o, true); got < 0.9*exact || got > 1.15*exact {
-				t.Errorf("row of %d, period %d: sampled %.0f bytes, all of them %.0f", l, p, got, exact)
-			}
+	// A row's own arrays count their slots, not their items (not deep).
+	row := make([]any, 96)
+	want := float64(jsArrBytes + 16*96)
+	for j := range row {
+		if j%2 == 0 {
+			row[j] = j
+			want += jsNumBytes
+		} else {
+			row[j] = vm.NewArray(j, j, j, j)
+			want += jsArrBytes + 4*16
 		}
+	}
+	if got := jsObjectBytes(vm.NewArray(row...), 1e15); got != want {
+		t.Errorf("row: counted %.0f bytes, want %.0f", got, want)
+	}
+	// An object's properties are counted, and an object a run of items
+	// holds (a fill's) is counted once.
+	obj := vm.NewObject()
+	_ = obj.Set("i", 1)
+	_ = obj.Set("j", 2)
+	fill := make([]goja.Value, 1000)
+	for i := range fill {
+		fill[i] = obj
+	}
+	if got, want := jsItemsBytes(fill, 1e15, true), 16*1000.0+jsObjBytes+2*jsPropBytes; got != want {
+		t.Errorf("fill: counted %.0f bytes, want %.0f", got, want)
+	}
+	// Two objects taking turns are counted each time, so the count
+	// stops past most (and the Meter measures).
+	other := vm.NewObject()
+	for i := range fill {
+		if i%2 == 0 {
+			fill[i] = other
+		}
+	}
+	if got := jsItemsBytes(fill, 1<<16, true); got <= 1<<16 || got > 1<<16+2*jsObjBytes+2*jsPropBytes+16*1000 {
+		t.Errorf("turns: counted %.0f bytes, want just past %d", got, 1<<16)
 	}
 }

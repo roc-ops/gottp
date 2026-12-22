@@ -168,22 +168,26 @@ const Small = 1 << 16
 // Meter is one parse's memory limits; see the package comment. Its
 // methods are safe for concurrent use, and a nil Meter limits nothing.
 type Meter struct {
-	alloc    int64         // ParseAlloc; 0 for none
-	used     atomic.Int64  // what Check has counted against alloc
-	floor    atomic.Int64  // used as the last rebase left it; 0 for none
-	live     atomic.Int64  // the live heap the last rebase found; 0 for none
-	churn    atomic.Bool   // the last rebase found the live heap no bigger
-	junk     atomic.Int64  // garbage Junk has measured since the last collection
-	junkGC   atomic.Uint64 // the runtime's count of collections at Junk's last call
-	junkNo   atomic.Bool   // Junk's last collection found the live heap past the budget
-	junkAt   atomic.Int64  // when a held Junk may next collect (UnixNano)
-	junkBy   atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
-	junkTo   atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
-	junkAll  atomic.Int64  // all the garbage Junk has been given
-	junkSet  atomic.Int64  // junkAll at Junk's last collection
-	junkGap  atomic.Int64  // what Garbage measures before it collects again (0: a 32nd of the budget)
-	reserved atomic.Int64  // what a step Peak let through holds past the count (Reserve)
-	junkLive atomic.Int64  // the live heap Garbage's last collection found
+	alloc      int64         // ParseAlloc; 0 for none
+	used       atomic.Int64  // what Check has counted against alloc
+	floor      atomic.Int64  // used as the last rebase left it; 0 for none
+	live       atomic.Int64  // the live heap the last rebase found; 0 for none
+	churn      atomic.Bool   // the last rebase found the live heap no bigger
+	junk       atomic.Int64  // garbage Junk has measured since the last collection
+	junkGC     atomic.Uint64 // the runtime's count of collections at Junk's last call
+	junkAllocs atomic.Uint64 // the runtime's count of bytes allocated at Junk's last call
+	junkNo     atomic.Bool   // Junk's last collection found the live heap past the budget
+	junkAt     atomic.Int64  // when a held Junk may next collect (UnixNano)
+	junkBy     atomic.Int64  // in a hold, the live heap past the count its collection found; -1 for none
+	junkTo     atomic.Int64  // when a held Junk past the ceiling may next collect (UnixNano)
+	junkAll    atomic.Int64  // all the garbage Junk has been given
+	junkSet    atomic.Int64  // junkAll at Junk's last collection
+	junkGap    atomic.Int64  // what Garbage measures before it collects again (0: a 32nd of the budget)
+	reserved   atomic.Int64  // what a step Peak let through holds past the count (Reserve)
+	// gen counts the times the count was set from the live heap (a
+	// rebase, Junk), which takes in what Hold added (Unhold).
+	gen      atomic.Int64
+	junkLive atomic.Int64 // the live heap Garbage's last collection found
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -223,6 +227,7 @@ func Start(alloc, limit int64, onExceed func(error)) *Meter {
 		return nil
 	}
 	m := &Meter{alloc: alloc, limit: limit, onExceed: onExceed}
+	m.junkAllocs.Store(heapAllocs())
 	if limit == 0 {
 		return m
 	}
@@ -494,6 +499,7 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 		if !count {
 			extra = 0
 		}
+		m.gen.Add(1) // before the swap: an Unhold that sees the old gen subtracts from the old count
 		if m.used.CompareAndSwap(old, live+extra) {
 			m.floor.Store(live + extra)
 			return true
@@ -600,10 +606,22 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return false
 	}
-	if c, live := heapMarked(); m.junkGC.Swap(c) != c {
+	if cyc, marked, allocs := heapMarked(); m.junkGC.Swap(cyc) != cyc {
+		was := m.junkAllocs.Swap(allocs)
 		// A collection has ended since the last call: what was measured
-		// before it is gone, and the heap is what it marked.
-		m.junkFrom(int64(min(live, 1<<62)), false)
+		// before it is gone, and the heap is what it marked and what
+		// was made after. That ended after the last call, so what was
+		// allocated since it bounds what was made, kept or not: what
+		// the count took on since (a push loop's items, counted as made
+		// but not in what was marked) left the junk that far below the
+		// heap, and the first collection of a spread after a push loop
+		// came with the heap 20 MiB past count and junk (#959 review
+		// r1016d MUST-3: 1.25 times a 64 MiB budget). n, measured since
+		// the last call, is in it, and is added below.
+		since := int64(min(allocs-min(was, allocs), 1<<62))
+		m.junkFrom(int64(min(marked, 1<<62)), false, max(since-n, 0))
+	} else {
+		m.junkAllocs.Store(allocs)
 	}
 	// While other work holds the heap, junk is only what was measured
 	// since the hold began, so this collects once what the parse made
@@ -693,6 +711,7 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 			if old <= to {
 				break
 			}
+			m.gen.Add(1)
 			if m.used.CompareAndSwap(old, to) {
 				if churn {
 					m.floor.Store(live)
@@ -708,7 +727,8 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 			m.junkGap.Store(m.alloc / junkReserve)
 		}
 	}
-	m.junkFrom(live, true)
+	m.junkAllocs.Store(heapAllocs())
+	m.junkFrom(live, true, 0)
 	m.junkSet.Store(all)
 	return true
 }
@@ -751,8 +771,10 @@ func (m *Meter) junkWait() time.Duration {
 // waited for; the runtime's own one also marked what was made while it
 // marked (beside a pointer-dense heap, tens of MiB), which is junk too:
 // a hold measured from 0 after it let a join reach 1.16 times the
-// budget beside 48 MiB of nodes (#952 review r952u M1).
-func (m *Meter) junkFrom(live int64, forced bool) {
+// budget beside 48 MiB of nodes (#952 review r952u M1). since is what
+// was allocated after the collection, at most: what the heap holds past
+// what it marked, outside a hold.
+func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 	d := live - m.used.Load()
 	if d > m.alloc/8 && live+m.alloc/8 > m.ceiling() {
 		by := m.junkBy.Load()
@@ -780,7 +802,7 @@ func (m *Meter) junkFrom(live int64, forced bool) {
 	}
 	m.junkBy.Store(-1)
 	m.junkNo.Store(false)
-	m.junk.Store(d)
+	m.junk.Store(d + since)
 }
 
 // ceiling is how far the count may go before a rebase: the budget, or
@@ -861,6 +883,38 @@ func (m *Meter) Peak(n int64, what func() string) error {
 func (m *Meter) Reserve(n int64) {
 	if m != nil {
 		m.reserved.Store(max(n, 0))
+	}
+}
+
+// Hold counts n bytes the parse holds for a while and then drops (the
+// items goja's stack holds for a call while the callee runs, which a
+// call it makes may spread again: #959 review r1016d MUST-1), so that
+// Room and the ceiling leave them out. It fails nothing: what holds
+// them was counted or asked (Peak) as it was made. It returns the
+// count's generation, which Unhold is given.
+func (m *Meter) Hold(n int64) int64 {
+	if m == nil || m.alloc <= 0 || n <= 0 {
+		return 0
+	}
+	gen := m.gen.Load()
+	m.used.Add(n)
+	return gen
+}
+
+// Unhold takes off the count the n bytes Hold counted, once they are
+// dropped, unless the count was set from the live heap since (gen
+// changed): that took in what the heap held then, the n bytes among
+// it, and what it counts past the live heap now is no more than a
+// collection finds. It never takes the count below 0.
+func (m *Meter) Unhold(n, gen int64) {
+	if m == nil || m.alloc <= 0 || n <= 0 || m.gen.Load() != gen {
+		return
+	}
+	for {
+		old := m.used.Load()
+		if m.gen.Load() != gen || m.used.CompareAndSwap(old, max(old-n, 0)) {
+			return
+		}
 	}
 }
 
@@ -983,10 +1037,17 @@ type collection struct {
 
 // heapMarked is the runtime's count of collections and the bytes the
 // last of them marked live (with what was allocated while it marked).
-func heapMarked() (uint64, uint64) {
-	s := []metrics.Sample{{Name: cyclesName}, {Name: "/gc/heap/live:bytes"}}
+func heapMarked() (uint64, uint64, uint64) {
+	s := []metrics.Sample{{Name: cyclesName}, {Name: "/gc/heap/live:bytes"}, {Name: allocsName}}
 	metrics.Read(s)
-	return s[0].Value.Uint64(), s[1].Value.Uint64()
+	return s[0].Value.Uint64(), s[1].Value.Uint64(), s[2].Value.Uint64()
+}
+
+// heapAllocs is the runtime's count of bytes allocated.
+func heapAllocs() uint64 {
+	s := []metrics.Sample{{Name: allocsName}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
 }
 
 // gcCycles is the runtime's count of collections.

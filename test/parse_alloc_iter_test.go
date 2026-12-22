@@ -161,6 +161,7 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 		{"new with a spread to arguments", 120, "var a = new Array(N).fill(1.5); function F() { this.n = arguments.length; } data.n = new F(...a).n;"},
 		{"call spread of an index-built array to arguments", 120, "var a = new Array(N); for (var i = 0; i < a.length; i++) a[i] = i * 1.5; function f() { return arguments.length; } data.n = f(...a);"},
 		{"call spread through call to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } data.n = f.call(null, ...a);"},
+		// A guard: it passes before r1016c's fix too.
 		{"bound function spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var g = f.bind(null); data.n = g(...a);"},
 		// A callee reached through Function.prototype.call or bind, or
 		// past a script's symbol named as goja's marker (#959 review
@@ -170,6 +171,15 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 		{"bind of a spread, called", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var g = f.bind(null, ...a); data.n = g();"},
 		{"spread past a marker-named symbol", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var S = Symbol('[variadic marker]'); data.n = f(S, 0, Math.max, ...a);"},
 		{"Set call spread to arguments", 140, "var s = new Set([...Array(N)].map(function (_, i) { return i; })); function f() { return arguments.length; } data.n = f(...s);"},
+		// A callee that spreads what it was given into another call: the
+		// first call's stack and arguments object are live beside the
+		// second's (#959 review r1016d MUST-1: up to 2.85 times the
+		// budget three calls deep).
+		{"arguments forwarded to arguments", 200, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } function g() { return f(...arguments); } data.n = g(...a);"},
+		{"arguments forwarded twice", 200, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } function g2() { return f(...arguments); } function g1() { return g2(...arguments); } data.n = g1(...a);"},
+		{"arguments forwarded three times", 267, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } function g3() { return f(...arguments); } function g2() { return g3(...arguments); } function g1() { return g2(...arguments); } data.n = g1(...a);"},
+		{"rest forwarded to arguments", 180, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } function g(...r) { return f(...r); } data.n = g(...a);"},
+		{"super method's rest forwarded to arguments", 180, "var a = new Array(N).fill(1.5); class B { m() { return arguments.length; } } class K extends B { m(...r) { return super.m(...r); } } data.n = new K().m(...a);"},
 	} {
 		for _, f := range []float64{0.5, 0.75, 1.0} {
 			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
@@ -190,34 +200,82 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 	}
 }
 
-// What a script's own loop gave an array's items is counted from a
-// sample of them, which no layout repeating every few items can keep
-// to the small ones (#959 review r1016c MF-B: sampled every n/64th
-// item, an array of 245,760 alternating numbers and arrays was counted
-// at its numbers, and its spread passed at up to 2.45 times the
-// budget). The sample inside an item's array is the same (rows).
-func TestParseAllocIterSampledItems(t *testing.T) {
+// A step over an array a push loop just made comes with the heap
+// holding what the loop made since the runtime's last collection, which
+// the count's items cancelled from the garbage measured (#959 review
+// r1016d MUST-3: alternating numbers or strings and four-item arrays,
+// about 0.9 times a 64 MiB budget live, passed at 1.15 to 1.25 times
+// it). Base failed them, at 0.85 to 1.04 times.
+func TestParseAllocIterAfterPushLoop(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
 	}
 	const budget = 64 << 20
+	for _, tc := range []struct{ name, body string }{
+		{"pairs spread", "var a = []; for (var i = 0; i < N / 2; i++) a.push('k' + i, [i, i, i, i]); var k = [...a]; data.n = k.length;"},
+		{"odd items spread", "var a = []; for (var i = 0; i < N; i++) a.push(i); for (var i = 1; i < a.length; i += 2) a[i] = [i, i, i, i]; var k = [...a]; data.n = k.length;"},
+		{"pairs to Array.from", "var a = []; for (var i = 0; i < N / 2; i++) a.push(i, [i, i, i, i]); var b = Array.from(a); data.n = b.length;"},
+	} {
+		for _, n := range []int{153600, 153664} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, n), func(t *testing.T) {
+				for range 2 {
+					peak, err := parsePeak(t, jsMacro(strings.ReplaceAll(tc.body, "N", fmt.Sprint(n))), iterOpts(budget))
+					runtime.GC()
+					if err != nil {
+						if !strings.Contains(err.Error(), "ParseAlloc") {
+							t.Errorf("err %v, want ParseAlloc", err)
+						}
+						continue
+					}
+					if most := int64(budget + budget/8); peak > most {
+						t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
+					}
+				}
+			})
+		}
+	}
+}
+
+// What a script's own loop gave an array's items is counted item by
+// item, so no layout of them is counted at the small ones (#959 review
+// r1016c MF-B: sampled every n/64th item, an array of 245,760
+// alternating numbers and arrays was counted at its numbers, and its
+// spread passed at up to 2.45 times the budget; review r1016d MUST-2:
+// a sample spread evenly still missed periods that don't divide the
+// length, records of 24 fields passing at 1.6 times the budget and
+// blocks of 656 at 5.6). An item's own items are counted too (rows).
+func TestParseAllocIterSampledItems(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	loop := func(n int, body string) string {
+		return fmt.Sprintf("var a = []; for (var i = 0; i < %d; i++) { %s } var k = [...a]; data.n = k.length;", n, body)
+	}
+	big := "[" + strings.TrimSuffix(strings.Repeat("j, ", 64), ", ") + "]"
+	zeros := strings.TrimSuffix(strings.Repeat("0, ", 23), ", ")
+	records := "var a = ['h']; for (var j = 0; j < 10000; j++) a.push(" + big + ", " + zeros + "); "
+	const eight = "[i, i, i, i, i, i, i, i]"
 	for _, tc := range []struct {
-		name string
-		n    int
-		body string
+		name   string
+		budget int64
+		body   string
 	}{
-		{"period 2", 245760, "a.push(i % 2 ? [i, i, i, i] : i);"},
-		{"period 3", 245760, "a.push(i % 3 ? [i, i, i, i] : i);"},
-		{"period 4", 245760, "a.push(i % 4 < 2 ? i : [i, i, i, i]);"},
-		{"period 8", 245760, "a.push(i % 8 < 4 ? i : [i, i, i, i]);"},
-		{"period 64", 245760, "a.push(i % 64 < 32 ? i : [i, i, i, i]);"},
-		{"period 128", 245760, "a.push(i % 128 < 64 ? i : [i, i, i, i]);"},
-		{"pairs", 245760, "if (i % 2 == 0) a.push('k' + i, [i, i, i, i]);"},
-		{"rows of period 2", 7680, "var r = []; for (var j = 0; j < 32; j++) r.push(j % 2 ? [i, j, i, j] : j); a.push(r);"},
+		{"period 2", 64 << 20, loop(245760, "a.push(i % 2 ? [i, i, i, i] : i);")},
+		{"period 3", 64 << 20, loop(245760, "a.push(i % 3 ? [i, i, i, i] : i);")},
+		{"period 4", 64 << 20, loop(245760, "a.push(i % 4 < 2 ? i : [i, i, i, i]);")},
+		{"period 8", 64 << 20, loop(245760, "a.push(i % 8 < 4 ? i : [i, i, i, i]);")},
+		{"period 64", 64 << 20, loop(245760, "a.push(i % 64 < 32 ? i : [i, i, i, i]);")},
+		{"period 128", 64 << 20, loop(245760, "a.push(i % 128 < 64 ? i : [i, i, i, i]);")},
+		{"pairs", 64 << 20, loop(245760, "if (i % 2 == 0) a.push('k' + i, [i, i, i, i]);")},
+		{"rows of period 2", 64 << 20, loop(7680, "var r = []; for (var j = 0; j < 32; j++) r.push(j % 2 ? [i, j, i, j] : j); a.push(r);")},
+		{"records of 24", 24 << 20, records + "var k = [...a]; data.n = k.length;"},
+		{"records of 24 to Array.from", 24 << 20, records + "var k = Array.from(a); data.n = k.length;"},
+		{"blocks of 656", 32 << 20, loop(400000, "a.push(i % 656 < 328 ? "+eight+" : i);")},
+		{"blocks of 322 over a Fibonacci length", 24 << 20, loop(317811, "a.push(i % 322 < 161 ? "+eight+" : i);")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := fmt.Sprintf("var a = []; for (var i = 0; i < %d; i++) { %s } var k = [...a]; data.n = k.length;", tc.n, tc.body)
-			peak, err := parsePeak(t, jsMacro(body), iterOpts(budget))
+			budget := tc.budget
+			peak, err := parsePeak(t, jsMacro(tc.body), iterOpts(budget))
 			runtime.GC()
 			if err != nil {
 				if !strings.Contains(err.Error(), "ParseAlloc") {
@@ -225,8 +283,8 @@ func TestParseAllocIterSampledItems(t *testing.T) {
 				}
 				return
 			}
-			if most := int64(budget + budget/8); peak > most {
-				t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
+			if most := budget + budget/8; peak > most {
+				t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/float64(budget))
 			}
 		})
 	}

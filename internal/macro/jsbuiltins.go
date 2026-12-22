@@ -260,8 +260,17 @@ var jsTypes struct {
 	sparse          reflect.Type
 	rxSource        []int // regexpObject.source
 	// plain is *baseObject, an ordinary object's (one JSON.parse
-	// makes), or nil if goja's has another name.
-	plain reflect.Type
+	// makes), or nil if goja's has another name, and propNames its own
+	// properties' names (nil where it has none of that name).
+	plain     reflect.Type
+	propNames []int
+	// ints and floats are the types of goja's numbers (jsValueBytes).
+	ints, floats reflect.Type
+	// arrayIter is goja's array iterator's, iterObj and iterIdx its
+	// array and the index of its next item (jsIterOf); nil where it has
+	// other names.
+	arrayIter        reflect.Type
+	iterObj, iterIdx []int
 }
 
 func init() { jsBuiltinsPatched() }
@@ -295,8 +304,21 @@ func jsBuiltinsPatched() (ok bool) {
 	rxo := rx.ToObject(vm)
 	jsTypes.regexp = dyn(rxo.Get("0").ToObject(vm)).Type()
 	jsTypes.array = dyn(arr).Type()
+	jsTypes.ints, jsTypes.floats = reflect.TypeOf(vm.ToValue(1)), reflect.TypeOf(vm.ToValue(1.5))
+	if it, err := vm.RunString(`[][Symbol.iterator]()`); err == nil {
+		if t := dyn(it.ToObject(vm)).Type(); t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			obj, ok1 := t.Elem().FieldByName("obj")
+			idx, ok2 := t.Elem().FieldByName("nextIdx")
+			if ok1 && ok2 && obj.Type == reflect.TypeOf((*goja.Object)(nil)) && idx.Type.Kind() == reflect.Int64 {
+				jsTypes.arrayIter, jsTypes.iterObj, jsTypes.iterIdx = t, obj.Index, idx.Index
+			}
+		}
+	}
 	if t := dyn(vm.NewObject()).Type(); t.Kind() == reflect.Pointer && t.String() == "*goja.baseObject" {
 		jsTypes.plain = t
+		if f, ok := t.Elem().FieldByName("propNames"); ok && f.Type.Kind() == reflect.Slice {
+			jsTypes.propNames = f.Index
+		}
 	}
 	vf, found := jsTypes.array.Elem().FieldByName("values")
 	if !found || vf.Type != reflect.TypeOf([]goja.Value(nil)) {

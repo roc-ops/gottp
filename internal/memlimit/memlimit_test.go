@@ -354,28 +354,28 @@ func TestMeterJunkHold(t *testing.T) {
 
 	// Entered from the runtime's own collection, nothing tells other
 	// work's heap from what was made while it marked: all is junk.
-	m.junkFrom(2*budget, false)
+	m.junkFrom(2*budget, false, 0)
 	if !m.junkNo.Load() || m.junk.Load() != 2*budget {
 		t.Fatalf("held %v with junk %d MiB, want held with all 32 MiB", m.junkNo.Load(), m.junk.Load()>>20)
 	}
 	// A collection the caller waited for finds what other work holds.
-	m.junkFrom(2*budget, true)
+	m.junkFrom(2*budget, true, 0)
 	if !m.junkNo.Load() || m.junk.Load() != 0 || m.junkBy.Load() != 2*budget {
 		t.Fatalf("held %v with junk %d, other work %d MiB, want held from 0 beside 32 MiB", m.junkNo.Load(), m.junk.Load(), m.junkBy.Load()>>20)
 	}
 	// The runtime's next collection: past that is junk.
-	m.junkFrom(2*budget+3<<20, false)
+	m.junkFrom(2*budget+3<<20, false, 0)
 	if !m.junkNo.Load() || m.junk.Load() != 3<<20 {
 		t.Fatalf("held %v with junk %d bytes, want 3 MiB", m.junkNo.Load(), m.junk.Load())
 	}
 	// Other work let go of most of it.
-	m.junkFrom(budget/4, false)
+	m.junkFrom(budget/4, false, 0)
 	if m.junkNo.Load() || m.junkBy.Load() != -1 {
 		t.Fatalf("held %v beside %d, want no hold", m.junkNo.Load(), m.junkBy.Load())
 	}
 
 	// Held, waiting long past now: past the ceiling it still collects.
-	m.junkFrom(2*budget, true)
+	m.junkFrom(2*budget, true, 0)
 	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 	m.junkGC.Store(gcCycles())
 	cycles := gcCycles()
@@ -383,7 +383,7 @@ func TestMeterJunkHold(t *testing.T) {
 	if got := gcCycles() - cycles; got != 0 {
 		t.Errorf("held, within the ceiling, waiting: collected %d times, want 0", got)
 	}
-	m.junkFrom(2*budget, true)
+	m.junkFrom(2*budget, true, 0)
 	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 	m.junkGC.Store(gcCycles())
 	cycles = gcCycles()
@@ -404,7 +404,7 @@ func TestMeterJunkHold(t *testing.T) {
 			t.Errorf("junkWait at a %d MiB budget is %v, want %v", c.budget>>20, got, c.want)
 		}
 	}
-	m.junkFrom(2*budget, true)
+	m.junkFrom(2*budget, true, 0)
 	m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 	m.junkTo.Store(0)
 	m.junkGC.Store(gcCycles())
@@ -460,7 +460,7 @@ func TestMeterJunkAhead(t *testing.T) {
 		{"next garbage of a 16th", budget - budget/32, budget / 16, false, false},
 		{"a call's garbage within the ceiling", budget / 32, budget / 32, false, false},
 	} {
-		m.junkFrom(2*budget, true)
+		m.junkFrom(2*budget, true, 0)
 		m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 		m.junkTo.Store(0)
 		if c.recent {
@@ -487,7 +487,7 @@ func TestMeterJunkAhead(t *testing.T) {
 		{"a call's garbage into the reserve", budget / 64, true},
 		{"a call's garbage short of the reserve", budget/junkReserve + budget/64, false},
 	} {
-		m.junkFrom(2*budget, true)
+		m.junkFrom(2*budget, true, 0)
 		m.junkAt.Store(time.Now().Add(time.Hour).UnixNano())
 		m.junkTo.Store(time.Now().Add(time.Hour).UnixNano())
 		m.junkGC.Store(gcCycles())
@@ -973,6 +973,76 @@ func TestMeterReserve(t *testing.T) {
 		t.Error("64 KiB of garbage collected once the reserve was let go")
 	}
 	(*Meter)(nil).Reserve(1)
+}
+
+// What a call's spread holds while its callee runs (Hold) takes the
+// room, and is let go when the callee returns (Unhold): unless a rebase
+// set the count from the live heap meanwhile, which took it in (#959
+// review r1016d MUST-1).
+func TestMeterHold(t *testing.T) {
+	const budget = 64 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(budget/4, what("a quarter")); err != nil {
+		t.Fatal(err)
+	}
+	room := m.Room()
+	gen := m.Hold(budget / 4)
+	if got := m.Room(); got != max(room-budget/4, 0) {
+		t.Errorf("Room with a quarter held = %d, want %d", got, room-budget/4)
+	}
+	m.Unhold(budget/4, gen)
+	if got := m.Room(); got != room {
+		t.Errorf("Room once the hold is let go = %d, want %d", got, room)
+	}
+	// A rebase between takes the hold in: Unhold takes nothing off.
+	gen = m.Hold(budget / 4)
+	if !m.rebase(budget, 0, true) {
+		t.Fatal("rebase failed")
+	}
+	used := m.used.Load()
+	m.Unhold(budget/4, gen)
+	if got := m.used.Load(); got != used {
+		t.Errorf("Unhold after a rebase took the count from %d to %d, want it kept", used, got)
+	}
+	// It never fails, and takes the count no lower than 0.
+	gen = m.Hold(1)
+	m.used.Store(0)
+	m.Unhold(1, gen)
+	if got := m.used.Load(); got != 0 {
+		t.Errorf("Unhold past the count left %d, want 0", got)
+	}
+	(*Meter)(nil).Unhold(1, (*Meter)(nil).Hold(1))
+	if err := m.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A collection the runtime ran, not the Meter, marks what the heap held
+// then; what the parse made after it, counted as kept or not, is on the
+// heap past what it marked. Garbage's next call starts its junk from
+// both: from what was marked less the count alone, the count's items
+// made since (a push loop's) cancelled as much garbage, and a spread's
+// first collection after a push loop came with the heap 20 MiB past
+// count and junk (#959 review r1016d MUST-3: 1.25 times a 64 MiB
+// budget).
+func TestMeterGarbageAfterRuntimeCollection(t *testing.T) {
+	const budget = 64 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	m.Garbage(1, 0) // its first call: the runtime's count of collections
+	runtime.GC()
+	_, marked, _ := heapMarked()
+	const kept = 16 << 20
+	keep := make([]byte, kept)
+	if err := m.Check(kept, what("kept")); err != nil {
+		t.Fatal(err)
+	}
+	m.Garbage(1, 0)
+	runtime.KeepAlive(keep)
+	if got, want := m.used.Load()+m.junk.Load(), int64(marked)+kept; got < want {
+		t.Errorf("count and junk = %d MiB after the runtime collected, want at least the %d MiB marked and made since", got>>20, want>>20)
+	}
 }
 
 // Garbage's collections take the count down no further than a 16th of

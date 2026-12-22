@@ -487,14 +487,14 @@ or a typed array) first asks that what it holds at once as its array grows
 fit beside the live heap within the budget, so it fails rather than pass
 the budget by more than an eighth, and the garbage its steps make while it runs
 is collected within what is left beside what it holds; an array's items no check counted (a
-``push`` loop's) are counted when it is iterated, from a sample of 64 to 256 of
-them that no layout repeating every few items keeps to the small ones, and what
-they grew by since each time it is iterated again; a call's spread asks 84 bytes
+``push`` loop's) are counted when it is iterated, every item and none sampled
+(an array item with its own items, and what lies deeper at its slot and fixed
+size only; the count stops past twice the budget), and what they grew by since each time it is iterated again; a call's spread asks 84 bytes
 an item more, and 112 more when the function it reaches makes an ``arguments``
 object of them (one that reads ``arguments``, called directly, bound, through
 ``Function.prototype.call``, or with the spread given to ``bind``), or when
 gottp can't resolve the callee (a ``Proxy``, a bound ``call``, one the spread's
-own items name); and the garbage a macro
+own items name), held until the callee returns; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap. Other parses' garbage and the
