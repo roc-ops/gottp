@@ -487,11 +487,14 @@ or a typed array) first asks that what it holds at once as its array grows
 fit beside the live heap within the budget, so it fails rather than pass
 the budget by more than an eighth, and the garbage its steps make while it runs
 is collected within what is left beside what it holds; an array's items no check counted (a
-``push`` loop's) are counted when it is first iterated; and the garbage a macro
+``push`` loop's) are counted when it is iterated, and what they grew by since
+each time it is iterated again; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
-than a 16th of the budget past the live heap. Other parses' memory and the
-host's never count against a parse
+than a 16th of the budget past the live heap. Other parses' garbage and the
+host's memory don't count against a parse, but a spread whose peak doesn't
+fit beside the count fits only if the process's live heap leaves room for
+it, so parses spreading big arrays side by side can fail each other
 (`#959 <https://github.com/roc-ops/gottp/issues/959>`_). The User Guide's
 Sandbox section lists what is counted and how, and what still passes it.
 

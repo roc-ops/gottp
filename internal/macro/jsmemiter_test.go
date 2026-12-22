@@ -51,7 +51,8 @@ func TestJSMemIteratorResultsKept(t *testing.T) {
 // for...of, a spread and Array.from never show an iterator's results,
 // so they count only its items, whether the iterator is the
 // collection's own or one entries/keys/values made (their own
-// [Symbol.iterator] re-tags them).
+// [Symbol.iterator] re-tags them). It passes on the count before #959
+// too: a regression guard.
 func TestJSMemIteratorLoopsCountItems(t *testing.T) {
 	if raceEnabled {
 		t.Skip("millions of items; runs without -race")

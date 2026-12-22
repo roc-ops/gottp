@@ -356,12 +356,20 @@ type MacroLimits struct {
 	// asks that its array's peak as it grows fit beside the live heap
 	// within the budget, and its steps' garbage is collected within what
 	// is left beside that peak while it runs. An array's items no check counted (a push
-	// loop's) are counted when it is first iterated. What the heap
+	// loop's) are counted when it is iterated, and what they grew by
+	// since each time it is iterated again. A call's spread asks 84
+	// bytes an item more, and 112 more when its callee makes an
+	// arguments object of them (or may: a Proxy). What the heap
 	// allocates between checks past what they count (a push loop,
 	// goja's slice, concat and fill) is measured as garbage, which
 	// collects near the budget; the count is never raised to the live
 	// heap it finds, which other parses and the host share, and lowered
-	// no further than a 16th of the budget past it. A few charges are more
+	// no further than a 16th of the budget past it; but a spread whose
+	// peak doesn't fit beside the count (and the garbage the process
+	// allocated since the last collection) fits only if that live heap
+	// leaves room for it, so parses spreading big arrays side by side
+	// can fail each other. Near the budget a script making garbage runs
+	// up to 2.2 times as long as without Sandbox (its collections). A few charges are more
 	// than the value: an array's concat, slice and flat count about 8
 	// times what they keep, toReversed and with about 4 times (a missing
 	// item takes 65 bytes in their result; a nested array flat steps

@@ -146,7 +146,9 @@ func heapObjects() uint64 {
 }
 
 // Spreads kept fail within the budget and an eighth of ParseAlloc, the
-// bound a count made as items are stepped to allows (#959).
+// bound a count made as items are stepped to allows (#959). The count
+// before #959 (640 bytes an item, asked ahead) failed them too: a
+// regression guard.
 func TestJSMemArraySpreadsKept(t *testing.T) {
 	if raceEnabled {
 		t.Skip("millions of items; runs without -race")

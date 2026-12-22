@@ -67,6 +67,9 @@ func TestParseAllocIterOtherParses(t *testing.T) {
 
 var iterBallast [][]byte
 
+// A loop over an array beside a host holding most of the budget's heap
+// passes. The parse before #959 passed it too: it is a regression guard,
+// not a red test of #959's.
 func TestParseAllocIterBesideHostHeap(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -93,7 +96,10 @@ func TestParseAllocIterBesideHostHeap(t *testing.T) {
 // push loop made (no check counted them) and what it makes are past the
 // budget (#959 review r1016a M2: a Map of 400,000 pushed pairs at 64
 // MiB passed with the heap at 4.4 times the budget). The push loops
-// alone pass well past it: that is a leftover of their own.
+// alone pass well past it: that is a leftover of their own. The
+// parse before #959 failed these steps too, as it asked 640 bytes an
+// item ahead of any iteration: this is a regression guard, not a red
+// test of #959's.
 func TestParseAllocIterPushBuilt(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -105,6 +111,11 @@ func TestParseAllocIterPushBuilt(t *testing.T) {
 		{"for (var i = 0; i < N; i++) a.push({i: i});", "var k = [...a]; data.m = k.length;"},
 		{"for (var i = 0; i < N; i++) a.push({i: i});", "var s = 0; for (var x of a) s += x.i; data.m = s;"},
 		{"a = new Array(N); for (var i = 0; i < a.length; i++) a[i] = [i, i];", "var m = new Map(a); data.m = m.size;"},
+		// Items made bigger after a first iteration counted the array
+		// (#959 review r1016b MF2: the Map passed at 1.8 times the
+		// budget).
+		{"for (var i = 0; i < N; i++) a.push(i); for (var x of a); for (var i = 0; i < a.length; i++) a[i] = [i, i];", "var m = new Map(a); data.m = m.size;"},
+		{"for (var i = 0; i < N; i++) a.push(i); for (var x of a); for (var i = 0; i < a.length; i++) a[i] = {i: i};", "var k = [...a]; data.m = k.length;"},
 	} {
 		t.Run(tc.step, func(t *testing.T) {
 			body := "var a = []; " + strings.ReplaceAll(tc.setup, "N", "200000") + " " + tc.step + " data.n = a.length;"
@@ -142,6 +153,16 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 		{"Set values spread", 100, "var s = new Set([...Array(N)].map(function (_, i) { return i; })); var k = [...s.values()]; data.n = k.length;"},
 		{"Map keys spread", 140, "var m = new Map([...Array(N)].map(function (_, i) { return [i, 1]; })); var k = [...m.keys()]; data.n = k.length;"},
 		{"typed spread", 20, "var t = new Float64Array(N); var k = [...t]; data.n = k.length;"},
+		// A function that reads arguments makes that object of the items
+		// too (#959 review r1016b MF1: up to 2.15 times the budget).
+		{"call spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } data.n = f(...a);"},
+		{"strict call spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { 'use strict'; return arguments.length; } data.n = f(...a);"},
+		{"call spread summing arguments", 120, "var a = new Array(N).fill(1.5); function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s; } data.n = f(...a);"},
+		{"new with a spread to arguments", 120, "var a = new Array(N).fill(1.5); function F() { this.n = arguments.length; } data.n = new F(...a).n;"},
+		{"call spread of an index-built array to arguments", 120, "var a = new Array(N); for (var i = 0; i < a.length; i++) a[i] = i * 1.5; function f() { return arguments.length; } data.n = f(...a);"},
+		{"call spread through call to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } data.n = f.call(null, ...a);"},
+		{"bound call spread to arguments", 120, "var a = new Array(N).fill(1.5); function f() { return arguments.length; } var g = f.bind(null); data.n = g(...a);"},
+		{"Set call spread to arguments", 140, "var s = new Set([...Array(N)].map(function (_, i) { return i; })); function f() { return arguments.length; } data.n = f(...s);"},
 	} {
 		for _, f := range []float64{0.5, 0.75, 1.0} {
 			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
@@ -164,7 +185,9 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 
 // A spread whose setup's rebase took the ceiling an eighth past the
 // budget still asks its peak of the budget (#959: a spread of 4.3
-// million items filled, at 256 MiB, peaked at 1.31 times it).
+// million items filled, at 256 MiB, peaked at 1.31 times it). The
+// parse before #959 failed it, loud, asking 640 bytes an item: this is
+// a regression guard for the new count, not a red test of #959's.
 func TestParseAllocIterPeakPastFloor(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -208,6 +231,9 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"call spread", "var a = new Array(N).fill(1); data.r = Math.max(...a);"},
 		{"call spread to rest", "var a = new Array(N).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
 		{"call spread to arguments", "var a = new Array(N).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
+		{"call spread to a parameter", "var a = new Array(N).fill(1); function f(x) { return x; } data.r = f(...a);"},
+		{"call spread to an arrow", "var a = new Array(N).fill(1); var f = (x) => x; data.r = f(...a);"},
+		{"call spread through call", "var a = new Array(N).fill(1); function f(x) { return x; } data.r = f.call(null, ...a);"},
 		{"for-of a Set", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var n = 0; for (var x of s) n += x; data.r = n > 0;"},
 		{"Set spread", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var k = [...s]; data.r = k.length;"},
 		{"Set destructured", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var [x, ...k] = s; data.r = k.length;"},
