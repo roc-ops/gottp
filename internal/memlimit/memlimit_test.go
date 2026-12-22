@@ -874,8 +874,8 @@ func TestMeterRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	room := m.Room()
-	if want := m.ceiling() - m.used.Load(); room != want {
-		t.Fatalf("Room = %d, want the ceiling less the count, %d", room, want)
+	if want := min(m.ceiling(), budget) - m.used.Load(); room != want {
+		t.Fatalf("Room = %d, want the budget less the count, %d", room, want)
 	}
 	if m.Garbage(Small, Small) {
 		t.Fatal("a 64 KiB of garbage collected")
@@ -889,6 +889,23 @@ func TestMeterRoom(t *testing.T) {
 	}
 	if (*Meter)(nil).Room() != 0 || Start(0, 0, nil).Room() != 0 {
 		t.Error("Room without a ParseAlloc budget is not 0")
+	}
+}
+
+// Room stops at the budget, though a rebase's floor takes the ceiling
+// an eighth past it: a spread of 4.3 million items at 256 MiB, asked
+// against the ceiling, peaked at 1.31 times the budget (#959).
+func TestMeterRoomStopsAtBudget(t *testing.T) {
+	const budget = 64 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	m.used.Store(budget / 2)
+	m.floor.Store(budget)
+	if m.ceiling() <= budget {
+		t.Fatalf("ceiling %d with a floor at the budget, want past it", m.ceiling())
+	}
+	if got, want := m.Room(), int64(budget/2)-max(m.junk.Load(), 0); got != want {
+		t.Errorf("Room = %d past a floor at the budget, want %d, what is left of the budget", got, want)
 	}
 }
 
@@ -934,4 +951,57 @@ func TestMeterGarbageBacksOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.KeepAlive(held)
+}
+
+// What a step holds past its count (Reserve) takes the garbage's room:
+// garbage that a count alone leaves room for collects beside it, and not
+// once it is let go (#959).
+func TestMeterReserve(t *testing.T) {
+	const budget = 64 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	if err := m.Check(budget/4, what("a quarter")); err != nil {
+		t.Fatal(err)
+	}
+	m.Reserve(budget / 2)
+	if !m.Garbage(budget/4, Small) {
+		t.Error("a quarter of garbage beside a quarter counted and a half reserved did not collect")
+	}
+	m.Reserve(0)
+	if m.Garbage(Small, Small) {
+		t.Error("64 KiB of garbage collected once the reserve was let go")
+	}
+	(*Meter)(nil).Reserve(1)
+}
+
+// Garbage's collections take the count down no further than a 16th of
+// the budget past the live heap they find: what a check counted past
+// what its value holds yet is room the value may still take, and a
+// count set to the live heap let flat of 500,000 items into a plain
+// object, kept 8 times, go to 72 MiB on 64 (#959). A rebase, at the
+// ceiling, still starts the count from it.
+func TestMeterGarbageLowersCountToMargin(t *testing.T) {
+	const budget = 64 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	// Counted, but nothing holds it: the live heap is far below.
+	if err := m.Check(budget*7/8, what("counted")); err != nil {
+		t.Fatal(err)
+	}
+	// Junk is kept as how far the heap is past the count, so a budget
+	// of garbage takes it to the ceiling.
+	if !m.Garbage(budget, Small) {
+		t.Fatal("a budget of garbage beside seven eighths counted did not collect")
+	}
+	_, live := heap()
+	got := m.used.Load()
+	if lo := int64(live) + budget/16 - budget/64; got < lo {
+		t.Errorf("Garbage's collection set the count to %d, want at least %d (a 16th past the live heap %d)", got, lo, live)
+	}
+	if hi := int64(live) + budget/16 + budget/64; got > hi {
+		t.Errorf("Garbage's collection left the count at %d, want at most %d (a 16th past the live heap %d)", got, hi, live)
+	}
 }

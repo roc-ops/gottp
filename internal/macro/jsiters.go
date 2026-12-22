@@ -32,6 +32,7 @@ type jsIters struct {
 	made                 func(n float64, what string) // Meter.Made, past the prelude's count
 	peak                 func(n float64, what string) // Meter.Peak
 	room                 func() float64               // Meter.Room
+	reserve              func(n float64)              // Meter.Reserve
 	// charged is a WeakMap of the arrays whose items made counted (the
 	// script's own, uncounted: a push loop's), to the length counted.
 	charged        goja.Value
@@ -43,16 +44,16 @@ type jsIters struct {
 
 // newJSIters makes the prelude's iterator wrappers: its arguments are
 // (check, fits, units, get, set, small, grown, result, charged); budget,
-// made, peak and room are the Meter's.
+// made, peak, room and reserve are the Meter's.
 func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
-	made, peak func(float64, string), room func() float64) goja.Value {
+	made, peak func(float64, string), room func() float64, reserve func(float64)) goja.Value {
 	fn := func(i int) goja.Callable { return fnArg(vm, call, i) }
 	s := &jsIters{
 		vm: vm, check: fn(0), fits: fn(1), units: call.Argument(2),
 		unitGet: fn(3), unitSet: fn(4),
 		small: call.Argument(5).ToFloat(), grown: call.Argument(6).ToFloat(), result: call.Argument(7).ToFloat(),
 		charged: call.Argument(8),
-		budget:  budget, made: made, peak: peak, room: room,
+		budget:  budget, made: made, peak: peak, room: room, reserve: reserve,
 	}
 	o := vm.NewObject()
 	_ = o.Set("stepper", func(c goja.FunctionCall) goja.Value {
@@ -76,7 +77,7 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 		return vm.ToValue(c.Argument(1).ToFloat())
 	})
 	_ = o.Set("tag", func(c goja.FunctionCall) goja.Value {
-		return s.tag(fnArg(vm, c, 0), c.Argument(1).ToFloat(), c.Argument(2).ToBoolean())
+		return s.tag(fnArg(vm, c, 0), fnArg(vm, c, 1), c.Argument(2).ToFloat(), c.Argument(3).ToBoolean(), c.Argument(4).ToBoolean(), c.Argument(5))
 	})
 	return o
 }
@@ -110,6 +111,9 @@ func must(v goja.Value, err error) goja.Value {
 // it (stepBy); what is the built-in that made it.
 type iterState struct {
 	u, left, each, extra float64
+	peak, call           float64 // what a spread and a call's spread of it would hold at once (ask)
+	hold, holdCall       float64 // what of each is held past what is counted (ask)
+	res                  float64 // what of it the Meter holds for this step (Reserve), till its last item
 	wait                 int
 	what                 goja.Value
 }
@@ -144,7 +148,7 @@ func (s *jsIters) stateOf(o *goja.Object) *iterState {
 // a typed array's iterator, the most made) as a number, which costs a
 // loop over small Maps less than a Go value the script holds.
 func (s *jsIters) keep(o *goja.Object, st *iterState) {
-	if st.left == 0 && st.extra == 0 {
+	if st.left == 0 && st.extra == 0 && st.wait == 0 && st.res == 0 {
 		must(s.unitSet(s.units, o, s.vm.ToValue(st.u)))
 		return
 	}
@@ -190,12 +194,16 @@ func (s *jsIters) stepper(next goja.Callable, what goja.Value, lost float64) goj
 			st = &iterState{extra: lost}
 			s.lastSt = st // stateOf made o the last
 		}
+		if st.wait == stepPattern {
+			s.stepped(st)
+		}
 		n := math.Abs(st.u)
 		if st.left > 0 {
 			st.left--
 			n += st.each
-			if st.wait == stepPattern {
-				s.stepped(st)
+			if st.left == 0 && st.res > 0 {
+				st.res = 0
+				s.reserve(0)
 			}
 		} else {
 			n += st.extra
@@ -230,7 +238,7 @@ func (s *jsIters) own(self goja.Callable) goja.Value {
 			}
 			if st != nil && st.u < 0 {
 				st.u = math.Max(-st.u-s.result, 0)
-				if st.left == 0 && st.extra == 0 {
+				if st.left == 0 && st.extra == 0 && st.wait == 0 {
 					s.keep(o, st) // a number in the WeakMap, not st
 				}
 			}
@@ -292,25 +300,58 @@ func (s *jsIters) arrayIter(orig goja.Callable, what goja.Value, kept float64, r
 // left to the eighth past it a rebase allows.
 func (s *jsIters) sized(l, kept float64, what goja.Value) *iterState {
 	st := &iterState{left: l}
-	n := l * kept
-	if n < s.small {
+	if l*kept < s.small {
 		return st
 	}
 	st.each = kept
-	peak := l * (kept + peakSlack)
-	if most := max(peak, l*callPeak); n <= s.budget && (most < s.budget/32 || most <= s.room()) {
-		return st
+	s.ask(st, l, kept, peakSlack, what)
+	return st
+}
+
+// ask asks, for st, an iterator over l items that a spread would keep
+// kept bytes of each (and hold slack more of at its peak), that the
+// peak its step holds fit, once the step is known (stepBy; sized). A
+// Map's, a Set's or a typed array's iterator (tag) asks it too: a
+// spread of a Set of 500,000 numbers at 64 MiB peaked at 1.74 times
+// the budget.
+func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
+	st.peak, st.call = l*(kept+slack), l*callPeak
+	st.hold, st.holdCall = l*slack, st.call
+	if most := max(st.peak, st.call); l*kept <= s.budget && (most < s.budget/32 || most <= s.room()) {
+		return
 	}
 	st.what = what
 	switch by := s.stepBy(what); by {
-	case stepKeeps:
-		s.peak(peak, what.String())
-	case stepCall:
-		s.peak(l*callPeak, what.String())
+	case stepKeeps, stepCall:
+		s.asked(st, by)
 	case stepLater, stepPattern:
 		st.wait = by
 	}
-	return st
+}
+
+// asked asks the peak of st's step by. Once it fits, the Meter holds
+// what the step holds past its count (Reserve) till its last item:
+// what its garbage may take is what is left beside that (#959: a
+// spread of 4.3 million items at 256 MiB, asked and fitting, made 535
+// bytes of garbage an item through its steps, and the garbage's
+// collections, spaced as for a heap whose live part stays put, let the
+// heap reach 1.31 times the budget at its array's last growth).
+func (s *jsIters) asked(st *iterState, by int) {
+	switch by {
+	case stepKeeps:
+		s.peak(st.peak, st.what.String())
+		st.res = st.hold
+	case stepCall:
+		s.peak(st.call, st.what.String())
+		st.res = st.holdCall
+	default:
+		return
+	}
+	if st.left > 0 && st.res > 0 {
+		s.reserve(st.res)
+	} else {
+		st.res = 0
+	}
 }
 
 // peakSlack is what a spread holds an item past what it keeps, at its
@@ -322,6 +363,14 @@ func (s *jsIters) sized(l, kept float64, what goja.Value) *iterState {
 // spread needs, and lets one whose last growth came at its end go 36/32
 // past what it asked, an eighth).
 const peakSlack = 20
+
+// tagSlack is peakSlack for a Map's or a Set's items: their values are
+// made already (a typed array's are made at each step: peakSlack), and
+// a spread keeps only its slots, so 1.35 times what it keeps (19 bytes
+// an item of a Set of numbers) must pass (#959: 16+20 asked 1.9 times
+// it), and the Map or the Set itself, 40 bytes an item or more, keeps
+// what it holds past that within an eighth of the budget.
+const tagSlack = 8
 
 // callPeak is what a call's spread holds an item past its array, at
 // most: goja pushes each on its stack, a slot of 16 bytes that grows by
@@ -441,9 +490,11 @@ func (s *jsIters) stepped(st *iterState) {
 		return
 	}
 	st.wait = 0
-	if by == stepKeeps {
-		s.peak(st.left*(st.each+peakSlack), st.what.String())
+	if st.each > 0 { // an array's: what is left of it
+		st.peak, st.call = st.left*(st.each+peakSlack), st.left*callPeak
+		st.hold, st.holdCall = st.left*peakSlack, st.call
 	}
+	s.asked(st, by)
 }
 
 // jsSourceMin is the least length of an array whose items source
@@ -602,11 +653,27 @@ func (s *jsIters) items(it goja.Value, l, kept float64, what goja.Value) goja.Va
 	return it
 }
 
-// tag is a Map's, a Set's or a typed array's iterator: unit an item.
-func (s *jsIters) tag(orig goja.Callable, unit float64, results bool) goja.Value {
+// tag is a Map's, a Set's or a typed array's iterator: unit an item,
+// and a step that keeps them asks its peak (ask) over the size the
+// prelude's size gives of its this. held is a Map's or a Set's: the
+// values its items are, it holds already (tagSlack).
+func (s *jsIters) tag(orig, size goja.Callable, unit float64, results, held bool, what goja.Value) goja.Value {
+	slack := float64(peakSlack)
+	if held {
+		slack = tagSlack
+	}
 	return s.vm.ToValue(func(c goja.FunctionCall) goja.Value {
 		it := must(orig(c.This))
-		s.tagged(it, &iterState{u: unit}, results)
+		st := &iterState{u: unit}
+		kept := unit
+		if results {
+			kept -= s.result
+		}
+		if l := must(size(goja.Undefined(), c.This)).ToFloat(); l*kept >= s.small {
+			st.left = l // its items, for the release of what it reserves
+			s.ask(st, l, kept, slack, what)
+		}
+		s.tagged(it, st, results)
 		return it
 	})
 }

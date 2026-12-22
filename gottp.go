@@ -352,13 +352,16 @@ type MacroLimits struct {
 	// (measured, #959: 20 bytes, 36 a key, 660 an entry), so a loop goes
 	// on and a spread fails once it is more than is left. A spread, a
 	// rest element or Array.from (which the script's instruction tells
-	// from a loop) first asks that its array's peak as it grows fit
-	// beside the live heap. An array's items no check counted (a push
+	// from a loop), of an array, a Map, a Set or a typed array, first
+	// asks that its array's peak as it grows fit beside the live heap
+	// within the budget, and its steps' garbage is collected within what
+	// is left beside that peak while it runs. An array's items no check counted (a push
 	// loop's) are counted when it is first iterated. What the heap
 	// allocates between checks past what they count (a push loop,
 	// goja's slice, concat and fill) is measured as garbage, which
 	// collects near the budget; the count is never raised to the live
-	// heap, which other parses and the host share. A few charges are more
+	// heap it finds, which other parses and the host share, and lowered
+	// no further than a 16th of the budget past it. A few charges are more
 	// than the value: an array's concat, slice and flat count about 8
 	// times what they keep, toReversed and with about 4 times (a missing
 	// item takes 65 bytes in their result; a nested array flat steps

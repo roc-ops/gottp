@@ -182,6 +182,7 @@ type Meter struct {
 	junkAll  atomic.Int64  // all the garbage Junk has been given
 	junkSet  atomic.Int64  // junkAll at Junk's last collection
 	junkGap  atomic.Int64  // what Garbage measures before it collects again (0: a 32nd of the budget)
+	reserved atomic.Int64  // what a step Peak let through holds past the count (Reserve)
 	junkLive atomic.Int64  // the live heap Garbage's last collection found
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
@@ -614,7 +615,7 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	// collection took has passed. Past the ceiling it waits junkWait
 	// at most (#952 reviews r952u M1, r952v M1).
 	held := m.junkNo.Load()
-	t, ceil := m.used.Load()+m.junk.Add(n), m.ceiling()
+	t, ceil := m.used.Load()+m.junk.Add(n)+m.reserved.Load(), m.ceiling()
 	// The ceiling here is a 32nd lower than the meter's (junkReserve).
 	ceil -= m.alloc / junkReserve
 	all := m.junkAll.Add(n)
@@ -671,7 +672,17 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	// were: the checks it measures between count values the script may
 	// keep, and a floor at the live heap it found let the ceiling rise
 	// to an eighth past that (flat of 500,000 items kept 8 times went to
-	// 72 MiB on 64; #959).
+	// 72 MiB on 64; #959). It takes the count down no further than a
+	// 16th past the live heap: what a check counted past what its value
+	// holds yet is room the value may still take (a plain object's
+	// properties take more just after its table grows), and a count at
+	// the live heap let that flat's next round take it, to 1.11 to 1.13
+	// times the budget; left as it was, the count's over-counts (128
+	// bytes an item for slice) failed valid parses (#959).
+	to := live
+	if !churn {
+		to += m.alloc / 16
+	}
 	if live <= m.alloc && !held {
 		if churn {
 			last := m.live.Swap(live)
@@ -679,10 +690,10 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 		}
 		for {
 			old := m.used.Load()
-			if old <= live {
+			if old <= to {
 				break
 			}
-			if m.used.CompareAndSwap(old, live) {
+			if m.used.CompareAndSwap(old, to) {
 				if churn {
 					m.floor.Store(live)
 				}
@@ -799,16 +810,20 @@ func (m *Meter) Budget() int64 {
 }
 
 // Room is how much the parse may still make before its heap would
-// reach the ceiling (0 for nil, or for no ParseAlloc budget): what is
-// left below it of the count and the garbage measured since the last
-// collection (Garbage, Junk). Other work's heap is never in it: while
+// reach the budget (0 for nil, or for no ParseAlloc budget): what is
+// left below it, or below the ceiling when that is lower, of the count
+// and the garbage measured since the last collection (Garbage, Junk).
+// The eighth past the budget a rebase's floor gives the ceiling is for
+// the count's lag, not for a peak asked ahead: a spread asked against
+// it, whose growth may go its own eighth past what it asked, peaked at
+// 1.31 times a 256 MiB budget (#959). Other work's heap is never in it: while
 // other work holds the heap, the garbage is only what was measured
 // since the hold began.
 func (m *Meter) Room() int64 {
 	if m == nil || m.alloc <= 0 {
 		return 0
 	}
-	return max(m.ceiling()-m.used.Load()-max(m.junk.Load(), 0), 0)
+	return max(min(m.ceiling(), m.alloc)-m.used.Load()-max(m.junk.Load(), 0), 0)
 }
 
 // Peak is Fits for a value whose making holds n bytes at once beside
@@ -833,6 +848,20 @@ func (m *Meter) Peak(n int64, what func() string) error {
 		}
 	}
 	return nil
+}
+
+// Reserve holds n bytes beside the count for the garbage measures (Junk,
+// Garbage), in place of what it held before (0 lets it go): what a step
+// Peak let through holds past what it counts, the old copy of an array
+// a spread grows, till the step ends. Its garbage is collected within
+// what is left beside it: spaced as for a heap whose live part stays
+// put, the collections let a spread of 4.3 million items, fitting at
+// 256 MiB, reach 1.31 times the budget at its array's last growth
+// (#959). It fails nothing and counts nothing.
+func (m *Meter) Reserve(n int64) {
+	if m != nil {
+		m.reserved.Store(max(n, 0))
+	}
 }
 
 // Counted is what Check has counted since the last rebase (0 for nil).

@@ -482,12 +482,15 @@ iteration (a ``for...of`` loop, a spread, ``Array.from``, ``new Map(pairs)``,
 ``new Set(a)``, ``Object.fromEntries(pairs)``) counts each item as it steps to
 it, at what a spread keeps of it (about 20 bytes), so a loop over a long array
 goes on and a spread fails once its items are more than the budget has left.
-A spread, a rest element or ``Array.from`` first asks that what it holds at
-once as its array grows fit beside the live heap, so it fails rather than pass
-the budget by more than an eighth; an array's items no check counted (a
+A spread, a rest element or ``Array.from`` (of an array, a ``Map``, a ``Set``
+or a typed array) first asks that what it holds at once as its array grows
+fit beside the live heap within the budget, so it fails rather than pass
+the budget by more than an eighth, and the garbage its steps make while it runs
+is collected within what is left beside what it holds; an array's items no check counted (a
 ``push`` loop's) are counted when it is first iterated; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
-each collection finds the live heap no bigger. Other parses' memory and the
+each collection finds the live heap no bigger, and takes the count no lower
+than a 16th of the budget past the live heap. Other parses' memory and the
 host's never count against a parse
 (`#959 <https://github.com/roc-ops/gottp/issues/959>`_). The User Guide's
 Sandbox section lists what is counted and how, and what still passes it.

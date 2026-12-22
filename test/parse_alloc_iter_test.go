@@ -138,6 +138,10 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 		{"string spread", 56, "var s = 'ab'.repeat(N / 2); var k = [...s]; data.n = k.length;"},
 		{"rest element", 40, "var a = [...Array(N)].fill(1); var [x, ...k] = a; data.n = k.length;"},
 		{"call spread", 40, "var a = [...Array(N)].fill(1); function f() { return arguments.length; } data.n = f(...a);"},
+		{"Set spread", 100, "var s = new Set([...Array(N)].map(function (_, i) { return i; })); var k = [...s]; data.n = k.length;"},
+		{"Set values spread", 100, "var s = new Set([...Array(N)].map(function (_, i) { return i; })); var k = [...s.values()]; data.n = k.length;"},
+		{"Map keys spread", 140, "var m = new Map([...Array(N)].map(function (_, i) { return [i, 1]; })); var k = [...m.keys()]; data.n = k.length;"},
+		{"typed spread", 20, "var t = new Float64Array(N); var k = [...t]; data.n = k.length;"},
 	} {
 		for _, f := range []float64{0.5, 0.75, 1.0} {
 			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
@@ -155,6 +159,28 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A spread whose setup's rebase took the ceiling an eighth past the
+// budget still asks its peak of the budget (#959: a spread of 4.3
+// million items filled, at 256 MiB, peaked at 1.31 times it).
+func TestParseAllocIterPeakPastFloor(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 256 << 20
+	body := "var a = [...Array(4297539)].fill(1); var k = [...a]; data.n = k.length;"
+	peak, err := parsePeak(t, jsMacro(body), iterOpts(budget))
+	runtime.GC()
+	if err != nil {
+		if !strings.Contains(err.Error(), "ParseAlloc") {
+			t.Errorf("err %v, want ParseAlloc", err)
+		}
+		return
+	}
+	if most := int64(budget + budget/8); peak > most {
+		t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
 	}
 }
 
@@ -182,6 +208,12 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"call spread", "var a = new Array(N).fill(1); data.r = Math.max(...a);"},
 		{"call spread to rest", "var a = new Array(N).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
 		{"call spread to arguments", "var a = new Array(N).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
+		{"for-of a Set", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var n = 0; for (var x of s) n += x; data.r = n > 0;"},
+		{"Set spread", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var k = [...s]; data.r = k.length;"},
+		{"Set destructured", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var [x, ...k] = s; data.r = k.length;"},
+		{"Map keys spread", "var m = new Map(new Array(N/4|0).fill(0).map(function (_, i) { return [i, 1]; })); var k = [...m.keys()]; data.r = k.length;"},
+		{"typed spread", "var t = new Float64Array(N); var k = [...t]; data.r = k.length;"},
+		{"for-of typed", "var t = new Float64Array(N); var n = 0; for (var x of t) n += x; data.r = n === 0;"},
 		{"pushed then spread", "var all = []; for (var i = 0; i < N; i++) all.push(i * 1.5); var k = [...all]; data.r = k.length;"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

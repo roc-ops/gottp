@@ -1395,8 +1395,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	(function () {
 		function tag(key, name, unit, results) {
 			var orig = TA[key];
-			if (typeof orig === "function") define(TA, key, named(name, nat.tag(orig, unit, results)));
+			if (typeof orig === "function") define(TA, key, named(name, nat.tag(orig, taSize, unit, results, false, "TypedArray.prototype." + name)));
 		}
+		function taSize(o) { return apply(taLength, o, []); }
 		tag(symIterator, "values", elem, false);
 		tag("values", "values", elem + result, true);
 		tag("keys", "keys", elem + result, true);
@@ -1423,12 +1424,13 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// review r952e M1). An iterator's unit is set when it is made.
 	(function () {
 		[Map.prototype, Set.prototype].forEach(function (P) {
-			var isMap = P === Map.prototype, owner = isMap ? "Map.prototype." : "Set.prototype.";
+			var isMap = P === Map.prototype, owner = isMap ? "Map.prototype." : "Set.prototype.", sizeGet = ownDesc(P, "size").get;
+			function size(o) { return apply(sizeGet, o, []); }
 			stepper(getProto(apply(P.entries, isMap ? new MapC() : new SetC(), [])), owner + "@@iterator");
 			function tag(key, name, unit, results) {
 				var orig = P[key];
 				if (typeof orig !== "function") return;
-				define(P, key, named(name, nat.tag(orig, unit, results)));
+				define(P, key, named(name, nat.tag(orig, size, unit, results, true, owner + name)));
 			}
 			var pairs = isMap ? spread : elem;
 			// [Symbol.iterator] is entries (a Map's) or values (a Set's).
@@ -2038,7 +2040,8 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(quotedLen(call.Argument(0))) }),
 		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return newJSIters(vm, call, float64(budget),
-				checker(m.Made, 0), checker(m.Peak, measures), func() float64 { return float64(m.Room()) })
+				checker(m.Made, 0), checker(m.Peak, measures), func() float64 { return float64(m.Room()) },
+				func(n float64) { m.Reserve(int64(n)) })
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return jsParts(vm, call.Argument(0)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsCalm(call.Argument(0), arrProto)) }),
