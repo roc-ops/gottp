@@ -369,7 +369,7 @@ type MacroLimits struct {
 	// allocated since the last collection) fits only if that live heap
 	// leaves room for it, so parses spreading big arrays side by side
 	// can fail each other. Near the budget a script making garbage runs
-	// up to 2.2 times as long as without Sandbox (its collections). A few charges are more
+	// up to 2.3 times as long as without Sandbox (its collections). A few charges are more
 	// than the value: an array's concat, slice and flat count about 8
 	// times what they keep, toReversed and with about 4 times (a missing
 	// item takes 65 bytes in their result; a nested array flat steps
