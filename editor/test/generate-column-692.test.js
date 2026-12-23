@@ -576,3 +576,46 @@ test('#692: "Index Unit" over two "=" runs with no value under "Unit" reads as o
     assert.ok(readsAll(records(r.samples[0].output), [['Gi0/48', 'srv-1', 'half duplex', 'Te1/0/6'], ['eth92', 'Gi0/3', 'not present', 'eth57']]), fail);
     assert.ok(readsAll(records(r.samples[1].output), [['96', '549497944', 'dn'], ['98931', '49143645', 'admin down']]), fail);
 }));
+
+// Two "=" tables under one header, the second of short rows (fuzz case
+// s911-140, #692 round 4). generate-core/66 leaves the short rows
+// unmatched (loud). On /67 they take the "=" reading and join the first
+// table's group, so a line that ends at "Remote AS Number" (its value may
+// hold runs of spaces) sits beside the full line, and the engine reads the
+// first row with it: "Wed Apr 14 08:04:26 2018    198.51.100.153
+// 49338" becomes one value, gate 1 passing. Its "-" twin puts the tables
+// in two groups and reads every row right. A known limit: which line of a
+// group reads a row is the engine's choice (docs/PARSER_LIBRARY.md).
+const TWO_EQ_SHORT = rule => lines(
+    '  Hop      Cost       Type             Remote AS Number            Port             Card Type',
+    `  ${rule('=======')}  ${rule('========')}   ${rule('==============')}   ${rule('========================')}    ${rule('==============')}   ${rule('=========')}`,
+    '  Gi0/35   srv-689    192.0.2.91       Wed Apr 14 08:04:26 2018    198.51.100.153       49338',
+    '  Gi0/43   srv-757    192.0.2.128      Wed Feb 11 08:22:29 2014    198.51.100.91            2',
+    '  up       srv-375    198.51.100.101   Wed Mar 11 12:23:09 2016    192.0.2.188            253',
+    '  eth84    Gi0/30     198.51.100.94    Sun Sep 10 10:35:37 2017    198.51.100.144         713',
+    '  srv-314  down       203.0.113.192    Fri Apr 16 21:47:15 2017    198.51.100.43         1844',
+    '  access   Te1/0/17   198.51.100.29    Sun Apr 24 06:46:01 2010    203.0.113.135          698',
+    '',
+    '  Hop      Cost       Type             Remote AS Number            Port             Card Type',
+    `  ${rule('=======')}  ${rule('========')}   ${rule('==============')}   ${rule('========================')}    ${rule('==============')}   ${rule('=========')}`,
+    '  srv-745  9          414403439',
+    '  eth54    9          558951577        Wed Jun  4 13:06:39 2015',
+);
+const TWO_EQ_SHORT_TRUTH = [
+    ['Gi0/35', 'srv-689', '192.0.2.91', 'Wed Apr 14 08:04:26 2018', '198.51.100.153', '49338'],
+    ['Gi0/43', 'srv-757', '192.0.2.128', 'Wed Feb 11 08:22:29 2014', '198.51.100.91', '2'],
+    ['srv-745', '9', '414403439'],
+    ['eth54', '9', '558951577', 'Wed Jun  4 13:06:39 2015'],
+];
+
+test('#692 limit: two "=" tables, the second of short rows, read every row of the first', { todo: 'the short rows\' line reads a full row in the same group: the engine picks which line reads a row (#692 round 4, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([TWO_EQ_SHORT(s => s)]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_SHORT_TRUTH), fail);
+}));
+
+test('#692 limit twin: the same two tables under "-" rules read every row, gate 1 passing', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([TWO_EQ_SHORT(s => s.replace(/=/g, '-'))]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_SHORT_TRUTH), fail);
+}));
