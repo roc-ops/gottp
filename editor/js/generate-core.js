@@ -1717,8 +1717,11 @@
                     // table's rows run to the end of their block, eqClosed:
                     // a row pushed out of the table, read as a line or
                     // section of its own, keeps the reading of a rule that
-                    // marks none, #692.)
-                    if (rule) rule.eqClosed = i >= lines.length || lines[i].kind === 'blank' || lines[i].kind === 'sep';
+                    // marks none, #692. A separator closes the table, but
+                    // a line of two runs or more is the next table's rule,
+                    // its header read as a row here: that is no close,
+                    // #692 review r1008b.)
+                    if (rule) rule.eqClosed = i >= lines.length || lines[i].kind === 'blank' || (lines[i].kind === 'sep' && lines[i].tokens.length < 2);
                     // (And its rows are all the table's, those after a
                     // sentence among them too: an "=" rule pairs with its
                     // header over all of them or none, so no part of a
@@ -3115,8 +3118,8 @@
      *   under that run, over the space between two of them ("eth96
      *   eth52" under "Last Change Tx Bytes" is two columns; a count
      *   right-aligned under "Rx Pkts" is one value);
-     * - two words one space apart under two runs ("SNo. Label/ID" over
-     *   "==== ========") are two columns only where every row has a value
+     * - two words one space apart under two runs ("Index Unit" over
+     *   "===== ====") are two columns only where every row has a value
      *   under each run, none over the gap between the runs and none one
      *   space after a value under the first ("full duplex" under "Port
      *   List" over "==== ======" is one value);
@@ -3136,27 +3139,20 @@
                 const c = words[k - 1].end, t = runs[of[k]];
                 const wide = toks.some(ts => ts.some((x, m) => m > 0 && overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0 && ts[m - 1].end <= c && x.start > c && x.start - ts[m - 1].end >= 2));
                 if (wide) return false;
-                // (Nor where the rows show a cell under each word: fewer
-                // rows run a value across the space between the words than
-                // start one under the second, and the rows bear out a cut
-                // there, by positions alone: no row has more values under
-                // the run than there are words over it ("Name Peer" over
-                // "596024227 Gi0/15"; "Role Owner" over "100837591" and
-                // "813563102 access"), or the rows' first values under the
-                // first word start at different places, as a cell's of its
-                // own ("Vlan" over "8701" and "   3"). "IKE Peer" over
-                // "Sun Nov 24 18:48:35 2025" stays one column: more values
-                // than words, all starting where the run does. #692 review
-                // r1015a, as on generate-core/66.)
+                // (Nor where fewer rows run a value across the space
+                // between the words than start one under the second: the
+                // header's own cut may be right, so the "=" rule keeps it,
+                // as generate-core/66 does ("Role Owner" over "813563102
+                // access", "Name Peer" over "596024227 Gi0/15", "Vlan" over
+                // "8701"). "Slot Port" over "Gi0/ up 3 days" and "IKE Peer"
+                // over "Sun Nov 24 18:48:35 2025" share their positions, so
+                // the dates under "IKE Peer" are cut too, silent as on /66: positions
+                // can't tell one column of several words from two columns,
+                // #973. #692 reviews r1015a and r1008b.)
                 const w = words[k], p = words[k - 1];
                 const crossed = toks.filter(ts => ts.some(x => x.start < w.start && x.end > p.end)).length;
                 const under = toks.filter(ts => ts.some(x => x.start >= w.start && x.start < w.end)).length;
-                if (crossed < under) {
-                    const nw = of.filter(j => j === of[k]).length;
-                    const few = toks.every(ts => ts.filter(x => overlap(x, t) > 0).length <= nw);
-                    const starts = new Set(toks.map(ts => ts.find(x => overlap(x, t) > 0)).filter(x => x && x.end <= c).map(x => x.start));
-                    if (few || starts.size > 1) return false;
-                }
+                if (crossed < under) return false;
             } else if (gap === 1) {
                 const a = runs[of[k - 1]], b = runs[of[k]];
                 const hole = { start: a.end, end: b.start };

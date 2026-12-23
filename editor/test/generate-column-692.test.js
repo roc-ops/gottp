@@ -117,19 +117,35 @@ test('#692: a rule of "=" runs and "-" runs mixed is still no column rule: "Time
 // generate-core/65 reading (review r1008a). A rule with a run short
 // ("Role" under none) once gave "Role" to the nearest run and merged two
 // columns ("4564     633" in one field); a run under two cells merged them.
-test('#692: right-aligned counts under "Rx Pkts" leave its "=" run one column: "IKE Peer" keeps its dates whole', withEngine(async (t, bridge) => {
-    const { r, fail } = await check(bridge, named([lines(
+// Two header words one space apart over one "=" run, rows with more
+// values under the run than words, all starting where the run does: one
+// column with values of several words ("IKE Peer" over "Sun Nov 24
+// 18:48:35 2025") or two narrow columns, the second's values of several
+// words ("Slot Port" over "Gi0/ up 3 days"). Positions can't tell them
+// apart (#973), so the "=" rule keeps the header's cut: the dates table
+// reads "Sun" and "Nov 24 18:48:35 2025" apart, gate 1 passing, byte for
+// byte as on generate-core/66 (silent there too; #692 review r1008b).
+const IKE_DATES = [
         'Owner  IKE Peer                  Role      Card Type                 Rx Pkts',
         '=====  ========================  =======   ========================  =======',
         '54981  Sun Nov 24 18:48:35 2025  eth32     Mon Aug 20 21:23:26 2014    31456',
         '    7  Sat Oct 24 12:19:31 2014  Gi0/1     Wed Mar 26 02:20:27 2024        8',
         '   96  Wed Dec 26 04:49:15 2026  standby   Tue Jun 13 12:33:17 2023   632729',
-    )]));
+];
+test('#692 limit: right-aligned counts under "Rx Pkts" leave its "=" run one column: "IKE Peer" keeps its dates whole', { todo: '"IKE Peer" over dates shares its positions with "Slot Port" over "Gi0/ up 3 days" (#973, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...IKE_DATES)]));
     assert.equal(r.gate1.passed, true, fail);
     const recs = records(r.samples[0].output);
     assert.equal(recs.length, 3, fail);
     assert.ok(recs.some(x => Object.values(x).includes('Sun Nov 24 18:48:35 2025') && Object.values(x).includes(31456)), fail);
 }));
+test('#692 limit twin: "IKE Peer" over dates under an "=" rule reads "Sun" and "Nov 24 18:48:35 2025" apart, gate 1 passing (silent, as on generate-core/66)', withEngine(async (t, bridge) => {
+    // Pins today's reading, so a change to it shows here.
+    const { r, fail } = await check(bridge, named([lines(...IKE_DATES)]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('Sun') && Object.values(x).includes('Nov 24 18:48:35 2025')), fail);
+}));
+
 
 test('#692: an "=" rule with a header cell under no run marks no columns: Mode and Role stay two fields', withEngine(async (t, bridge) => {
     const { r, fail } = await check(bridge, named([lines(
@@ -406,4 +422,157 @@ test('#692: rows after a sentence among the rows take no "=" reading the rows be
     if (!r.gate1.passed) return;
     const recs = records(r.samples[0].output);
     for (const v of ['half duplex', 'full duplex', 'err disabled']) assert.ok(recs.some(x => Object.values(x).includes(v)), `${v}: ${fail}`);
+}));
+
+// ---- Review r1008b (#692 round 4). ----
+
+/** readsAll is true when every truth row's values are all in one record. */
+function readsAll(recs, truth) {
+    return truth.every(row => recs.some(x => {
+        const vs = Object.values(x).map(v => String(v));
+        return row.every(v => vs.includes(String(v)));
+    }));
+}
+
+// Two narrow columns one space apart under one "=" run, the second's
+// values of several words ("Slot Port" over "Gi0/ up 3 days"): never one
+// merged value, gate 1 passing (#692 review r1008b M1). Generate-core/66
+// reads each row right.
+const SLOT_PORT = [
+    'Next Hop           Slot Port         Peer',
+    '=================  ================  ==============',
+    '198.51.100.254/22  Gi0/ up 3 days    198.51.100.136',
+    '192.0.2.198/25     Te1/ half duplex  192.0.2.235',
+    '192.0.2.195/27     eth1 not present  198.51.100.134',
+    '203.0.113.70/13    eth2 no link      198.51.100.27',
+];
+test('#692: "Slot Port" over one "=" run reads "Gi0/" and "up 3 days" apart (or loud), not "Gi0/ up 3 days"', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...SLOT_PORT)]));
+    if (!r.gate1.passed) return;
+    const recs = records(r.samples[0].output);
+    assert.ok(readsAll(recs, [['198.51.100.254/22', 'Gi0/', 'up 3 days', '198.51.100.136'], ['192.0.2.195/27', 'eth1', 'not present', '198.51.100.134']]), fail);
+}));
+const TYPE_NAME = [
+    '=== Neighbor Summary ===',
+    'Proto     Type Name',
+    '========  =================',
+    'srv-981   Gi0/ not present',
+    'Te1/0/5   srv- not present',
+    'srv-347   Gi0/ up 3 days',
+];
+test('#692: "Type Name" over one "=" run under a title reads "Gi0/" and "not present" apart (or loud), not one value', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...TYPE_NAME)]));
+    if (!r.gate1.passed) return;
+    const recs = records(r.samples[0].output);
+    assert.ok(readsAll(recs, [['srv-981', 'Gi0/', 'not present'], ['srv-347', 'Gi0/', 'up 3 days']]), fail);
+}));
+
+// Two "=" tables back to back, no blank line between: the second's rule
+// doesn't close the first table (a separator of two runs or more is a
+// rule), so the first keeps the reading it has on generate-core/66 and
+// both read right (#692 review r1008b M2, fuzz s909-1186, s914-410,
+// s914-450).
+const BACK_TO_BACK = {
+    s909_1186: {
+        text: [
+            ' Mode            Name      Prefix',
+            ' ==============  ======    =======',
+            ' 203.0.113.139   8         srv-897',
+            ' 198.51.100.194  5094      down',
+            ' 192.0.2.253     59        srv-782',
+            ' 203.0.113.195   196766    srv-733',
+            ' 198.51.100.184  1         eth80',
+            ' IKE Peer  Name              Name6             Last Change   Area',
+            ' ========  ==============    ==============    ===========   ========',
+            ' eth23     203.0.113.54      192.0.2.173       Te1/0/16      31d8h',
+            ' Te1/0/15  198.51.100.234    198.51.100.126    eth1          31d14h',
+            ' eth81     203.0.113.211     192.0.2.129       Te1/0/8       50d9h',
+            ' eth39     203.0.113.164     203.0.113.36      eth82         8w0d',
+            ' eth21     192.0.2.78        192.0.2.22        standby       21:43:08',
+        ],
+        truth: [['203.0.113.139', '8', 'srv-897'], ['198.51.100.184', '1', 'eth80'], ['eth23', '203.0.113.54', '192.0.2.173', 'Te1/0/16', '31d8h'], ['eth21', '192.0.2.78', '192.0.2.22', 'standby', '21:43:08']],
+    },
+    s914_410: {
+        text: [
+            '   Index  Proto  Port',
+            '  ======  =====  =============',
+            '  813391  21954  203.0.113.93',
+            '  825746  9119   192.0.2.156',
+            '       9  34     203.0.113.27',
+            '     154  9084   198.51.100.88',
+            '  Cost                Neighbor ID  Speed     State              IKE Peer  State2',
+            '  ================    ===========  ======    ================   ========  ======',
+            '  203.0.113.88/24     6w1d         339       192.0.2.124/30     7w3d      778590',
+            '  192.0.2.23/9        1w5d         73        203.0.113.160/15   6w4d      23178',
+            '  203.0.113.23/15     80d19h       511       192.0.2.135/14     98d22h    2',
+            '  198.51.100.51/23    4:21:05      761696    198.51.100.16/22   3:41:24   701',
+            '  192.0.2.159/27      16:28:13     967       198.51.100.75/25   20:06:30  373348',
+        ],
+        truth: [['813391', '21954', '203.0.113.93'], ['9', '34', '203.0.113.27'], ['203.0.113.88/24', '6w1d', '339', '192.0.2.124/30', '7w3d', '778590'], ['192.0.2.159/27', '16:28:13', '967', '198.51.100.75/25', '20:06:30', '373348']],
+    },
+    s914_450: {
+        text: [
+            'Last Change     State   Owner',
+            '==============  ===== =======',
+            '198.51.100.56   826   srv-689',
+            '198.51.100.129  75167 Te1/0/3',
+            '203.0.113.218   5        eth6',
+            '192.0.2.108     6540    eth16',
+            'State      Slot5 Index     Slot',
+            '========   ===== =======   ================',
+            'srv-955    Gi0/6 Gi0/48    192.0.2.176/20',
+            'Te1/0/23   eth96 Gi0/40    203.0.113.101/26',
+            'Te1/0/19   Te1/0 Te1/0/2   192.0.2.148/21',
+        ],
+        truth: [['198.51.100.56', '826', 'srv-689'], ['203.0.113.218', '5', 'eth6'], ['srv-955', 'Gi0/6', 'Gi0/48', '192.0.2.176/20'], ['Te1/0/19', 'Te1/0', 'Te1/0/2', '192.0.2.148/21']],
+    },
+};
+for (const [name, c] of Object.entries(BACK_TO_BACK)) {
+    test(`#692: two "=" tables back to back with no blank line both read right, as on generate-core/66 (${name})`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([lines(...c.text)]));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(records(r.samples[0].output), c.truth), fail);
+    }));
+}
+
+// eqClosed: an "=" table whose rows stop at a line of their own (a
+// "*** output truncated ***" marker among them) marks no columns, so the
+// rows after the marker aren't lost behind a passing gate 1 (#692 review
+// r1008b, mutation s912-384).
+test('#692: an "=" table broken by a marker line reads every row (or loud), never a row lost', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        ' Prefix     Area             Mode               Peer',
+        ' =======    ===============  =================  ======',
+        ' srv-700    Aug  3 07:57:41  198.51.100.219/30  Gi0/14',
+        '*** output truncated ***',
+        ' eth42      Apr  6 05:49:36  192.0.2.234/17     edge',
+    )]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), [['srv-700', 'Aug  3 07:57:41', '198.51.100.219/30', 'Gi0/14'], ['eth42', 'Apr  6 05:49:36', '192.0.2.234/17', 'edge']]), fail);
+}));
+
+// The two-runs check: two header words one space apart under two "="
+// runs ("Index Unit" over "===== ====") are two columns only where every
+// row has a value under each run, two or more spaces apart. Here no row
+// has one under "Unit", so the rule marks no columns and the table keeps
+// its generate-core/66 reading, right (#692 review r1008b, mutation
+// s903-765: without the check the doubt fires and gate 1 fails).
+test('#692: "Index Unit" over two "=" runs with no value under "Unit" reads as on generate-core/66, every row right', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([
+        lines(
+            'In Octets   Index Unit   Neighbor ID Role',
+            '=========   ===== ====   =========== =======',
+            'Gi0/48      srv-1        half duplex Te1/0/6',
+            'eth92       Gi0/3        not present eth57',
+        ),
+        lines(
+            'Flags    Name         Role Owner',
+            '=====    =========    ==== ==========',
+            '   96    549497944    dn',
+            '98931    49143645          admin down',
+        ),
+    ]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(readsAll(records(r.samples[0].output), [['Gi0/48', 'srv-1', 'half duplex', 'Te1/0/6'], ['eth92', 'Gi0/3', 'not present', 'eth57']]), fail);
+    assert.ok(readsAll(records(r.samples[1].output), [['96', '549497944', 'dn'], ['98931', '49143645', 'admin down']]), fail);
 }));
