@@ -370,9 +370,17 @@ type MacroLimits struct {
 	// goja's stack holds already when the spread will grow it, and the
 	// garbage measured after a runtime collection is bounded by what was
 	// allocated since. Each of a call's several spreads asks what the
-	// earlier ones hold beside its own; a spread into push, unshift or
-	// splice of an array asks 20 bytes for each item the array will
-	// hold. Array(n).fill(x) counts 40 bytes an item, asked before it
+	// earlier ones hold beside its own, whatever the callee (a function,
+	// Math.max, Array.of, push). A spread into push, unshift or splice of
+	// an array asks 24 bytes for each item the array will hold, and 64
+	// more for each past a quarter of its length, for the copies its
+	// growth leaves: called on the array (a.push(...b)), through
+	// Function.prototype.call (p.call(a, ...b), [].unshift.call(a, ...b),
+	// Array.prototype.splice.call(a, i, 0, ...b)), bound to it by bind
+	// (a.push.bind(a)), or given its list by Function.prototype.apply or
+	// Reflect.apply (a.push.apply(a, b)); not through a bound call
+	// (Function.prototype.call.bind(a.push)), a Proxy, or a call whose
+	// this the spread's own items give (p.call(...b)). Array(n).fill(x) counts 40 bytes an item, asked before it
 	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
 	// more when the function it reaches makes an arguments object of
 	// them: one that reads arguments, called directly, bound, through

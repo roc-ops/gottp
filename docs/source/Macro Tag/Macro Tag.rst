@@ -500,9 +500,18 @@ object of them (one that reads ``arguments``, called directly, bound, through
 gottp can't resolve the callee (a ``Proxy``, a bound ``call``, one the spread's
 own items name), held until the callee returns, and 32 bytes more for each
 item goja's stack holds already when the spread will grow it; each of a call's
-several spreads asks what the earlier ones hold beside its own, and a spread
-into ``push``, ``unshift`` or ``splice`` of an array asks 20 bytes for each
-item the array will hold, its old copy beside the new as it grows; and the garbage a macro
+several spreads asks what the earlier ones hold beside its own, whatever the
+callee (``f``, ``Math.max``, ``Array.of``, ``push``), and a spread into
+``push``, ``unshift`` or ``splice`` of an array asks 24 bytes for each item the
+array will hold and 64 more for each past a quarter of its length, for the
+copies its growth leaves, when the grower is called on the array
+(``a.push(...b)``), through ``Function.prototype.call`` (``p.call(a, ...b)``,
+``[].unshift.call(a, ...b)``, ``Array.prototype.splice.call(a, i, 0, ...b)``),
+bound to it by ``bind`` (``a.push.bind(a)``), or given its list by
+``Function.prototype.apply`` or ``Reflect.apply`` (``a.push.apply(a, b)``), but
+not through a bound ``call`` (``Function.prototype.call.bind(a.push)``), a
+``Proxy``, or a call whose ``this`` the spread's own items give
+(``p.call(...b)``); and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap. Other parses' garbage and the

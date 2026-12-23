@@ -35,8 +35,10 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
 	// spread: the growth's garbage included), or makes dense from a sparse
-	// one at an eighth of the way (densified), measured on goja.
-	var small = 65536, elem = 16, densified = 40, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
+	// one at an eighth of the way (densified), measured on goja, and what
+	// an array push, unshift or splice grows holds past its items at the
+	// growth, an item it has (regrown: the old copy, garbage).
+	var small = 65536, elem = 16, densified = 40, regrown = 20, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
 	// sourced is how many of an array's items an iteration of it has
 	// counted (jsIters.source), or a fill made (#959 review r1016a M2).
 	var sourced = new WeakMap();
@@ -47,7 +49,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 		mapHas = Map.prototype.has, indexOf = String.prototype.indexOf,
 		RE = RegExp, RP = RegExp.prototype, reExec = RP.exec, reReplace = RP[Symbol.replace],
 		strReplace = String.prototype.replace, strReplaceAll = String.prototype.replaceAll,
-		strSlice = String.prototype.slice, arrJoin = Array.prototype.join, arrPush = Array.prototype.push,
+		strSlice = String.prototype.slice, arrJoin = Array.prototype.join, arrPush = Array.prototype.push, arrUnshift = Array.prototype.unshift,
 		strRepeat = String.prototype.repeat, arrForEach = Array.prototype.forEach, arrConcat = Array.prototype.concat,
 		ownDesc = Object.getOwnPropertyDescriptor, ownNames = Object.getOwnPropertyNames,
 		ownSymbols = Object.getOwnPropertySymbols, reflectGet = Reflect.get,
@@ -1455,7 +1457,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// items ({length: 50000000}), which the function may keep (Array.of).
 	// A list that isn't a plain array is read once, into a copy (#952
 	// review r952h B2). The result is the function's: it has no backstop.
-	function lister(obj, owner, name, at) {
+	// Push, unshift or splice (the function: this of apply, the first
+	// argument of Reflect.apply) grows its array (regrown, and four
+	// values more an item past a quarter of its length, for the copies
+	// growing it from fewer left) beside the list's items, as a call's
+	// spread into it does (about five values an item: #959 review r1016g
+	// M1, a.push.apply(a, [...b]) passed at 1.37 times the budget).
+	var arrSplice;
+	function lister(obj, owner, name, at, fn) {
 		var orig = obj[name];
 		if (typeof orig !== "function") return;
 		var what = owner + name;
@@ -1469,14 +1478,19 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			}
 			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * 2 * grown);
 			if (n >= small) {
+				var f = fn < 0 ? this : fn === 0 ? a[0] : undefined, self = fn < 0 ? a[0] : a[1], k = elem;
+				if (f !== undefined && (f === arrPush || f === arrUnshift || f === arrSplice) && plainArr(self)) {
+					n = mmax(n, est((len(self) + l) * regrown + mmax(l - len(self) / 4, 0) * 4 * elem + l * 5 * elem));
+					k += elem / 4; // the room its growth leaves
+				}
 				fits(n, what);
-				if (est(l * elem) >= small) check(est(l * elem), what);
+				if (est(l * k) >= small) check(est(l * k), what);
 			}
 			return apply(orig, this, a);
 		}));
 	}
-	lister(Function.prototype, "Function.prototype.", "apply", 1);
-	lister(Reflect, "Reflect.", "apply", 2);
+	lister(Function.prototype, "Function.prototype.", "apply", 1, -1);
+	lister(Reflect, "Reflect.", "apply", 2, 0);
 	lister(Reflect, "Reflect.", "construct", 1);
 	// new ArrayBuffer(n) and new Uint8Array(n) make n bytes (n items) at
 	// once: the constructors become proxies that check it first, and
@@ -1684,6 +1698,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	});
 	counted(A, "Array.prototype.", "toSpliced", function (o, a) { return (len(o) + mmax(a.length - 2, 0)) * elem; }, null, "-nn", true);
 	counted(A, "Array.prototype.", "splice", function (o, a) { return (a.length < 2 ? len(o) : mmin(mmax(num(a[1], 0), 0), len(o))) * elem; }, null, "-nn", true);
+	arrSplice = A.splice;
 	// match: a global regexp's matches (a string each: 32 bytes), from
 	// the regexp's [Symbol.match], called by String.prototype.match or
 	// not.

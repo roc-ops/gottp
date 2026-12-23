@@ -309,15 +309,30 @@ func TestParseAllocIterGrowWithinEighth(t *testing.T) {
 		t.Skip("large values; runs without -race")
 	}
 	const budget = 16 << 20
-	for _, tc := range []struct{ name, body string }{
-		{"push 16 chunks", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push(...b); data.n = a.length;"},
-		{"push 8 chunks", "var b = new Array(N >> 3).fill(1.5); var a = []; for (var k = 0; k < 8; k++) a.push(...b); data.n = a.length;"},
-		{"push 32 chunks", "var b = new Array(N >> 5).fill(1.5); var a = []; for (var k = 0; k < 32; k++) a.push(...b); data.n = a.length;"},
-		{"splice at the end", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(a.length, 0, ...b); data.n = a.length;"},
-		{"splice at the front", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(0, 0, ...b); data.n = a.length;"},
-		{"unshift", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.unshift(...b); data.n = a.length;"},
+	type row struct {
+		name, body string
+		fs         []float64 // nil: 0.45 and 0.6
+	}
+	at45 := []float64{0.45} // where they passed at 1.4 times or more
+	for _, tc := range []row{
+		{"push 16 chunks", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push(...b); data.n = a.length;", nil},
+		{"push 8 chunks", "var b = new Array(N >> 3).fill(1.5); var a = []; for (var k = 0; k < 8; k++) a.push(...b); data.n = a.length;", nil},
+		{"push 32 chunks", "var b = new Array(N >> 5).fill(1.5); var a = []; for (var k = 0; k < 32; k++) a.push(...b); data.n = a.length;", nil},
+		{"splice at the end", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(a.length, 0, ...b); data.n = a.length;", nil},
+		{"splice at the front", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(0, 0, ...b); data.n = a.length;", nil},
+		{"unshift", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.unshift(...b); data.n = a.length;", nil},
+		// Reached through Function.prototype.call or a bound function
+		// (#959 review r1016g M1: 1.42 to 1.58 times the budget).
+		{"push through call", "var b = new Array(N >> 4).fill(1.5); var a = []; var p = a.push; for (var k = 0; k < 16; k++) p.call(a, ...b); data.n = a.length;", at45},
+		{"bound push", "var b = new Array(N >> 4).fill(1.5); var a = []; var bp = a.push.bind(a); for (var k = 0; k < 16; k++) bp(...b); data.n = a.length;", at45},
+		{"splice through call", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) Array.prototype.splice.call(a, a.length, 0, ...b); data.n = a.length;", at45},
+		{"unshift through call", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) [].unshift.call(a, ...b); data.n = a.length;", at45},
 	} {
-		for _, f := range []float64{0.45, 0.6} {
+		fs := tc.fs
+		if fs == nil {
+			fs = []float64{0.45, 0.6}
+		}
+		for _, f := range fs {
 			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
 				withinEighth(t, budget, tc.body, int(f*budget/16), 1, false)
 			})
@@ -347,6 +362,40 @@ func TestParseAllocIterSpreadsWithinEighth(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s/%.3f", tc.name, tc.f), func(t *testing.T) {
 			withinEighth(t, tc.budget, F+tc.body, int(tc.f*float64(tc.budget)/16), 2, false)
+		})
+	}
+}
+
+// A call's several spreads into a built-in hold their items on goja's
+// stack beside one another as a script callee's do, and push grows its
+// array by them all: asked each as the call's only spread, ten spreads
+// into push passed at 2.04 times the budget, three at 1.68, and ten
+// into Array.of failed only past 1.13 (#959 review r1016g M2, S1). An
+// apply of push grows its array too (1.37 times, M1), as does each of
+// many arrays a push fills (1.24). Each passes within an eighth, or
+// fails, those marked early within an eighth too.
+func TestParseAllocIterNativeSpreadsWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	F := "var a = new Array(N).fill(1.5); "
+	ten := strings.TrimSuffix(strings.Repeat("...a, ", 10), ", ")
+	for _, tc := range []struct {
+		name  string
+		f     float64
+		early bool
+		body  string
+	}{
+		{"push three", 0.07, false, F + "var c = []; c.push(...a, ...a, ...a); data.n = c.length;"},
+		{"push ten", 0.027, false, F + "var c = []; c.push(" + ten + "); data.n = c.length;"},
+		{"Array.of ten", 0.027, true, F + "data.n = Array.of(" + ten + ").length;"},
+		{"push four chunks", 0.45, true, "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 4; k++) a.push(...b, ...b, ...b, ...b); data.n = a.length;"},
+		{"push apply", 0.45, false, "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push.apply(a, [...b]); data.n = a.length;"},
+		{"many arrays push", 0.6, false, "var b = new Array(N >> 4).fill(1.5); var keep = []; for (var k = 0; k < 16; k++) { var a = []; a.push(...b); keep.push(a); } data.n = keep.length;"},
+	} {
+		t.Run(fmt.Sprintf("%s/%.3f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*budget/16), 1, tc.early)
 		})
 	}
 }
