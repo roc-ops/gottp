@@ -966,3 +966,135 @@ test('#692: one header at two indents over "=" rules reads every row (or loud), 
         ['66325', 'Sep 28 16:39', '192.0.2.37', '5512599895', '509355949', '3302664382'],
     ]), fail);
 }));
+
+// ---- Review r1008d (#692 round 7). ----
+
+// A padded date in the column the header and rule moved over (r1008d M1,
+// p/m3.txt, fuzz cases s115-467, s105-193, s114-617 and s114-952: header
+// and rule 3 right of the rows). "Jun" lies under no run; it took in
+// "1 04:35" across the padding, as "Sep 10 07:34" runs one value over that
+// gap, and the value so built reached the run, so the header took the "="
+// reading and gate 1 failed. A value built that way must start under a
+// run too. Generate-core/66 reads each right, gate 1 passing; no header
+// word has a digit, so it is no lucky right (the "-" twins are loud on
+// both).
+const PADDED_RIGHT_OF_ROWS = [
+    ['p/m3', lines(
+        '   Port       Next Hop',
+        '   ========   =====================',
+        'srv-434    Jun  1 04:35',
+        'srv-799    Sep 10 07:34',
+    ), [
+        ['srv-434', 'Jun  1 04:35'],
+        ['srv-799', 'Sep 10 07:34'],
+    ]],
+    ['s115-467', lines(
+        '   Port       Next Hop',
+        '   ========   =====================',
+        'srv-434    Jun  1 04:35',
+        'srv-799    Sep 10 07:34',
+        'srv-723    Feb 26 16:04',
+        'Gi0/14     Feb 11 23:19',
+        'Te1/0/16   May  2 17:34',
+    ), [
+        ['srv-434', 'Jun  1 04:35'],
+        ['srv-799', 'Sep 10 07:34'],
+        ['srv-723', 'Feb 26 16:04'],
+        ['Gi0/14', 'Feb 11 23:19'],
+        ['Te1/0/16', 'May  2 17:34'],
+    ]],
+    ['s105-193', lines(
+        '          Vlan    Oper Status      Errs      Uptime',
+        '       =======    =============    =======   ======',
+        '    8036548    203.0.113.18     62d10h    Jul  1 04:15',
+        '      93313    203.0.113.238    16d10h    Apr 27 16:00',
+        '     281797    192.0.2.170      74d4h     May 21 19:05',
+        '    7768174    203.0.113.74     4:42:46   Feb  7 19:35',
+        '    3619831    192.0.2.139      39d4h     Apr 12 04:06',
+    ), [
+        ['8036548', '203.0.113.18', '62d10h', 'Jul  1 04:15'],
+        ['93313', '203.0.113.238', '16d10h', 'Apr 27 16:00'],
+        ['281797', '192.0.2.170', '74d4h', 'May 21 19:05'],
+        ['7768174', '203.0.113.74', '4:42:46', 'Feb  7 19:35'],
+        ['3619831', '192.0.2.139', '39d4h', 'Apr 12 04:06'],
+    ]],
+    ['s114-617', lines(
+        '   Card Type        Local Addr',
+        '   ==============   ==========',
+        '198.51.100.193   Jan  1 22:15',
+        '198.51.100.66    Mar 17 05:52',
+        '198.51.100.59    Nov 21 18:34',
+    ), [
+        ['198.51.100.193', 'Jan  1 22:15'],
+        ['198.51.100.66', 'Mar 17 05:52'],
+        ['198.51.100.59', 'Nov 21 18:34'],
+    ]],
+    ['s114-952', lines(
+        '   Slot             Index',
+        '   ==============   ==============',
+        '192.0.2.177      Jun  9',
+        '198.51.100.113   Jul 23 02:52',
+        '203.0.113.79     to core sw two',
+        '192.0.2.135      Aug 18 11:39',
+        '192.0.2.234      Jan  8 08:00',
+    ), [
+        ['192.0.2.177', 'Jun  9'],
+        ['198.51.100.113', 'Jul 23 02:52'],
+        ['203.0.113.79', 'to core sw two'],
+        ['192.0.2.135', 'Aug 18 11:39'],
+        ['192.0.2.234', 'Jan  8 08:00'],
+    ]],
+];
+for (const [name, text, truth] of PADDED_RIGHT_OF_ROWS) {
+    test(`#692: an "=" table whose header and rule sit right of its rows, a padded date in the moved column, reads every row, gate 1 passing, as on generate-core/66 (${name})`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([text]));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(records(r.samples[0].output), truth), fail);
+    }));
+}
+
+// The other side of that join (r1008d S1): a padded date whose first piece
+// starts under its run and whose rest lies past it ("Sat Jun" under
+// "Up Since", "7 14:42" past the run's end), the next row's "Fri May 23
+// 09:11" running one value across the padding. The pieces are one value
+// under the run, so the "=" rule marks the columns and every row reads
+// right, as its "-" and "~" twins do. Generate-core/66 cuts "Up Since" in
+// two and fails gate 1; so would a check that took each piece alone.
+const UP_SINCE = rule => lines(
+    'Port      Peer           Up Since',
+    `${rule('========')}  ${rule('=============')}  ${rule('========')}`,
+    'Gi0/1     192.0.2.10     Sat Jun  7 14:42',
+    'Gi0/2     192.0.2.11     Fri May 23 09:11',
+    'Te1/0/3   198.51.100.7   Mon Jun  2 01:05',
+);
+const UP_SINCE_TRUTH = [
+    ['Gi0/1', '192.0.2.10', 'Sat Jun  7 14:42'],
+    ['Gi0/2', '192.0.2.11', 'Fri May 23 09:11'],
+    ['Te1/0/3', '198.51.100.7', 'Mon Jun  2 01:05'],
+];
+for (const ch of ['=', '-', '~']) {
+    test(`#692: a padded date starting under its "${ch}" run and running past it reads whole, gate 1 passing`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([UP_SINCE(s => s.replace(/=/g, ch))]));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(records(r.samples[0].output), UP_SINCE_TRUTH), fail);
+    }));
+}
+
+// A header indented with a tab groups only with the same line (r1008d S2).
+// The tab-indented table pairs with its "=" runs and reads right; the
+// same words at four spaces sit right of their rows ("Gi0/8" under no
+// run) and keep the generate-core/66 reading, also right. Grouped as if
+// the tab were one space, the second table's rows would veto the first's
+// "=" reading and cut "Up Since" in two, failing gate 1.
+test('#692: a header indented with a tab takes the "=" reading apart from the same words indented with spaces', withEngine(async (t, bridge) => {
+    const tabbed = UP_SINCE(s => s).split('\n').filter(Boolean).map(l => '\t' + l).join('\n') + '\n';
+    const { r, fail } = await check(bridge, named([tabbed, lines(
+        '    Port      Peer           Up Since',
+        '    ========  =============  ========',
+        ' Gi0/8     192.0.2.20     never',
+        ' Gi0/9     192.0.2.21     never',
+    )]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(readsAll(records(r.samples[0].output), UP_SINCE_TRUTH), fail);
+    assert.ok(readsAll(records(r.samples[1].output), [['Gi0/8', '192.0.2.20', 'never'], ['Gi0/9', '192.0.2.21', 'never']]), fail);
+}));

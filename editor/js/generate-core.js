@@ -430,7 +430,8 @@
     //    one over rows that end before their block does (a row pushed out
     //    of the table, eqClosed), nor one whose runs don't pair with the
     //    header's words (eqPaired, review r1008a), nor one with a row
-    //    value under no run (review r1008c). Tables under one header over
+    //    value under no run or built across padding from a word under
+    //    none (reviews r1008c and r1008d). Tables under one header over
     //    "=" rules take the reading together (poolEqRules).
     const GENERATOR_VERSION = 'generate-core/67';
 
@@ -3125,12 +3126,14 @@
      *   under each run, none over the gap between the runs and none one
      *   space after a value under the first ("full duplex" under "Port
      *   List" over "==== ======" is one value);
-     * - every row value lies under a run (r1008c, header and rule right of
- *   the rows), none under two runs, and none, two spaces or more
+     * - every row value lies under a run, and one built across padding
+     *   starts under one (r1008c and r1008d, header and rule right of
+     *   the rows), none under two runs, and none, two spaces or more
      *   after the value before it, starts past the last run and the
      *   last word, runs past the last run's end after a value under it,
-     *   or lies under the same run as the value before it, where no row runs one value of words across that gap, a space
-     *   between two of its words inside it.
+     *   or lies under the same run as the value before it, where no row
+     *   runs one value of words across that gap, a space between two of
+     *   its words inside it.
      */
     function eqPaired(words, runs, rows) {
         const inside = (w, t) => w.start >= t.start && w.end <= t.end;
@@ -3169,14 +3172,20 @@
         // (Nor where a row value, padding inside it as above taken in,
         // lies under no run: the rule's runs then don't mark the rows'
         // columns, as where the header and rule sit right of the rows.
-        // #692 round 6, review r1008c, p/b.txt and fuzz case s1105-241.)
+        // #692 round 6, review r1008c, p/b.txt and fuzz case s1105-241.
+        // A value built across padding must start under a run as well:
+        // "Jun" under no run took in "1 04:35" beside "Sep 10 07:34" and
+        // so reached the run the header moved over, review r1008d,
+        // p/m3.txt and fuzz case s115-467. "Sat Jun  7 14:42" under "Up
+        // Since" starts under its run and runs past it.)
+        const under = v => runs.some(t => overlap(v, t) > 0);
         const whole = vs => vs.reduce((ws, v) => {
             const p = ws[ws.length - 1];
             if (p && crossed(p.end, v.start)) p.end = v.end;
-            else ws.push({ start: v.start, end: v.end });
+            else ws.push({ start: v.start, end: v.end, first: v });
             return ws;
         }, []);
-        if (values.some(vs => whole(vs).some(v => !runs.some(t => overlap(v, t) > 0)))) return false;
+        if (values.some(vs => whole(vs).some(v => !under(v) || !under(v.first)))) return false;
         if (toks.some(ts => ts.some((x, m) => m > 0 && x.start - ts[m - 1].end >= 2 && (x.start >= past || (valueEnd(ts, m) > last.end && overlap(ts[m - 1], last) > 0) || runs.some(t => overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0)) && !crossed(ts[m - 1].end, x.start)))) return false;
         for (let k = 1; k < words.length; k++) {
             const gap = words[k].start - words[k - 1].end;
