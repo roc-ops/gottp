@@ -1839,7 +1839,7 @@ Another project, a report or a ticket can name one parser of one library with a 
 |---|---|---|---|
 | Library id | The lowercase UUID in `library.yaml` `id` | `library.yaml`; `gottp info`; `library_id` in a result | Written once, when the library is created, and never changed by gottp. A copy of the folder, a zip export (plain or anonymized) and a zip import keep it. So it names a library and every copy of it: two copies that have since diverged share one id. |
 | Parser id | `<platform>/<software_version>/<command_stem>`, each part a cleaned name ([Names](#names-the-cleanup-rule)); a multi-input parser's last part is its cleaned name | `parser.path` in a result; `gottp test`; MCP `list_parsers` | The same for as long as the platform, the software version and the command (or the multi-input parser's name) keep their names. gottp never renames them by itself. It does not say which template or schema revision the software version uses: its version list can point at another one tomorrow. |
-| Library digest | `sha256:` and 64 lowercase hex digits ([Library digest](#library-digest)) | `gottp info`; `library_digest` in a result; `bundle.yaml`; a zip export's result | Names one exact state of the whole library. The same files always give it, and any change to any file gives another. |
+| Library digest | `sha256:` and 64 lowercase hex digits ([Library digest](#library-digest)) | `gottp info`; `library_digest` in a result; `bundle.yaml`; a zip export's result (`digest` is the zip's; `library_digest` is the source library's, and the two differ for an anonymized export) | Names one exact state of the whole library. The same files always give it, and any change to a file of the library's file set gives another. |
 
 A parser id is a name, not a folder: the library stores commands, and a software version's parser is put together from its version list ([Layout](#layout)). `unknown` is a software version like any other. One of a parser's samples is named by adding `/samples/<name>` to the parser id.
 
@@ -1848,7 +1848,7 @@ A parser id is a name, not a folder: the library stores commands, and a software
 - **Floating**: library id and parser id. "This parser, in whatever state the library is now." Use it to say which parser a device's output should be read with.
 - **Pinned**: the same with the library digest. "This parser, in exactly this state of the library", with this template, this schema revision, these samples and approved outputs. Use it to say which parser produced or vouched for something.
 
-**The written form.** As a record, use the three fields under the names every result in the [result format](#result-format) already uses, so an address can be copied out of a result as it is:
+**The written form.** As a record, use the three fields under the names a check, parse, approve or failure-report result in the [result format](#result-format) already uses (`library_id`, `library_digest` and `parser.path`), so an address can be copied out of such a result as it is:
 
 ```json
 {"library_id": "0b9f6a1c-3d2e-4f50-8a7b-6c5d4e3f2a10",
@@ -1869,7 +1869,7 @@ The line holds no space, and `@` appears only before the digest (a cleaned name 
 
 **Limits.**
 
-- **The digest is of the whole library.** A pinned address stops matching the library's current digest as soon as any file changes, also one of another parser. It still names the state it was taken from, which a zip or a commit with that digest gives back. There is no digest of one parser yet ([#1028](https://github.com/roc-ops/gottp/issues/1028) designs one).
+- **The digest is of the whole library.** A pinned address stops matching the library's current digest as soon as any file of the library's file set changes, also one of another parser. It still names the state it was taken from, which a zip or a commit with that digest gives back. There is no digest of one parser yet ([#1028](https://github.com/roc-ops/gottp/issues/1028) designs one).
 - **An anonymized export is another state.** It has the library's id and another digest than its source, and two anonymized exports made at different moments differ from each other ([Zip export and import](#zip-export-and-import)). A pinned address taken from the source does not match the export.
 - **MCP replies carry a keyed digest**, `hmac-sha256:<hex>` ([The library digest in replies](#the-library-digest-in-replies)). It differs between server runs and can't be computed from the files, so it is not part of an address anyone else can check. Take the digest from `gottp info`.
 - **A result of a standalone parser has no address**: it has no `library_id` or `library_digest`, and its `parser.path` is `.`.
