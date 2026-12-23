@@ -28,7 +28,7 @@ Other projects now contain a parser library and need to know when it may stop lo
 | Schema revision number, date and revision label | One command's schema | `schema.yaml`; the schema bundle | No. They are a library's content (ADR 0004, ADR 0006) |
 | Result format version (now 1) | The JSON results gottp prints | `format_version` in each result | Only by a project that reads results |
 | `bundle.yaml` format version (now 1) | A schema bundle export | `format_version` in `bundle.yaml` | Only by a project that reads bundles |
-| Library digest | Nothing: it is the identity of a library's exact contents | Computed, never stored | No. Its `sha256:` prefix names how it is computed; another way of computing it gets another prefix, not a new format version |
+| Library digest | Nothing: it is the identity of a library's exact contents | Computed; never stored in the library | No. Its `sha256:` prefix names how it is computed; another way of computing it gets another prefix, not a new format version |
 
 ## Considered options
 
@@ -39,7 +39,7 @@ Other projects now contain a parser library and need to know when it may stop lo
 ## Consequences
 
 - v0.5.5 is the baseline a dependant can name. Additions made to format version 1 before v0.5.5 are not reconstructed.
-- gottp being before 1.0 does not weaken this promise. It still applies to the Go API, which this decision says nothing about.
+- gottp being before 1.0 does not weaken this promise. Being before 1.0 still applies to the Go API, which this decision says nothing about.
 - A change to the loader now has to be classed as an addition, a correction or a new format version before it merges, and the changelog says which.
 - The first format version 2 brings two things that do not exist today: a loader that reads two versions, and the convert command.
 - The parser id, the module name and a published revision keep their own rules (ADR 0004, ADR 0005). This decision adds that changing how any of them is derived raises the format version.
