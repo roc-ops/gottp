@@ -319,3 +319,32 @@ test('#692 limit twin: the same table under a one-line header and its "-+-" rule
     assert.equal(recs.length, 4, fail);
     assert.ok(recs.some(x => Object.values(x).includes('1/3') && Object.values(x).includes('Half') && Object.values(x).includes('100')), fail);
 }));
+
+// Two header words one space apart over one "=" run, where the rows start
+// a word under the second and none runs a word across the space after the
+// first ("Role Owner" over "=================" over "813563102 access"):
+// two columns or one, layout can't say, and the header cell's own split
+// reads them as two. The "=" rule keeps that reading, as generate-core/66
+// does (#692 review r1015a, s104-1873): never "813563102 access" as one
+// value, gate 1 passing.
+const ROLE_OWNER = [
+    'State        Role Owner    Peer          Peer6    Role4',
+    '======= =================  ========    =======    =========',
+    '6627    100837591          vrf=606         105    877159820',
+    '4156532 813563102 access   id=816       533192    990007963',
+    '481     742587618 access   cost=430    5652184    613032263',
+    '793     309440438 srv-582  cost=604          1    468977468',
+];
+test('#692: two header words over one "=" run, rows starting a word under the second, read as two columns (or loud), not one', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...ROLE_OWNER)]));
+    if (!r.gate1.passed) return;
+    const recs = records(r.samples[0].output);
+    assert.ok(!recs.some(x => Object.values(x).some(v => /^\d+ \S+$/.test(String(v)))), fail);
+    assert.ok(recs.some(x => Object.values(x).includes(813563102) && Object.values(x).includes('access')), fail);
+}));
+test('#692 limit twin: the same rows under a "-" rule read "813563102 access" as one value, as on generate-core/66 (a #1009 known limit)', withEngine(async (t, bridge) => {
+    // Pins today's reading of the "-" twin, so a change to it shows here.
+    const { r, fail } = await check(bridge, named([lines(...ROLE_OWNER.map((l, i) => (i === 1 ? l.replace(/=/g, '-') : l)))]));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('813563102 access')), fail);
+}));

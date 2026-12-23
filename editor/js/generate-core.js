@@ -3131,6 +3131,18 @@
                 const c = words[k - 1].end, t = runs[of[k]];
                 const wide = toks.some(ts => ts.some((x, m) => m > 0 && overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0 && ts[m - 1].end <= c && x.start > c && x.start - ts[m - 1].end >= 2));
                 if (wide) return false;
+                // (Nor where the rows show two cells under the two words:
+                // fewer rows running a word across the space than starting
+                // one under the second word, and a row with a word under
+                // the first and none under the second, an empty cell:
+                // "Role Owner" over "100837591" and "813563102 access",
+                // #692 review r1015a. Values of one cell all run on past
+                // the first word, "IKE Peer" over "Sun Nov 24 18:48:35".)
+                const w = words[k], p = words[k - 1];
+                const crossed = toks.filter(ts => ts.some(x => x.start < w.start && x.end > p.end)).length;
+                const under = toks.filter(ts => ts.some(x => x.start >= w.start && x.start < w.end)).length;
+                const empty = toks.some(ts => ts.some(x => overlap(x, t) > 0 && x.end <= c) && !ts.some(x => overlap(x, t) > 0 && x.start >= w.start));
+                if (crossed < under && empty) return false;
             } else if (gap === 1) {
                 const a = runs[of[k - 1]], b = runs[of[k]];
                 const hole = { start: a.end, end: b.start };
