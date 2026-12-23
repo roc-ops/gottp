@@ -12,6 +12,10 @@ import (
 // "<platform>/<software_version>/<command_stem>" names a parser and
 // "<platform>/<software_version>/<command_stem>/samples/<name>" one of its
 // samples. Each part is a folder name, not the manifest field it comes from.
+//
+// With the library's id, and its digest to pin one state of the library, a
+// parser id is a parser address, which names a parser from outside its
+// library: see "Naming a parser from outside" in docs/PARSER_LIBRARY.md.
 type ID struct {
 	Platform        string
 	SoftwareVersion string

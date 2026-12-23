@@ -148,7 +148,7 @@ The full list is in [Known differences](test/comparison/KNOWN_DIFFERENCES.md), a
 
 ## Documentation
 
-- [Parser libraries](docs/PARSER_LIBRARY.md): the library format, gates, the `gottp` command, MCP, the guard and the editor
+- [Parser libraries](docs/PARSER_LIBRARY.md): the library format, gates, the `gottp` command, MCP, the guard and the editor. For a project that builds on a library: [what the format version promises](docs/PARSER_LIBRARY.md#format-version-and-additions) and [how to name a parser from outside](docs/PARSER_LIBRARY.md#naming-a-parser-from-outside)
 - [User Guide](docs/USER_GUIDE.md): the Go API, custom functions, source maps, YANG validation, streaming
 - [Migration Guide](docs/MIGRATION_GUIDE.md): upgrading gottp, and moving from Python TTP
 - [Template reference](docs/source/): TTP's syntax and functions
