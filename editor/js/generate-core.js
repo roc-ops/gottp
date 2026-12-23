@@ -392,14 +392,45 @@
     //    r1006b). Only where no section of the start has deeper lines past
     //    a blank line that don't; a lone section, or the last one, goes on
     //    only as in 30 (goesOnToNext).
-    // 66: a rule line of "=" runs under a header marks its columns as one
+    // 66: under a header with a rule line of "-" (or "~") runs, a chunk
+    //    wholly inside the run of the cell before it, one header cell over
+    //    the run, joins that cell ("Thu Oct  6 17:00:07 2016"): one value
+    //    per run, not one pushed to the next column (#1009). A line with a
+    //    digit right over a rule line of runs, each word inside one run, a
+    //    word over each, not after a data line and over an aligned row, is
+    //    a header when one header cell sits over each run and a row under
+    //    it holds two words inside one run. Under a "-" rule, rows at
+    //    other indents whose first words end in one place and whose words
+    //    sit inside runs stay rows of the table (never a line over a rule
+    //    line, and only when those rows run to the table's end). Under a rule with "="
+    //    runs, a two-word header cell over one run whose rows' second
+    //    chunks start and end in different places is not split, and rows
+    //    with two chunks in that run are in doubt: loud, not read (not
+    //    where the run holds words of another header cell too). Review
+    //    (#1015): a header made one by its rule keeps all its words for
+    //    slicing, digits or not ("Uptime7  State  Count4"); a run where
+    //    the rows show a column edge (first chunks ending in other places,
+    //    the next in one place) joins nothing, and is split at a header
+    //    word starting at that edge; a row with its first cell empty joins
+    //    nothing; each run is a column, two runs one space apart too
+    //    (layout can't tell "Tx Bytes" over "-- ------------" from "Port
+    //    Vlan" over "---- ----", r1015b); under a "-" or "~" rule, a line over
+    //    the same rule line (the same marks) indented more than the row before it ends the rows, and is
+    //    the header again, heading the rows under it, when it is the
+    //    header's copy; a row before a rule of other runs stays a row; two
+    //    words one space apart over one run, the first's end varying and
+    //    the next's start fixed, join nothing; a row with its first cell
+    //    empty, alone in its table, stays in doubt; a line of values
+    //    joined under their runs that also matches a line its group was
+    //    not made from (another sample's row) leaves its rows in doubt.
+    // 67: a rule line of "=" runs under a header marks its columns as one
     //    of "-" or "~" runs does (headerSpans), when every run of the rule
     //    is of "=" (#692): "Time Stamp" over "==========" is one column.
     //    A rule mixing "=" and "-" runs is still no column rule, nor is
     //    one over rows that end before their block does (a row pushed out
     //    of the table, eqClosed), nor one whose runs don't pair with the
     //    header's words (eqPaired, review r1008a).
-    const GENERATOR_VERSION = 'generate-core/66';
+    const GENERATOR_VERSION = 'generate-core/67';
 
     // ------------------------------------------------------------ samples
 
@@ -1688,6 +1719,23 @@
                     // section of its own, keeps the reading of a rule that
                     // marks none, #692.)
                     if (rule) rule.eqClosed = i >= lines.length || lines[i].kind === 'blank' || lines[i].kind === 'sep';
+                    // (Rows ended by the header again over its rule again,
+                    // line for line, indented more than the last row, a
+                    // rule of "-" or "~" runs (tableRowsBy's repeated
+                    // header): the copy is the header's, read as it is,
+                    // and the rows under it the table's still, in its
+                    // columns. Read alone, the copy was a line of its
+                    // words and the rows under it a table with no header,
+                    // split word by word, #1009 review.)
+                    while (rule && i + 2 < lines.length && lines[i].raw === L.raw && lines[i + 1].raw === rule.raw && /^[ \t]*(?:-+|~+)(?:[ \t]+(?:-+|~+))+[ \t]*$/.test(rule.raw) &&
+                        lines[i].indent.length > rows[rows.length - 1].indent.length) {
+                        const more = tableRows(lines, i + 2, null, L);
+                        if (more.length === 0 || more[0].indent !== rows[0].indent) break;
+                        items.push({ kind: 'void', line: lines[i], why: 'header' });
+                        items.push({ kind: 'sep', line: lines[i + 1] });
+                        items.push({ kind: 'table', header: L, rows: own(more), rule, more: true });
+                        i += 2 + more.length;
+                    }
                     continue;
                 }
                 // In a section's body, it is a line under the section's
@@ -2204,7 +2252,20 @@
      * caller that keeps only rows of one shape doesn't walk the whole run
      * from every line (#523).
      */
+    // A table's rows that rule F (inRuns, below) carried past an indent
+    // count only when they run to the table's end: a blank line, a rule
+    // line, a header repeated over its rule, or the input's end. Ended
+    // by a data line the rule refused (a word poking out of its run),
+    // the table is read as it was without the rule: never that line
+    // alone as a record of its words, silent (#1009).
     function tableRows(lines, j, fits, head) {
+        const rows = tableRowsBy(lines, j, fits, head, false);
+        if (!rows.byRuns) return rows;
+        const x = lines[rows.end], y = lines[rows.end + 1];
+        if (!x || x.kind === 'blank' || x.kind === 'sep' || (y && y.kind === 'sep')) return rows;
+        return tableRowsBy(lines, j, fits, head, true);
+    }
+    function tableRowsBy(lines, j, fits, head, noRuns) {
         const rows = [];
         // (The one-word rows it ran past, loneRow: rows of the run that are
         // no rows of the table; structure() gives them to the void group.)
@@ -2263,6 +2324,25 @@
             const M = lines[m];
             return m - k <= 8 && loneRow(r, head, P, M, true) && !(fits && !fits(M)) && !prose(head, M, rows);
         };
+        // Under a header with a rule line of two or more runs of "-" or
+        // "~" right under it, rows at other indents are rows of one table
+        // when their first words end in one place and each of their
+        // words sits wholly inside one run: a right-aligned first column
+        // over a row with a cell empty ("    5695" and "  765572 Sun Apr
+        // 27 …" under "------ -----…"), #1009. By positions only.
+        const R0 = head && j >= 2 && lines[j - 2] === head ? lines[j - 1] : null;
+        const dashRule = !!R0 && R0.kind === 'sep' && R0.tokens.length >= 2 && R0.tokens.every(t => /^(?:-+|~+)$/.test(t.text));
+        const runs = !noRuns && dashRule ? R0.tokens : null;
+        const inRun = w => runs.some(t => w.start >= t.start && w.end <= t.end);
+        // (Never a line over a rule line: a header repeated further
+        // down, "  Count  Vlan …" over "-------  -----…", is no row.)
+        // (By the line's index, ia and ib: lines[ia] is a, #1009 review
+        // r1015b, never a search of the lines for it, once a row.)
+        const overRule = i => { const x = lines[i + 1]; return !!x && x.kind === 'sep'; };
+        const inRuns = (a, b, ia, ib) => !!runs && (a.kind === 'data' || a.kind === 'text') && (b.kind === 'data' || b.kind === 'text') && !a.kv && !b.kv &&
+            a.tokens.length >= 2 && b.tokens.length >= 2 && a.tokens[0].end === b.tokens[0].end && a.tokens.every(inRun) && b.tokens.every(inRun) && !overRule(ia) && !overRule(ib);
+        // (rows[0] is lines[j0]: rows are lines[j] in order from here.)
+        const j0 = j;
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
@@ -2292,14 +2372,26 @@
             // eth2", #916 item 3. By positions, never by the words' kinds
             // or lengths.)
             const marks = (a, b) => markedRow(a, b) || markedRow(b, a);
-            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r)) break;
+            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r) && !(inRuns(rows[0], r, j0, j) && (rows.byRuns = true))) break;
+            // (Under a rule line of "-" or "~" runs, R0, a line indented
+            // more after a row, over a rule line, is a header repeated
+            // further down, no nested line: the row before it is still the
+            // table's, "  Type7   Tx Bytes …" after " 554353   Sep 26 …",
+            // #1009 review. That header ends the rows there.)
+            // (Its rule line is R0's again, run for run and mark for mark:
+            // a line of other runs, or of "=" runs over the same spans,
+            // under a row, a banner closing the table or a line of it,
+            // keeps the row the table's, #1003.)
+            const reRule = i => { const x = lines[i + 1]; return !!x && x.kind === 'sep' && x.tokens.length === R0.tokens.length && x.tokens.every((t, k) => t.start === R0.tokens[k].start && t.end === R0.tokens[k].end && t.text === R0.tokens[k].text); };
+            if (dashRule && rows.length && reRule(j) && r.indent.length > rows[rows.length - 1].indent.length) break;
             const n = lines[j + 1];
-            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n)) break;
+            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n) && !(dashRule && reRule(j + 1)) && !(inRuns(r, n, j, j + 1) && (rows.byRuns = true))) break;
             rows.push(r);
             j++;
         }
         // (One-word rows with no row after them are no table.)
         if (rows.every(x => rows.lone.has(x) || rows.lead.has(x))) rows.length = 0;
+        rows.end = j;
         return rows;
     }
 
@@ -2839,7 +2931,10 @@
         const one = !header ? null : Array.isArray(header) ? (header.length === 1 ? header[0] : null) : header;
         // (A rule line of one dash run under a one-cell title is no
         // column layout.)
-        const sliceable = one && one.tokens.filter(t => isAnchor(t.text)).length >= 2 && ((rule && rule.tokens.length >= 2) || headerCells(one).length >= 2) &&
+        // (A header a rule line of runs made one, ruledHeader, #1009, has
+        // its words by their places, a digit in them or not: "Uptime7
+        // State  Count4" over "--------  -----…".)
+        const sliceable = one && (one.ruledHeader && rule ? one.tokens.length : one.tokens.filter(t => isAnchor(t.text)).length) >= 2 && ((rule && rule.tokens.length >= 2) || headerCells(one).length >= 2) &&
             !rows.some(r => r.tokens.some(t => one.tokens.some(h => h.text === t.text && overlap(h, t) > 0)));
         // Rows of one word count, more than the header has cells, whose
         // runs of single-spaced words are no more than its cells, hold
@@ -2962,6 +3057,50 @@
      * Returns [{start, end, words}] left to right.
      */
     /**
+     * A column edge inside a run of a rule line, by positions (#1009): the
+     * rows with two chunks (words two or more spaces apart) wholly inside
+     * the run, two or more of them, whose first chunks end in other places
+     * while their second chunks start in one place, or end in one place (a
+     * right-aligned value): "44662  full duplex" and "674    admin down"
+     * under one run. Padding inside a value ends its first chunk in one
+     * place ("Oct  6 17:00:07", "Mar  4 13:49:00") or moves both ends of
+     * the second ("standby  42", "up  12"). edgeAt is where the second
+     * chunks start, when that is one place, else -1.
+     */
+    function edgeAt(rows, run) {
+        const pairs = edgePairs(rows, run);
+        return edgeIn(rows, run) && new Set(pairs.map(p => p.start)).size === 1 ? pairs[0].start : -1;
+    }
+    function edgePairs(rows, run) {
+        return rows.map(r => {
+            const ts = r.tokens.filter(t => t.start >= run.start && t.end <= run.end);
+            const at = ts.findIndex((t, k) => k > 0 && t.start - ts[k - 1].end >= 2);
+            if (at < 0) return null;
+            let e = at;
+            while (e + 1 < ts.length && ts[e + 1].start - ts[e].end === 1) e++;
+            return { end: ts[at - 1].end, start: ts[at].start, last: ts[e].end };
+        }).filter(Boolean);
+    }
+    function edgeIn(rows, run) {
+        const pairs = edgePairs(rows, run);
+        const one = k => new Set(pairs.map(p => p[k])).size === 1;
+        return pairs.length >= 2 && !one('end') && (one('start') || one('last'));
+    }
+    /**
+     * A column edge one space wide under two header words one space apart
+     * over one run (#1009 review): every row with words in the run has a
+     * word ending where the first header word ends and the next word
+     * starting where the second starts, and those first words start in
+     * two or more places (right-aligned): "Index Role" over
+     * "  198.51.100.11 Wed Oct 22 …" and " 198.51.100.193 Mon Oct  3 …".
+     * Padding inside one value starts its words in one place.
+     */
+    function edgeOne(rows, run, ws) {
+        const inRun = rows.filter(r => r.tokens.some(t => overlap(t, run) > 0));
+        return inRun.length >= 2 && ws.some((w, k) => k > 0 && w.start - ws[k - 1].end === 1 && inRun.every(r => r.tokens.some(t => t.end === ws[k - 1].end && t.start >= run.start) && r.tokens.some(t => t.start === w.start)) &&
+            new Set(inRun.map(r => r.tokens.find(t => t.end === ws[k - 1].end).start)).size >= 2);
+    }
+    /**
      * eqPaired tells whether the runs of an "=" rule pair with the header's
      * words and the rows agree (#692 review r1008a). By positions alone:
      * - each header word lies inside exactly one run, and each run is
@@ -3021,7 +3160,16 @@
         const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text)) && eqPaired(words, ruleToks, rows);
         const runs = ruleToks.filter(t => /^(?:-+|~+)$/.test(t.text) || (eqRule && /^=+$/.test(t.text)));
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
-            const out = runs.map(t => ({ start: t.start, end: t.end, words: [] }));
+            // Each run is a column of its own, two runs one space apart
+            // under two header words one space apart included: "Port Vlan"
+            // over "---- ----" over "Gi0/1  10" is two columns, a value
+            // one place past its run. Layout can't tell that from one
+            // header cell over two runs, "Tx Bytes" over "-- ------------"
+            // over "Oct  9 20:45:31", so that one stays two columns too and
+            // its rows' chunks across the space leave gate 1 failing
+            // (#1009 review r1015b).
+            const spans = runs.map(t => ({ start: t.start, end: t.end }));
+            const out = spans.map(t => ({ start: t.start, end: t.end, words: [] }));
             const wordsOf = new Map(out.map(c => [c, []]));
             words.forEach(w => {
                 const over = out.filter(c => overlap(w, c) > 0);
@@ -3048,8 +3196,14 @@
                     if (k === 0) return;
                     const inRun = rows.filter(r => r.tokens.some(t => t.end > cur.start && t.start < c.end));
                     const lastEnd = r => r.tokens.filter(t => t.start >= cur.start && t.end < w.start - 1).reduce((m, t) => Math.max(m, t.end), -1);
+                    // (So is one the rows show a column edge in, edgeAt,
+                    // where the word starts, every row with a word there,
+                    // one space after a word before it or more: "Speed
+                    // Name" over "44662  full duplex" and "854198 no
+                    // link", #1009 review.)
                     const cut = inRun.length > 1 && inRun.every(r => r.tokens.some(t => t.start === w.start) && lastEnd(r) >= 0 && !r.tokens.some(t => t.start < w.start && t.end > w.start - 2)) &&
-                        new Set(inRun.map(lastEnd)).size > 1;
+                        new Set(inRun.map(lastEnd)).size > 1 ||
+                        (inRun.length > 1 && edgeAt(rows, c) === w.start && inRun.every(r => r.tokens.some(t => t.start === w.start) && !r.tokens.some(t => t.start < w.start && t.end >= w.start)));
                     if (cut) {
                         cur.end = w.start - 1;
                         split.push(cur);
@@ -3059,16 +3213,53 @@
                 // (A run not split is one column whose edges the rule
                 // fixes, #816.)
                 if (cur.start === c.start) cur.ruled = true;
+                // (Its header words one space apart and wholly inside it,
+                // one header cell: a run with one cell over it is one
+                // value, #1009. oneCell keeps the run's own edges.)
+                // (Not where the rows show a column edge inside the run,
+                // edgeIn: then it may hold two columns under one header
+                // cell, "Speed Name" over "44662  full duplex" and "674
+                // admin down".)
+                if (cur.ruled && ws.length > 0 && ws.every((w, k) => w.start >= c.start && w.end <= c.end && (k === 0 || w.start - ws[k - 1].end === 1)) && !edgeIn(rows, c) && !edgeOne(rows, c, ws)) cur.oneCell = { start: c.start, end: c.end };
                 split.push(cur);
             });
             return split;
         }
         const out = [];
+        // (A rule line of runs only, of any run character, the "=" ones
+        // reaching here: two words of one header cell wholly inside one
+        // run, and no other header word in it, with every word of the rows that
+        // overlaps the run wholly inside it, and the rows' second chunks
+        // in the run starting in other places and ending in other places
+        // (no column edge under the second word, padding inside a value),
+        // are one column the rule marks, not two: "Last Change" over
+        // "===========" over "up  12" and "standby  13", #1009. That is
+        // all it settles: a row with two chunks in such a run is in doubt
+        // (runMerged), wherever its chunks land, so the table is loud,
+        // not read. A run under words of two header cells, "Port List  Oper
+        // Status" over one run, is no such column: those words' own places
+        // read it, as before.)
+        const ruleRuns = rule && rule.tokens.length >= 2 && rule.tokens.every(t => /^(?:-+|~+|=+)$/.test(t.text)) ? rule.tokens : [];
+        const oneRun = (cell, p, w) => {
+            const run = ruleRuns.find(t => p.start >= t.start && w.end <= t.end);
+            if (!run || words.some(x => overlap(x, run) > 0 && !cell.words.some(y => y.start === x.start)) || !rows.every(r => r.tokens.every(t => overlap(t, run) === 0 || (t.start >= run.start && t.end <= run.end)))) return null;
+            const seconds = rows.map(r => {
+                const ts = r.tokens.filter(t => overlap(t, run) > 0);
+                const at = ts.findIndex((t, k) => k > 0 && t.start - ts[k - 1].end >= 2);
+                if (at < 0) return null;
+                let e = at;
+                while (e + 1 < ts.length && ts[e + 1].start - ts[e].end === 1) e++;
+                return { start: ts[at].start, end: ts[e].end };
+            }).filter(Boolean);
+            return seconds.length >= 2 && new Set(seconds.map(x => x.start)).size > 1 && new Set(seconds.map(x => x.end)).size > 1 ? run : null;
+        };
         headerCells(H).forEach(cell => {
             let cur = null;
             cell.words.forEach((w, k) => {
                 // A unit in brackets stays with its word: "Age (min)".
-                if (cur && k > 0 && !/^[([]/.test(w.text)) {
+                const merged = cur && k > 0 && !/^[([]/.test(w.text) && oneRun(cell, cell.words[k - 1], w);
+                if (merged) cur.runMerged = { start: merged.start, end: merged.end };
+                if (cur && k > 0 && !/^[([]/.test(w.text) && !merged) {
                     const p = cell.words[k - 1];
                     const crossed = rows.filter(r => r.tokens.some(t => t.start < w.start && t.end > p.end)).length;
                     const under = rows.filter(r => r.tokens.some(t => t.start >= w.start && t.start < w.end)).length;
@@ -3150,7 +3341,7 @@
      *   in a column at or left of the previous cell's goes to the column
      *   after that one, or, past the last column, joins the last cell.
      */
-    function sliceRow(r, cols) {
+    function sliceRow(r, cols, noJoin) {
         const chunks = chunksOf(r);
         const n = cols.length;
         const cells = new Array(n).fill(null);
@@ -3203,6 +3394,7 @@
             return b;
         };
         let last = -1;
+        const joined = new Set();
         chunks.forEach(ch => {
             let ks = [];
             ch.forEach((t, i) => ks.push(best(t, i > 0 ? ks[i - 1] : -2)));
@@ -3223,6 +3415,19 @@
             while (i < ch.length) {
                 let j = i + 1;
                 while (j < ch.length && ks[j] === ks[i]) j++;
+                // A whole chunk wholly inside a ruled run with one header
+                // cell over it, after a cell wholly inside it too, is more
+                // of that cell's value, set apart by padding ("Thu Oct  6
+                // 17:00:07 2016" under one run of "-" under "Up/Down
+                // State"), not a value pushed to the next column (#1009).
+                const c = last >= 0 ? cols[last].oneCell : null;
+                const within = x => x.start >= c.start && x.end <= c.end;
+                if (!noJoin && i === 0 && j === ch.length && last >= 0 && ks[i] === last && c && within({ start: ch[0].start, end: ch[ch.length - 1].end }) && cells[last].every(cs => cs.every(within))) {
+                    cells[last].push(ch);
+                    joined.add(last);
+                    i = j;
+                    continue;
+                }
                 const k = ks[i] > last ? ks[i] : last + 1;
                 // (A cell moved off the column it stands under is a guess:
                 // the row is in doubt, #513. A second chunk under the last
@@ -3243,7 +3448,37 @@
             delete cells.doubt;
             delete cells.order;
         }
+        // (Nor where a chunk joined its cell under a ruled run, no cell
+        // moved, and each word sits wholly inside its column's run, one
+        // header cell over each: the rule reads the row, not the count of
+        // its chunks, #1009. A row with a chunk joined and a word outside
+        // such a run is sliced as it was without the join: the join is a
+        // guess there.)
+        // (A column with no such run of its own needs only to keep out of
+        // the joined columns' runs: "Prefix  State" over one run beside
+        // "Time Stamp" over its own.)
+        const runsJoined = [...joined].map(k => cols[k].oneCell);
+        const ruled = joined.size && cells.every((cs, k) => !cs || (cols[k].oneCell ? cs.every(ch => ch.every(t => t.start >= cols[k].oneCell.start && t.end <= cols[k].oneCell.end)) : !joined.has(k) && cs.every(ch => ch.every(t => runsJoined.every(c => t.end <= c.start || t.start >= c.end)))));
+        if (cells.order && !cells.pushed && ruled) {
+            delete cells.doubt;
+            delete cells.order;
+            delete cells.stands;
+        }
+        // (Nor in a row with its first cell empty: its chunks are placed by
+        // where they stand alone, and a join there is one guess on another,
+        // "          Jun  9 08:41:29    Feb 22 08:33:23" under "Index  Last
+        // Change  Count", #1009. Read so, a row of as many chunks as
+        // columns stays in doubt: its chunks in order would put the first
+        // under the empty first column, "Nov 13 05:26:03" as the Type.)
+        if (joined.size && ruled && !cells[0]) {
+            const alone = sliceRow(r, cols, true);
+            if (alone.order) alone.keepDoubt = true;
+            return alone;
+        }
+        if (joined.size && !ruled) return sliceRow(r, cols, true);
+        if (cols.some(c => c.runMerged && chunks.filter(ch => ch.some(t => t.end > c.runMerged.start && t.start < c.runMerged.end)).length > 1)) cells.doubt = cells.runDoubt = true;
         delete cells.pushed;
+        if (joined.size) cells.joined = joined;
         return cells;
     }
 
@@ -3390,7 +3625,9 @@
         const rightward = row => row.stands.every((j, k) => j >= k && !(k > 0 && j === row.stands[k - 1] && j < n - 1));
         const shared = (row, k) => (k > 0 && row.stands[k - 1] === row.stands[k]) || (k + 1 < row.stands.length && row.stands[k + 1] === row.stands[k]);
         sliced.forEach((row, i) => {
-            if (!row.doubt || !row.order) return;
+            // (Nor a row in doubt for two chunks in a merged run: its
+            // header was merged to say the table is not to be read, #1009.)
+            if (!row.doubt || !row.order || row.runDoubt || row.keepDoubt) return;
             const order = row.order;
             const inOrder = order.every((c, k) => fits(c, k));
             // (A chunk standing under another column than its place, of a
@@ -3613,6 +3850,8 @@
             c.name = names[i];
         });
         const wide = new Set();
+        // (Columns wide by a joined chunk, #1009: see pinned.)
+        const joinWide = new Set();
         const doubt = doubtOf(sliced, cols);
         // A column with no header word inside a headed column's span (after
         // its start, before the next headed column's: "-" of "FULL/  -"
@@ -3640,6 +3879,10 @@
                 if (!chunks) return;
                 // (A row in doubt makes no column wide, #513.)
                 if (chunks.length > 1 && !doubt.has(i)) wide.add(cols[k].name);
+                if (chunks.length > 1 && !doubt.has(i) && sliced[i].joined && sliced[i].joined.has(k)) {
+                    joinWide.add(cols[k].name);
+                    if (joinRead) joinRead.add(r);
+                }
                 cells[cols[k].name] = chunks.flat().map(t => t.text);
             });
             // (unsure: the columns in doubt, by name; null for all.)
@@ -3648,7 +3891,7 @@
         });
         // (heads: each column's header words, one space apart, for a
         // column() check, #838.)
-        return { names: cols.map(c => c.name), rows: cellRows, wide, heads: cols.map(c => c.words.join(' ')) };
+        return { names: cols.map(c => c.name), rows: cellRows, wide, joinWide, heads: cols.map(c => c.words.join(' ')) };
     }
 
     // ------------------------------------------------------ template model
@@ -7163,6 +7406,38 @@
         // row (not "[VRF: DMZ]", "description test one" over "service
         // tcp …", "Encapsulation ARPA, loopback not set").
         const sentence = X => X.tokens.some(t => /[,;]$/.test(t.text));
+        // A line with a digit right over a rule line of two or more runs
+        // ("-", "~" or "="), each of its words wholly inside one run and
+        // a word over each run, not after a data line, and over a row
+        // aligned with it, is a header whose runs mark its columns
+        // ("Vlan  Up/Down State  Mode  Vlan7" over "------  ----  ----
+        // -----"), as a digit-free one is: never a row whose values are
+        // the words of the rows under it, cut apart (#1009).
+        all.forEach(lines => lines.forEach((L, i) => {
+            if (L.kind !== 'data' || L.kv || L.eq || L.legend || L.pairs || L.pkv || L.tokens.length < 2 || sentence(L)) return;
+            const S = lines[i + 1];
+            if (!S || S.kind !== 'sep' || S.tokens.length < 2 || !S.tokens.every(t => /^(?:-+|~+|=+)$/.test(t.text))) return;
+            const P = lines[i - 1];
+            if (P && P.kind === 'data') return;
+            const inside = (t, r) => t.start >= r.start && t.end <= r.end;
+            if (!L.tokens.every(t => S.tokens.filter(r => inside(t, r)).length === 1) || !S.tokens.every(r => L.tokens.some(t => inside(t, r)))) return;
+            // (One header cell per run: its words one space apart.)
+            if (!S.tokens.every(r => L.tokens.filter(t => inside(t, r)).every((t, k, ws) => k === 0 || t.start - ws[k - 1].end === 1))) return;
+            const R = lines[i + 2];
+            if (!R || (R.kind !== 'data' && R.kind !== 'text') || R.kv || R.legend || R.tokens.length < 2 || !aligned(L, R)) return;
+            // (Only where a row under it holds two words wholly inside one
+            // run: a value the run marks as one, which a headerless
+            // reading cuts apart. Rows of one word a run read as before.)
+            let two = false;
+            for (let k = i + 2; k < lines.length && !two; k++) {
+                const X = lines[k];
+                if ((X.kind !== 'data' && X.kind !== 'text') || (lines[k + 1] && lines[k + 1].kind === 'sep')) break;
+                two = S.tokens.some(r => X.tokens.filter(t => inside(t, r)).length >= 2);
+            }
+            if (!two) return;
+            L.kind = 'text';
+            L.ruledHeader = true;
+        }));
         all.forEach(lines => lines.forEach((L, i) => {
             // A sentence names no columns (#518): structure() reads no
             // table under it.
@@ -8828,6 +9103,7 @@
             set.forEach(c => {
                 c.names = c.names.map(n => to.get(n));
                 if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
+                if (c.joinWide) c.joinWide = new Set([...c.joinWide].map(n => to.get(n)));
                 c.rows.forEach(r => {
                     r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
                 });
@@ -9668,6 +9944,42 @@
      * "Gi1 up") may be two columns that share a rule, and a row read in
      * its columns is a reading by position: both are left as they were.
      */
+    /**
+     * joinRead holds the rows sliceRow read with a chunk joined to its
+     * cell under a ruled run (#1009), for joinDoubts; set per build.
+     */
+    let joinRead = null;
+
+    /**
+     * joinDoubts (#1009 review r1015b MF2): a line made from rows read with
+     * a chunk joined under a ruled run reads its joined value as words
+     * with any gaps between them ("spare  49" under Peer's run), so it
+     * reads any line of as many chunks: another sample's row its group's
+     * lines were not made from, of a table left unread or read by another
+     * group ("eth66      77  bravo  id=946", a key=value line's), would
+     * give a record read by no column. Where it matches such a line, the
+     * rows it was made from are in doubt: gate 1 fails, as it did before
+     * the join.
+     */
+    function joinDoubts(ctx, groups, all) {
+        if (!joinRead || !ctx.doubts) return;
+        const entries = dataEntries(groups);
+        const joins = entries.filter(e => !e.tl.pipe && (e.tl.src || []).some(L => L && joinRead.has(L)));
+        if (!joins.length) return;
+        const madeIn = new Map(); // sample line → the groups whose lines were made from it
+        entries.forEach(e => (e.tl.src || []).forEach(L => {
+            if (!L) return;
+            if (!madeIn.has(L)) madeIn.set(L, new Set());
+            madeIn.get(L).add(e.g);
+        }));
+        const lines = all.flat().filter(L => L.kind !== 'blank' && L.raw !== undefined);
+        const hit = new Set();
+        matchMap(joins, lines).forEach((es, L) => es.forEach(e => {
+            if (!(madeIn.get(L) || new Set()).has(e.g)) hit.add(e);
+        }));
+        hit.forEach(e => (e.tl.src || []).forEach(L => L && joinRead.has(L) && ctx.doubts.push({ L, g: e.g })));
+    }
+
     function ruleDoubts(ctx, groups, all) {
         const by = new Map();
         dataEntries(groups).forEach(({ tl, g }) => {
@@ -10652,6 +10964,7 @@
             const to = new Map(c.names.map((n, k) => [n, cols[0].names[k]]));
             c.names = cols[0].names;
             if (c.wide) c.wide = new Set([...c.wide].map(n => to.get(n)));
+            if (c.joinWide) c.joinWide = new Set([...c.joinWide].map(n => to.get(n)));
             c.rows.concat(doubted.filter(d => d.c === c).map(d => d.r)).forEach(r => {
                 r.cells = Object.fromEntries(Object.entries(r.cells).map(([n, v]) => [to.get(n), v]));
                 if (r.unsure) r.unsure = new Set([...r.unsure].map(n => to.get(n)));
@@ -10745,9 +11058,15 @@
                     counts.get(n).add(v.length);
                 });
             }));
+            // (A column wide by a chunk joined under a ruled run, #1009,
+            // with a column of several words after it, would run on into
+            // that column's words across the gap: then no column is flex,
+            // and each keeps its row's word count.)
+            const joinedOn = n => cols.some(c => c.joinWide && c.joinWide.has(n) && c.names.slice(c.names.indexOf(n) + 1).some(m => c.rows.some(r => r.cells[m] && multiWord(typeOf(r, m)))));
+            const noFlex = [...counts.keys()].some(joinedOn);
             counts.forEach((set, n) => {
                 if (cols[0].types.get(n) === 'wide') touching.add(n);
-                if (!touching.has(n)) return;
+                if (!touching.has(n) || noFlex) return;
                 // (Of as many word counts, the later column: a line's
                 // last cell takes the rest of it.)
                 if (flex === null || set.size >= counts.get(flex).size) flex = n;
@@ -15125,6 +15444,7 @@
     function heuristicBuild(samples, opts) {
         const list = normalizeSamples(samples);
         let built;
+        joinRead = new WeakSet();
         budget = { steps: 0, limit: opts.simBudget === undefined ? SIM_BUDGET : opts.simBudget, cache: new Map(), out: false };
         try {
             try {
@@ -15144,6 +15464,7 @@
                     strayDoubts(built.ctx, built.groups, built.all);
                     sparseDoubts(built.ctx, built.groups, built.all);
                     ruleDoubts(built.ctx, built.groups, built.all);
+                    joinDoubts(built.ctx, built.groups, built.all);
                 } catch (err) {
                     if (!(err instanceof BudgetExceeded)) throw err;
                 } finally {

@@ -76,7 +76,8 @@ func TestJSMemWithinBudgetPasses(t *testing.T) {
 	for _, c := range []backCase{
 		{"concat sparse array-like", "var o = {length: 1000000, 0: 1, [Symbol.isConcatSpreadable]: true};", "for (var r = 0; r < 8; r++) keep.push([].concat(o, o));"},
 		{"concat sparse array-like getter", "var o = {length: 1000000, get 0() { return 1; }, [Symbol.isConcatSpreadable]: true};", "for (var r = 0; r < 8; r++) keep.push([].concat(o, o));"},
-		{"flat deep", "var d = [1]; for (var i = 0; i < 200000; i++) d = [d, 1];", "for (var r = 0; r < 8; r++) keep.push(d.flat(Infinity));"},
+		// Deep, within the 1,000 arrays flat goes into (#970).
+		{"flat deep", "var d = []; for (var i = 0; i < 220; i++) { var x = [1]; for (var j = 0; j < 900; j++) x = [x, 1]; d.push(x); }", "for (var r = 0; r < 8; r++) keep.push(d.flat(Infinity));"},
 		{"typed toLocaleString", "", "keep.push(new Uint8Array(1000000).toLocaleString());"},
 		{"typed join floats", "var ta = new Float64Array(1000000); for (var i = 0; i < ta.length; i++) ta[i] = i / 7;", "keep.push(ta.join());"},
 		{"iterator loop grows its array", "", "var q = [0]; for (var x of q) if (x < 200000) q.push(x + 1); keep.push(q.length);"},

@@ -622,6 +622,9 @@ func (r *Runtime) ParseInputs(inputs []Input, vars map[string]interface{}, optio
 // parseDatums runs the parse pipeline on the datums datumsOf returns for
 // the parse's private copy of the Runtime.
 func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
+	if r.blockErr != nil {
+		return nil, r.blockErr
+	}
 	// Per-parse state lives on a private copy of the Runtime, so repeated and
 	// concurrent calls on one Runtime never share it (#83).
 	run := r.beginParse()
@@ -1226,6 +1229,9 @@ func (p *PendingOutputs) Discard() {
 // Python TTP's result(**kwargs), whose outputter runs on a template's
 // results with the template's macros.
 func (r *Runtime) RunOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
+	if r.blockErr != nil {
+		return nil, r.blockErr
+	}
 	run := r.beginParse()
 	vars = run.applyParseOptions(vars, options)
 	if run.releaseParse != nil {

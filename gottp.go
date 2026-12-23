@@ -417,6 +417,14 @@ var ErrMemoryLimit = memlimit.ErrLimit
 // context.DeadlineExceeded).
 var ErrMacroLimit = macro.ErrLimit
 
+// ErrMacroPanic is the error (errors.Is) a parse fails with when goja,
+// the JavaScript engine, panics with a Go value in a JavaScript macro
+// call or in a <macro language="js"> block's top-level code, rather
+// than throwing an exception the script could catch. The panic is
+// recovered, so the host process goes on; its own error, if it is one,
+// is wrapped too.
+var ErrMacroPanic = macro.ErrEnginePanic
+
 // ErrMacroCyclicResult is the error (errors.Is) a parse fails with when a
 // Starlark or JavaScript macro's result holds itself (d["self"] = d):
 // Python TTP keeps such a value, but a gottp result is plain Go data,
