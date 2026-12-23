@@ -502,16 +502,28 @@ own items name), held until the callee returns, and 32 bytes more for each
 item goja's stack holds already when the spread will grow it; each of a call's
 several spreads asks what the earlier ones hold beside its own, whatever the
 callee (``f``, ``Math.max``, ``Array.of``, ``push``), and a spread into
-``push``, ``unshift`` or ``splice`` of an array asks 24 bytes for each item the
-array will hold and 64 more for each past a quarter of its length, for the
-copies its growth leaves, when the grower is called on the array
-(``a.push(...b)``), through ``Function.prototype.call`` (``p.call(a, ...b)``,
-``[].unshift.call(a, ...b)``, ``Array.prototype.splice.call(a, i, 0, ...b)``),
-bound to it by ``bind`` (``a.push.bind(a)``), or given its list by
-``Function.prototype.apply`` or ``Reflect.apply`` (``a.push.apply(a, b)``), but
-not through a bound ``call`` (``Function.prototype.call.bind(a.push)``), a
-``Proxy``, or a call whose ``this`` the spread's own items give
-(``p.call(...b)``); and the garbage a macro
+``push``, ``unshift`` or ``splice`` of an array asks 20 bytes for each item the
+array holds already (its slot in the old copy at the last growth) and, for each
+item it adds, 20 more and 64 more if it is past a quarter of the array's length
+(the copies its growth leaves), and counts 4 more for each added item, whether
+the grower is called on the array (``a.push(...b)``), through
+``Function.prototype.call`` (``p.call(a, ...b)``, ``[].unshift.call(a, ...b)``,
+``Array.prototype.splice.call(a, i, 0, ...b)``, ``p.call(...ab)`` with the
+array the spread's first item, ``Function.prototype.call.bind(a.push)``), bound
+to it by ``bind`` (``a.push.bind(a)``: 48 bytes an item more for each bound
+function, whose call copies its arguments), given its list by
+``Function.prototype.apply`` or ``Reflect.apply`` (``a.push.apply(a, b)``,
+``Reflect.apply(Function.prototype.call, a.push, [a, ...b])``), or on a
+``Proxy`` of an array (its length read past the traps, 64 bytes for every added
+item); a call's only spread that asks more than is left collects the heap and
+then asks, of the 64, only what the runtime's next collection leaves (a call's
+several spreads ask the 64 in full); an
+array-like (``[].push.call({length: 0}, ...b)``) counts 80 bytes an item more;
+any other callee but a script's function, ``bind`` or a built-in that keeps
+none of its arguments (``Math.max``, ``Math.min``, ``Math.hypot``,
+``String.fromCharCode``, ``String.fromCodePoint``, ``Date.UTC``) may keep every
+item, as a ``Proxy`` of ``push`` may, and asks at least 640 bytes an item with
+the call's own; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap. Other parses' garbage and the

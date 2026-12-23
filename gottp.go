@@ -372,15 +372,23 @@ type MacroLimits struct {
 	// allocated since. Each of a call's several spreads asks what the
 	// earlier ones hold beside its own, whatever the callee (a function,
 	// Math.max, Array.of, push). A spread into push, unshift or splice of
-	// an array asks 24 bytes for each item the array will hold, and 64
-	// more for each past a quarter of its length, for the copies its
-	// growth leaves: called on the array (a.push(...b)), through
+	// an array asks 20 bytes for each item the array holds already and,
+	// for each item it adds, 20 more and 64 more past a quarter of the
+	// array's length (the copies its growth leaves), counting 4 more an
+	// added item: called on the array (a.push(...b)), through
 	// Function.prototype.call (p.call(a, ...b), [].unshift.call(a, ...b),
-	// Array.prototype.splice.call(a, i, 0, ...b)), bound to it by bind
-	// (a.push.bind(a)), or given its list by Function.prototype.apply or
-	// Reflect.apply (a.push.apply(a, b)); not through a bound call
-	// (Function.prototype.call.bind(a.push)), a Proxy, or a call whose
-	// this the spread's own items give (p.call(...b)). Array(n).fill(x) counts 40 bytes an item, asked before it
+	// Array.prototype.splice.call(a, i, 0, ...b), p.call(...ab) with the
+	// array first, Function.prototype.call.bind(a.push)), bound by bind
+	// (a.push.bind(a): 48 bytes an item more a bound function), given its
+	// list by Function.prototype.apply or Reflect.apply (through call
+	// too), or on a Proxy of an array. A call's only spread that asks
+	// more than is left collects the heap, then asks, of the 64, only
+	// what the runtime's next collection leaves; a call's several
+	// spreads ask the 64 in full. An array-like counts 80 bytes an item
+	// more. Any other callee but a script's function, bind or a
+	// built-in that keeps none (Math.max, Math.min, Math.hypot,
+	// String.fromCharCode, String.fromCodePoint, Date.UTC) asks at least
+	// 640 bytes an item with the call's own. Array(n).fill(x) counts 40 bytes an item, asked before it
 	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
 	// more when the function it reaches makes an arguments object of
 	// them: one that reads arguments, called directly, bound, through

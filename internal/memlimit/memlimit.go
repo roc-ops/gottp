@@ -855,17 +855,33 @@ func (m *Meter) Room() int64 {
 // and n fails unless the live heap and n fit in the budget. Like Fits,
 // it counts nothing.
 func (m *Meter) Peak(n int64, what func() string) error {
+	return m.PeakAfter(n, func() int64 { return n }, what)
+}
+
+// PeakAfter is Peak for a value whose making holds n bytes at once
+// unless the heap is collected while it is made, and after() once it
+// is: when n is more than Room, the heap is collected, and it fails
+// unless the live heap and after() fit in the budget (#959 review r1016h
+// M1: the growth copies of one spread into an empty array, collected
+// while it grows the array, asked as kept failed it at 1.35 times the
+// heap it needed). after is called before the collection, to fail one
+// past the budget without it, and again once the heap is collected, so
+// it can read the heap's goal then. Its result is taken as at most n.
+func (m *Meter) PeakAfter(n int64, after func() int64, what func() string) error {
 	if m == nil || n < Small {
 		return nil
 	}
 	if e := m.err.Load(); e != nil {
 		return e
 	}
-	if m.limit > 0 && !m.room(n) {
+	held := func() int64 { return min(max(after(), 0), n) }
+	if m.limit > 0 && !m.room(held()) {
 		return &Error{Limit: m.limit, What: what()}
 	}
 	if m.alloc > 0 && n > m.Room() {
-		if !m.rebase(n, n, false) {
+		// One past the budget even before the collection fails without
+		// it, as rebase's does (#959 review r1016a S3).
+		if held() > m.alloc || !m.rebase(0, 0, false) || held() > m.alloc-m.live.Load() {
 			return &Error{Limit: m.alloc, Alloc: true, What: what()}
 		}
 	}

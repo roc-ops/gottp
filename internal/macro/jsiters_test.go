@@ -2,9 +2,76 @@ package macro
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
+	"github.com/roc-ops/gottp/internal/memlimit"
 )
+
+// jsItersVM is a Runtime with the prelude's checks on a budget of 64 MiB
+// past the heap now.
+func jsItersVM(t *testing.T) (*goja.Runtime, *memlimit.Meter) {
+	t.Helper()
+	vm := goja.New()
+	m := memlimit.Start(liveHeap()+64<<20, 0, nil)
+	t.Cleanup(m.Stop)
+	if err := jsMemoryChecks(vm, m, "m"); err != nil {
+		t.Fatal(err)
+	}
+	return vm, m
+}
+
+// A bind records its this from what the prelude read before the script
+// ran: a getter the script defines on Array.prototype.splice, or on the
+// global Array, isn't run by it, and a throwing one doesn't make the
+// bind throw (#959 review r1016h M4: the bind read the live global and
+// its splice, running the getter, and threw where the Sandbox was off).
+func TestJSItersBindRunsNoScript(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"splice getter", `var runs = 0, sp = Array.prototype.splice;
+			Object.defineProperty(Array.prototype, "splice", {get: function () { runs++; return sp; }, configurable: true});
+			var f = function () {}.bind({}), g = [].push.bind([]); runs`},
+		{"throwing Array", `var A = Array, runs = 0;
+			Object.defineProperty(globalThis, "Array", {get: function () { runs++; throw new Error("got Array"); }, configurable: true});
+			var f = A.prototype.splice.bind([1, 2]); f(0, 1); runs`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vm, _ := jsItersVM(t)
+			v, err := vm.RunString(tc.src)
+			if err != nil {
+				t.Fatalf("bind threw: %v", err)
+			}
+			if n := v.ToInteger(); n != 0 {
+				t.Errorf("the script's getter ran %d times, want 0", n)
+			}
+		})
+	}
+}
+
+// Recording binds costs the same a bind however many the script keeps
+// or drops (#959 review r1016h M2: each bind past 256 kept scanned them
+// all, and 32,000 kept binds took 2 s, 64,000 dropped ones 23 s; 0.03 s
+// with the Sandbox off).
+func TestJSItersBindsScale(t *testing.T) {
+	if raceEnabled {
+		t.Skip("timed; runs without -race")
+	}
+	for _, tc := range []struct{ name, src string }{
+		{"kept", "var a = [], keep = []; for (var i = 0; i < 64000; i++) keep.push([].push.bind(a)); keep.length"},
+		{"dropped", "var a = [], s = 0; for (var i = 0; i < 64000; i++) { var f = [].push.bind(a); s += f(1); a.length = 0; } s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vm, _ := jsItersVM(t)
+			t0 := time.Now()
+			if _, err := vm.RunString(tc.src); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(t0); d > 2*time.Second {
+				t.Errorf("64,000 binds took %v, want under 2 s", d)
+			}
+		})
+	}
+}
 
 // The count of a call's spread reads goja's stack, its marker and its
 // functions' code with reflection (callArgs): where an upgrade of goja

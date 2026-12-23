@@ -340,6 +340,44 @@ func TestParseAllocIterGrowWithinEighth(t *testing.T) {
 	}
 }
 
+// A call's spread into a callee that may keep its items, reached in a
+// way the count followed to no array it grows, passed at 1.15 to 2.27
+// times the budget, where base failed them (#959 review r1016h M3): a
+// this the spread gives, call bound or reached through Reflect.apply,
+// and a Proxy of push or of an array are followed to the array; any
+// other is asked as one that keeps them all (jsBlindPeak). Each passes
+// within an eighth or fails. A bound push into a fresh array each time
+// passed at 1.19 times at 0.45 on 82c30882, and at 1.16 with 16 bytes
+// an item asked for the bound call's copy (boundCopy).
+func TestParseAllocIterKeepingCalleesWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	for _, tc := range []struct {
+		name, body string
+		fs         []float64 // nil: 0.3, 0.45 and 0.6
+	}{
+		{"array-like push", "var b = new Array(N >> 4).fill(1.5); var a = {length: 0}; for (var k = 0; k < 16; k++) [].push.call(a, ...b); data.n = a.length;", nil},
+		{"this in the spread", "var b = new Array(N >> 4).fill(1.5); var a = []; var p = a.push; var ab = [a].concat(b); for (var k = 0; k < 16; k++) p.call(...ab); data.n = a.length;", nil},
+		{"bound call", "var b = new Array(N >> 4).fill(1.5); var a = []; var pc = Function.prototype.call.bind(a.push); for (var k = 0; k < 16; k++) pc(a, ...b); data.n = a.length;", nil},
+		{"proxy of push", "var b = new Array(N >> 4).fill(1.5); var a = []; var pp = new Proxy(a.push, {}); for (var k = 0; k < 16; k++) pp.call(a, ...b); data.n = a.length;", nil},
+		{"call through Reflect.apply", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) Reflect.apply(Function.prototype.call, a.push, [a, ...b]); data.n = a.length;", nil},
+		{"proxy of an array", "var b = new Array(N >> 4).fill(1.5); var a = new Proxy([], {}); for (var k = 0; k < 16; k++) a.push(...b); data.n = a.length;", nil},
+		{"many arrays bound", "var b = new Array(N >> 4).fill(1.5); var keep = []; for (var k = 0; k < 16; k++) { var a = []; a.push.bind(a)(...b); keep.push(a); } data.n = keep.length;", nil},
+	} {
+		fs := tc.fs
+		if fs == nil {
+			fs = []float64{0.3, 0.45, 0.6}
+		}
+		for _, f := range fs {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				withinEighth(t, budget, tc.body, int(f*budget/16), 1, false)
+			})
+		}
+	}
+}
+
 // Each spread of one call holds its items on goja's stack beside the
 // spreads before it: asked as the call's only spread, three spreads of
 // one array into a function that reads arguments passed at up to 1.65
@@ -393,6 +431,12 @@ func TestParseAllocIterNativeSpreadsWithinEighth(t *testing.T) {
 		{"push four chunks", 0.45, true, "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 4; k++) a.push(...b, ...b, ...b, ...b); data.n = a.length;"},
 		{"push apply", 0.45, false, "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push.apply(a, [...b]); data.n = a.length;"},
 		{"many arrays push", 0.6, false, "var b = new Array(N >> 4).fill(1.5); var keep = []; for (var k = 0; k < 16; k++) { var a = []; a.push(...b); keep.push(a); } data.n = keep.length;"},
+		// Chunks of 1-item arrays pushed onto one array: each call into
+		// an array it doesn't find empty asks its growth's copies kept,
+		// and a spread's fit is read against the Room as the last check
+		// left it (#959 review r1016h round 9: 1.15 times the budget
+		// while the fit first measured the garbage made since).
+		{"push objs chunks", 0.6, false, "var b = []; for (var i = 0; i < (N >> 6); i++) b.push([i]); var a = []; for (var k = 0; k < 16; k++) a.push(...b); data.n = a.length;"},
 	} {
 		t.Run(fmt.Sprintf("%s/%.3f", tc.name, tc.f), func(t *testing.T) {
 			withinEighth(t, budget, tc.body, int(tc.f*budget/16), 1, tc.early)
@@ -555,6 +599,11 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"call spread to rest", "var a = new Array(N/4|0).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
 		{"call spread to arguments", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
 		{"push spread chunks", "var b = new Array(N/32|0).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push(...b); data.r = a.length;"},
+		// One spread into an empty array asks what goja keeps of it, not
+		// the copies its growth left (#959 review r1016h M1: asked 168
+		// bytes an item, it failed at 1.35 times its need).
+		{"one big push", "var b = new Array(N/2|0).fill(1.5); var a = []; a.push(...b); data.r = a.length;"},
+		{"fresh arrays pushed", "var b = new Array(N/16|0).fill(1.5); var keep = []; for (var k = 0; k < 16; k++) { var a = []; a.push(...b); keep.push(a); } data.r = keep.length;"},
 		{"splice spread chunks", "var b = new Array(N/32|0).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(a.length, 0, ...b); data.r = a.length;"},
 		{"unshift spread chunks", "var b = new Array(N/64|0).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.unshift(...b); data.r = a.length;"},
 		{"three spreads to arguments", "var a = new Array(N/24|0).fill(1); function f() { return arguments.length; } data.r = f(...a, ...a, ...a);"},

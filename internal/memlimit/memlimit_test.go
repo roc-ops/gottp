@@ -863,6 +863,47 @@ func TestMeterPeak(t *testing.T) {
 	}
 }
 
+// PeakAfter collects when its whole peak is more than Room, as Peak
+// does, and then fails only when the live heap leaves no room for what
+// is held past a collection (#959 review r1016h M1): 30 MiB beside 40
+// MiB live fails at 64 MiB, as Peak, but passes when 16 MiB of it is
+// what a collection frees, and the collection runs. What is held past
+// it is read once the heap is collected, from the heap's goal then: one
+// read before, from the goal of a heap holding other work's garbage,
+// passed sixteen arrays pushed full at 1.18 times the budget.
+func TestMeterPeakAfter(t *testing.T) {
+	const budget = 64 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	held := make([]byte, 40<<20)
+	for i := range held {
+		held[i] = 1
+	}
+	if err := m.Check(int64(len(held)), what("held")); err != nil {
+		t.Fatal(err)
+	}
+	fixed := func(n int64) func() int64 { return func() int64 { return n } }
+	if err := m.PeakAfter(30<<20, fixed(30<<20), what("all held")); !errors.Is(err, ErrLimit) {
+		t.Errorf("PeakAfter of 30 MiB, all held, beside 40 MiB live = %v, want ErrLimit", err)
+	}
+	cycles := gcCycles()
+	var readAt uint64
+	after := func() int64 { readAt = gcCycles(); return 14 << 20 }
+	if err := m.PeakAfter(30<<20, after, what("14 held")); err != nil {
+		t.Errorf("PeakAfter of 30 MiB, 14 held past a collection, beside 40 MiB live = %v", err)
+	}
+	if gcCycles() == cycles {
+		t.Error("PeakAfter past Room collected nothing")
+	}
+	if readAt == cycles {
+		t.Error("PeakAfter read what is held past its collection before it collected")
+	}
+	if err := m.PeakAfter(30<<20, fixed(40<<20), what("after past n")); !errors.Is(err, ErrLimit) {
+		t.Errorf("PeakAfter with after past n = %v, want n's ErrLimit", err)
+	}
+	runtime.KeepAlive(held)
+}
+
 // Room is what is left below the ceiling of the count and the garbage
 // measured since the last collection.
 func TestMeterRoom(t *testing.T) {

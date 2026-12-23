@@ -1460,9 +1460,12 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// Push, unshift or splice (the function: this of apply, the first
 	// argument of Reflect.apply) grows its array (regrown, and four
 	// values more an item past a quarter of its length, for the copies
-	// growing it from fewer left) beside the list's items, as a call's
-	// spread into it does (about five values an item: #959 review r1016g
-	// M1, a.push.apply(a, [...b]) passed at 1.37 times the budget).
+	// growing it from fewer left, as many as the runtime's collection
+	// leaves: headroom) beside the list's items, as a call's spread into
+	// it does (about five values an item: #959 review r1016g M1,
+	// a.push.apply(a, [...b]) passed at 1.37 times the budget), reached
+	// through call too (#959 review r1016h M3: Reflect.apply(call,
+	// a.push, [a, ...b]) passed at 1.37 times).
 	var arrSplice;
 	function lister(obj, owner, name, at, fn) {
 		var orig = obj[name];
@@ -1479,8 +1482,14 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * 2 * grown);
 			if (n >= small) {
 				var f = fn < 0 ? this : fn === 0 ? a[0] : undefined, self = fn < 0 ? a[0] : a[1], k = elem;
+				if (f === call && l > 0) {
+					// call, applied: the function is its this, given the list's first item as its own
+					var d = ownDesc(a[at], 0);
+					f = self; self = d ? d.value : undefined; l -= 1;
+				}
 				if (f !== undefined && (f === arrPush || f === arrUnshift || f === arrSplice) && plainArr(self)) {
-					n = mmax(n, est((len(self) + l) * regrown + mmax(l - len(self) / 4, 0) * 4 * elem + l * 5 * elem));
+					var g = (len(self) + l) * regrown + l * 5 * elem;
+					n = mmax(n, est(g + mmin(mmax(l - len(self) / 4, 0) * 4 * elem, mmax(nat.headroom() - g, 0))));
 					k += elem / 4; // the room its growth leaves
 				}
 				fits(n, what);
@@ -1699,6 +1708,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	counted(A, "Array.prototype.", "toSpliced", function (o, a) { return (len(o) + mmax(a.length - 2, 0)) * elem; }, null, "-nn", true);
 	counted(A, "Array.prototype.", "splice", function (o, a) { return (a.length < 2 ? len(o) : mmin(mmax(num(a[1], 0), 0), len(o))) * elem; }, null, "-nn", true);
 	arrSplice = A.splice;
+	nat.growers(arrPush, arrUnshift, arrSplice);
 	// match: a global regexp's matches (a string each: 32 bytes), from
 	// the regexp's [Symbol.match], called by String.prototype.match or
 	// not.
@@ -2066,7 +2076,11 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(quotedLen(call.Argument(0))) }),
 		vm.ToValue(jsMemScale), vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			return newJSIters(vm, call, float64(budget),
-				checker(m.Made, 0), checker(m.Peak, measures), func() float64 { return float64(m.Room()) },
+				checker(m.Made, 0), func(n float64, after func() float64, name string) {
+					checker(func(size int64, what func() string) error {
+						return m.PeakAfter(size, func() int64 { return int64(min(after(), n)) }, what)
+					}, measures)(n, name)
+				}, func() float64 { return float64(m.Room()) },
 				func(n float64) { m.Reserve(int64(n)) },
 				func(n float64) int64 { return m.Hold(int64(n)) }, func(n float64, gen int64) { m.Unhold(int64(n), gen) })
 		}),
