@@ -348,3 +348,39 @@ test('#692 limit twin: the same rows under a "-" rule read "813563102 access" as
     assert.equal(r.gate1.passed, true, fail);
     assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('813563102 access')), fail);
 }));
+
+// Two header words one space apart over one "=" run, each row a value
+// under each word one space apart and nothing more ("Name Peer" over
+// "596024227 Gi0/15"), or rows whose values under the first word start at
+// different places ("Vlan" over "8701" and "   3", the dates under "Next
+// Hop3"): the rows bear out the header cell's cut, so the "=" rule keeps
+// it, as generate-core/66 does (#692 review r1015a, fuzz s301-1496 and
+// s301-329).
+const NAME_PEER = [
+    ' Count   Port List                      Name Peer',
+    ' ======= ========================  ================',
+    ' 5       Sun Jan 15 05:28:41 2014  596024227 Gi0/15',
+    ' 1778989 Mon May 14 14:32:52 2012  740298983 eth80',
+    ' 84      Sat Apr 15 15:19:04 2014  685662602 alpha',
+    ' 37      Thu Jul 19 09:53:43 2012  656557854 Gi0/36',
+];
+test('#692: two header words over one "=" run, each row one value under each, read as two columns (or loud), not one', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...NAME_PEER)]));
+    if (!r.gate1.passed) return;
+    const recs = records(r.samples[0].output);
+    assert.ok(!recs.some(x => Object.values(x).some(v => /^\d+ \S+$/.test(String(v)))), fail);
+    assert.ok(recs.some(x => Object.values(x).includes(596024227) && Object.values(x).includes('Gi0/15')), fail);
+}));
+const VLAN_HOP = [
+    'Admin Oper   Count        Type2    Vlan Next Hop3                 Vlan9',
+    '==========   ============ ======== =============================  ===============',
+    'srv-517      err disabled cost=380 8701 Fri Aug 23 11:47:47 2024  Sep 24 23:35:31',
+    'srv-605                   vrf=375     3 Mon Jun 28 12:41:34 2012',
+];
+test('#692: values under the first of two header words over one "=" run, starting at different places, are a column of their own (or loud)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...VLAN_HOP)]));
+    if (!r.gate1.passed) return;
+    const recs = records(r.samples[0].output);
+    assert.ok(!recs.some(x => Object.values(x).some(v => /^\d+ \w{3} \w{3}/.test(String(v)))), fail);
+    assert.ok(recs.some(x => Object.values(x).includes(8701) || Object.values(x).includes('8701')), fail);
+}));
