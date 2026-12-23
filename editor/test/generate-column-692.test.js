@@ -635,6 +635,44 @@ for (const ch of ['-', '~']) {
     }));
 }
 
+// The same class where nothing else refuses the "=" reading (fuzz case
+// s1013-806, #692 round 5; s911-140 above is also refused by the guard on
+// values past the last run). The first table's rows pair with the "="
+// runs, the second table's one short row alone does not: read apart, the
+// first took the "=" reading and the second the header's cells, "Sep  8
+// 03:56:23" cut into "last" and "state_change", gate 1 passing. Taken
+// together they keep the generate-core/66 reading (loud); the "-" and "~"
+// twins read every row right.
+const TWO_EQ_ONE_SHORT = rule => lines(
+    'State     Last State Change    Mode       Vlan       Mode5',
+    `${rule('=======')}   ${rule('=================')}    ${rule('=======')}    ${rule('====')} ${rule('===========')}`,
+    'spare     Aug 11 12:17:34      none       Te1/ not present',
+    'srv-603   Jun 26 12:09:33      Te1/0/5    eth6  admin down',
+    '',
+    'State     Last State Change    Mode       Vlan       Mode5',
+    `${rule('=======')}   ${rule('=================')}    ${rule('=======')}    ${rule('====')} ${rule('===========')}`,
+    'Gi0/33    Sep  8 03:56:23',
+);
+const TWO_EQ_ONE_SHORT_TRUTH = [
+    ['spare', 'Aug 11 12:17:34', 'none', 'Te1/', 'not present'],
+    ['srv-603', 'Jun 26 12:09:33', 'Te1/0/5', 'eth6', 'admin down'],
+    ['Gi0/33', 'Sep  8 03:56:23'],
+];
+
+test('#692: a second "=" table under one header whose one short row does not pair keeps the first table off the "=" reading (or loud)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([TWO_EQ_ONE_SHORT(s => s)]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_ONE_SHORT_TRUTH), fail);
+}));
+
+for (const ch of ['-', '~']) {
+    test(`#692 twin: the table with one short row under "${ch}" rules reads every row, gate 1 passing`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([TWO_EQ_ONE_SHORT(s => s.replace(/=/g, ch))]));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_ONE_SHORT_TRUTH), fail);
+    }));
+}
+
 // Values past an "=" rule's last run (fuzz case s1001-465, #692 round 5).
 // generate-core/66 reads the header's cells and a column of its own past
 // them, right; read as a "-" rule's columns, the last run's column took

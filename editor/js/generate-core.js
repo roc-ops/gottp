@@ -3208,7 +3208,10 @@
      * last word could take the "=" reading where a table of full rows
      * under the same header refused it; read in one group, the short
      * rows' line then read a full row, its later values run into one
-     * field, gate 1 passing (#692 round 4, fuzz case s911-140).
+     * field, gate 1 passing (#692 round 4, fuzz case s911-140); or a
+     * second table of one short row read the header's cells while the
+     * first took the "=" reading, a date cut in two (round 5, fuzz case
+     * s1013-806).
      */
     function poolEqRules(perSample) {
         const byKey = new Map();
