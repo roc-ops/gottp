@@ -429,7 +429,9 @@
     //    A rule mixing "=" and "-" runs is still no column rule, nor is
     //    one over rows that end before their block does (a row pushed out
     //    of the table, eqClosed), nor one whose runs don't pair with the
-    //    header's words (eqPaired, review r1008a).
+    //    header's words (eqPaired, review r1008a), nor one with a row
+    //    value under no run (review r1008c). Tables under one header over
+    //    "=" rules take the reading together (poolEqRules).
     const GENERATOR_VERSION = 'generate-core/67';
 
     // ------------------------------------------------------------ samples
@@ -3123,7 +3125,8 @@
      *   under each run, none over the gap between the runs and none one
      *   space after a value under the first ("full duplex" under "Port
      *   List" over "==== ======" is one value);
-     * - no row value lies under two runs, and none, two spaces or more
+     * - every row value lies under a run (r1008c, header and rule right of
+ *   the rows), none under two runs, and none, two spaces or more
      *   after the value before it, starts past the last run and the
      *   last word, runs past the last run's end after a value under it,
      *   or lies under the same run as the value before it, where no row runs one value of words across that gap, a space
@@ -3163,6 +3166,17 @@
         // 25 13:43:18 2016". One word across it is not: "198.51.100.154/25"
         // over the gap of "192.0.2.90/28  full duplex".)
         const crossed = (a, b) => values.some(vs => vs.some(v => v.start < a && v.end > b && v.spaces.some(c => c >= a && c < b)));
+        // (Nor where a row value, padding inside it as above taken in,
+        // lies under no run: the rule's runs then don't mark the rows'
+        // columns, as where the header and rule sit right of the rows.
+        // #692 round 6, review r1008c, p/b.txt and fuzz case s1105-241.)
+        const whole = vs => vs.reduce((ws, v) => {
+            const p = ws[ws.length - 1];
+            if (p && crossed(p.end, v.start)) p.end = v.end;
+            else ws.push({ start: v.start, end: v.end });
+            return ws;
+        }, []);
+        if (values.some(vs => whole(vs).some(v => !runs.some(t => overlap(v, t) > 0)))) return false;
         if (toks.some(ts => ts.some((x, m) => m > 0 && x.start - ts[m - 1].end >= 2 && (x.start >= past || (valueEnd(ts, m) > last.end && overlap(ts[m - 1], last) > 0) || runs.some(t => overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0)) && !crossed(ts[m - 1].end, x.start)))) return false;
         for (let k = 1; k < words.length; k++) {
             const gap = words[k].start - words[k - 1].end;
@@ -3200,37 +3214,68 @@
     }
 
     /**
-     * poolEqRules makes the tables under one header over one "=" rule (the
-     * same lines, in any sample) take the "=" reading together or not at
-     * all: each such rule's rows (eqRows) are all those tables' rows, and
-     * it is closed (eqClosed) only where every one of them is. Judged one
-     * table at a time, a table of short rows that end before the header's
-     * last word could take the "=" reading where a table of full rows
-     * under the same header refused it; read in one group, the short
-     * rows' line then read a full row, its later values run into one
-     * field, gate 1 passing (#692 round 4, fuzz case s911-140); or a
+     * poolEqRules makes the tables under one header over "=" rules (the
+     * header's words at the same places in any sample, whatever its
+     * indent and whatever the rule) take the "=" reading together or not
+     * at all. Each table's rule is judged, by eqPaired, over all those
+     * tables' rows, shifted by the difference of indents; where every
+     * table's rule pairs, each rule's rows (eqRows) are all of them and it
+     * stays closed (eqClosed) only where every one is; where any refuses,
+     * none is closed and each table reads as generate-core/66 does.
+     * Judged one table at a time, a table of short rows that end before
+     * the header's last word could take the "=" reading where a table of
+     * full rows under the same header refused it; read in one group, the
+     * short rows' line then read a full row, its later values run into
+     * one field, gate 1 passing (#692 round 4, fuzz case s911-140); or a
      * second table of one short row read the header's cells while the
      * first took the "=" reading, a date cut in two (round 5, fuzz case
-     * s1013-806).
+     * s1013-806). One header over two rules of other run lengths
+     * (s1101-567) or at two indents (s1111-172) is one group too (round 6,
+     * review r1008c). A header indented with tabs groups only with the
+     * same line.
      */
     function poolEqRules(perSample) {
         const byKey = new Map();
         const walk = items => items.forEach(it => {
             if (it.kind === 'section') walk(it.body);
             if (it.kind !== 'table' || !it.rule || !/^[ \t]*=+(?:[ \t]+=+)+[ \t]*$/.test(it.rule.raw)) return;
-            const key = it.header.raw + '\n' + it.rule.raw;
+            const lead = /^[ \t]*/.exec(it.header.raw)[0];
+            const tabbed = lead.includes('\t');
+            const key = tabbed ? '\0' + it.header.raw : it.header.raw.slice(lead.length);
             if (!byKey.has(key)) byKey.set(key, []);
-            byKey.get(key).push(it);
+            byKey.get(key).push({ it, indent: tabbed ? 0 : lead.length });
         });
         perSample.forEach(walk);
         byKey.forEach(tables => {
-            const rules = [...new Set(tables.map(it => it.rule))];
+            const rules = [...new Set(tables.map(t => t.it.rule))];
             if (rules.length < 2) return;
-            const rows = [...new Set(tables.flatMap(it => it.rule.eqRows || it.rows))];
-            const closed = rules.every(r => r.eqClosed === true);
-            rules.forEach(r => {
-                r.eqRows = rows;
-                r.eqClosed = closed;
+            const own = tables.map(t => [...new Set(t.it.rule.eqRows || t.it.rows)]);
+            // Every row of the group in table i's frame, or null where a
+            // row can't be moved there (too few leading spaces).
+            const frame = i => {
+                const out = new Set(own[i]);
+                for (let j = 0; j < tables.length; j++) {
+                    if (j === i) continue;
+                    const d = tables[i].indent - tables[j].indent;
+                    for (const r of own[j]) {
+                        if (out.has(r)) continue;
+                        if (d === 0) out.add(r);
+                        else if (d > 0) out.add({ raw: ' '.repeat(d) + r.raw });
+                        else if (/^ */.exec(r.raw)[0].length >= -d) out.add({ raw: r.raw.slice(-d) });
+                        else return null;
+                    }
+                }
+                return [...out];
+            };
+            const unions = tables.map((t, i) => frame(i));
+            const pairs = tables.every((t, i) => {
+                const ruleToks = tokensOf(t.it.rule.raw);
+                return unions[i] && t.it.rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(x => /^=+$/.test(x.text)) &&
+                    eqPaired(tokensOf(t.it.header.raw), ruleToks, unions[i]);
+            });
+            tables.forEach((t, i) => {
+                if (pairs) t.it.rule.eqRows = unions[i];
+                t.it.rule.eqClosed = pairs;
             });
         });
     }

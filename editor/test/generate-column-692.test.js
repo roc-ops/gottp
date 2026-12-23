@@ -807,3 +807,162 @@ test('#692: two values two spaces apart under an "=" rule\'s last run are read a
     assert.ok(readsAll(records(r.samples[0].output), [['203.0.113.68', 'err disabled', 'not present'], ['192.0.2.2', 'no link', 'no link', '21']]), fail);
     assert.ok(readsAll(records(r.samples[1].output), [['203.0.113.138/27', '5', '36', 'eth3'], ['203.0.113.245/18', '4671']]), fail);
 }));
+
+// ---- Review r1008c (#692 round 6). ----
+
+// A header and its "=" rule indented past the rows (r1008c M1, p/b.txt):
+// "core" lies under no run, so the "=" runs pair with no row value and
+// mark no columns. Generate-core/66 reads each of these right, so must
+// /67, gate 1 passing (no digit header: no lucky right). Fuzz cases
+// s1105-241, s1102-1491 and s1112-226 (fzr indentRows) put such a table
+// after one whose rows sit under the runs.
+const RIGHT_OF_ROWS = [
+    ['p/b', [lines(
+        '      Mtu     Slot    Drops',
+        '      =====   ====    ======',
+        '    core    8       9',
+    )], [[['core', '8', '9']]]],
+    ['p/d', [lines(
+        ' Age            State     Port',
+        ' ============== ====== ========',
+        '203.0.113.23   8      4978406',
+        '198.51.100.30  S       649405',
+        '198.51.100.42  E        41363',
+    )], [[['203.0.113.23', '8', '4978406'], ['198.51.100.30', 'S', '649405'], ['198.51.100.42', 'E', '41363']]]],
+    ['p/e', [lines(
+        ' Mtu       Prefix  Out Errs  Area  State           Flags',
+        ' ========= ======= ========= ===== =============== ==========',
+        'Te1/0/7       ok  4410        dn  198.51.100.156  1',
+        'Gi0/7         55  2735170     41  198.51.100.11   A',
+    )], [[['Te1/0/7', 'ok', '4410', 'dn', '198.51.100.156', '1'], ['Gi0/7', '55', '2735170', '41', '198.51.100.11', 'A']]]],
+    ['s1105-241', [lines(
+        '    Mtu     Slot    Drops',
+        '    =====   ====    ======',
+        '      spare   8565    14328',
+        '      eth76   15      1860',
+        '      eth49   9589    873588',
+        '',
+        '      Mtu     Slot    Drops',
+        '      =====   ====    ======',
+        '    core    8       9',
+    )], [[['spare', '8565', '14328'], ['eth76', '15', '1860'], ['eth49', '9589', '873588'], ['core', '8', '9']]]],
+    ['s1102-1491', [lines(
+        'Summary of entries',
+        '',
+        '    Hop      Prefix    Admin State',
+        '    ======   ======    ===========',
+        '    Gi0/6    6         5691813747',
+        '    Gi0/44   2         8385197142',
+        '    trunk    14        3390109163',
+        '',
+        '      Hop      Prefix    Admin State',
+        '      ======   ======    ===========',
+        '    Gi0/26   5         3181038130',
+    )], [[['Gi0/6', '6', '5691813747'], ['Gi0/44', '2', '8385197142'], ['trunk', '14', '3390109163'], ['Gi0/26', '5', '3181038130']]]],
+    ['s1112-226', [lines(
+        '    Uptime       Unit  Name    Port',
+        '    ========= ======== ======= ================',
+        '    Gi0/3     1609595  281667  8188055340',
+        '    eth38     9802623  3875',
+        '    Te1/0/23   566329  898363  4355559258',
+        '    Gi0/24    6691139  299623',
+        '    trunk           8  34      8996226297',
+        '',
+        '     Uptime       Unit  Name    Port',
+        '     ========= ======== ======= ================',
+        '    Gi0/46     140117  4       8854655042',
+        '    srv-991        60  447452',
+    ), lines(
+        '    Uptime       Unit  Name    Port',
+        '    ========= ======== ======= ================',
+        '   active         50  94528',
+        '   eth87         946  75',
+        '   Te1/0/11   695513  623     3191404457',
+    )], [
+        [['Gi0/3', '1609595', '281667', '8188055340'], ['eth38', '9802623', '3875'], ['Te1/0/23', '566329', '898363', '4355559258'], ['Gi0/24', '6691139', '299623'], ['trunk', '8', '34', '8996226297'], ['Gi0/46', '140117', '4', '8854655042'], ['srv-991', '60', '447452']],
+        [['active', '50', '94528'], ['eth87', '946', '75'], ['Te1/0/11', '695513', '623', '3191404457']],
+    ]],
+];
+for (const [name, texts, truth] of RIGHT_OF_ROWS) {
+    test(`#692: an "=" table whose header and rule sit right of its rows reads every row, gate 1 passing, as on generate-core/66 (${name})`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named(texts));
+        assert.equal(r.gate1.passed, true, fail);
+        truth.forEach((rows, i) => assert.ok(readsAll(records(r.samples[i].output), rows), fail));
+    }));
+}
+
+// One header over two "=" rules of other run lengths (r1008c M2, p/h.txt,
+// fuzz case s1101-567). The first table's rows pair with its runs, the
+// second's ("no link" under "In Octets") do not: judged apart, the first
+// took the "=" reading and the second the header's cells, and read in
+// one group "admin down", "not present" and "no link" were cut in two,
+// gate 1 passing. Generate-core/66 is loud; the "-" and "~" twins read
+// every row right. The tables under one header (its words at one place,
+// whatever its indent or rule) take the "=" reading together or not at
+// all.
+const ONE_HEADER_TWO_RULES = rule => lines(
+    'Next Hop  In Q Depth  Tx Bytes      Drops       In Octets',
+    `${rule('=========')} ${rule('===========')} ${rule('=============')} ${rule('===========')} ${rule('=================')}`,
+    'Te1/0/3   1738732830  Apr 28 05:54  9917071097  not present',
+    'Te1/0/20  6903822087  Sep  2 22:11  540259675   admin down',
+    'eth60     2207852944  Jun 19 18:06  9784018066  not present',
+    '',
+    'Next Hop  In Q Depth  Tx Bytes      Drops       In Octets',
+    `${rule('========')}  ${rule('==========')}  ${rule('============')}  ${rule('==========')}  ${rule('===========')}`,
+    'srv-829   7389079686  Nov 21 21:51  1174244381  no link',
+    'standby   1245284740  Aug 22 01:59  5083047134  no link',
+);
+const ONE_HEADER_TWO_RULES_TRUTH = [
+    ['Te1/0/3', '1738732830', 'Apr 28 05:54', '9917071097', 'not present'],
+    ['Te1/0/20', '6903822087', 'Sep  2 22:11', '540259675', 'admin down'],
+    ['eth60', '2207852944', 'Jun 19 18:06', '9784018066', 'not present'],
+    ['srv-829', '7389079686', 'Nov 21 21:51', '1174244381', 'no link'],
+    ['standby', '1245284740', 'Aug 22 01:59', '5083047134', 'no link'],
+];
+
+test('#692: one header over two "=" rules of other run lengths reads every row (or loud), s1101-567', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([ONE_HEADER_TWO_RULES(s => s)]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), ONE_HEADER_TWO_RULES_TRUTH), fail);
+}));
+
+test('#692: the same two tables in two samples read every row (or loud)', withEngine(async (t, bridge) => {
+    const [a, b] = ONE_HEADER_TWO_RULES(s => s).split('\n\n');
+    const { r, fail } = await check(bridge, named([a + '\n', b]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), ONE_HEADER_TWO_RULES_TRUTH.slice(0, 3)), fail);
+    assert.ok(readsAll(records(r.samples[1].output), ONE_HEADER_TWO_RULES_TRUTH.slice(3)), fail);
+}));
+
+for (const ch of ['-', '~']) {
+    test(`#692 twin: one header over two "${ch}" rules of other run lengths reads every row, gate 1 passing`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([ONE_HEADER_TWO_RULES(s => s.replace(/=/g, ch))]));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(records(r.samples[0].output), ONE_HEADER_TWO_RULES_TRUTH), fail);
+    }));
+}
+
+// The same header at two indents (r1008c S1, fuzz case s1111-172): the
+// tables are judged together, each over all their rows shifted by the
+// headers' indent difference, so they never part into an "=" reading
+// and a header-cell one in one group.
+test('#692: one header at two indents over "=" rules reads every row (or loud), s1111-172', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        '  Proto   Total Rx Bytes    Last State Change   Total Rx Bytes2    Remote AS Number  Admin State',
+        '  ======= ================= =================== ================== ================= ================',
+        '    717   Sep 24 19:25      198.51.100.193      2575430175               7294184122   6090632488',
+        '      5   Jun 11 12:35      198.51.100.237      5052677854               1272081796   4567813161',
+        '      1   Jun  9 04:20      203.0.113.57        371447200                5716284387   5711953338',
+        '',
+        '   Proto   Total Rx Bytes    Last State Change   Total Rx Bytes2    Remote AS Number  Admin State',
+        '   ======= ================= =================== ================== ================= ================',
+        '  66325   Sep 28 16:39      192.0.2.37          5512599895                509355949   3302664382',
+    )]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), [
+        ['717', 'Sep 24 19:25', '198.51.100.193', '2575430175', '7294184122', '6090632488'],
+        ['5', 'Jun 11 12:35', '198.51.100.237', '5052677854', '1272081796', '4567813161'],
+        ['1', 'Jun  9 04:20', '203.0.113.57', '371447200', '5716284387', '5711953338'],
+        ['66325', 'Sep 28 16:39', '192.0.2.37', '5512599895', '509355949', '3302664382'],
+    ]), fail);
+}));
