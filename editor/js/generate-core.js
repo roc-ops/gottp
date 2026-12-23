@@ -1719,6 +1719,11 @@
                     // section of its own, keeps the reading of a rule that
                     // marks none, #692.)
                     if (rule) rule.eqClosed = i >= lines.length || lines[i].kind === 'blank' || lines[i].kind === 'sep';
+                    // (And its rows are all the table's, those after a
+                    // sentence among them too: an "=" rule pairs with its
+                    // header over all of them or none, so no part of a
+                    // table takes the "=" reading the rest refuses, #692.)
+                    if (rule) rule.eqRows = items.filter(it => it.kind === 'table' && it.rule === rule).flatMap(it => it.rows);
                     // (Rows ended by the header again over its rule again,
                     // line for line, indented more than the last row, a
                     // rule of "-" or "~" runs (tableRowsBy's repeated
@@ -3178,7 +3183,7 @@
         // the header's words, or whose rows disagree with the pairing
         // (eqPaired), #692 review r1008a.)
         const ruleToks = rule ? tokensOf(rule.raw) : [];
-        const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text)) && eqPaired(words, ruleToks, rows);
+        const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text)) && eqPaired(words, ruleToks, rule.eqRows ? [...new Set(rows.concat(rule.eqRows))] : rows);
         const runs = ruleToks.filter(t => /^(?:-+|~+)$/.test(t.text) || (eqRule && /^=+$/.test(t.text)));
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
             // Each run is a column of its own, two runs one space apart

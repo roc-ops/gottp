@@ -384,3 +384,26 @@ test('#692: values under the first of two header words over one "=" run, startin
     assert.ok(!recs.some(x => Object.values(x).some(v => /^\d+ \w{3} \w{3}/.test(String(v)))), fail);
     assert.ok(recs.some(x => Object.values(x).includes(8701) || Object.values(x).includes('8701')), fail);
 }));
+
+// A sentence among a table's rows parts them into two runs of rows under
+// one header and one "=" rule. The rule pairs with the header over all of
+// them or none: rows before the sentence that refuse the pairing ("half
+// duplex" under "Port List", a cell under each word) keep the rows after
+// it from the "=" reading too, so no part of the table reads by the "="
+// runs while the rest is cut by the header's cells (#692, fuzz s501-1033).
+const PROSE_EQ = [
+    'Mode             Admin Oper        Uptime           Port List       Count        Name',
+    '==============   ===============   ==============   ============    =========    ============',
+    '198.51.100.117   Feb 25 17:27:02   192.0.2.250      admin down      47636905',
+    '192.0.2.6        Nov 24 09:10:37   198.51.100.235   half duplex     805259172    192.0.2.118',
+    '203.0.113.253    Jul 11 11:50:16   203.0.113.12     full duplex     688516887    203.0.113.95',
+    'Note: entries below were learned on the standby unit.',
+    '192.0.2.156      Jul  3 16:32:07   203.0.113.204    err disabled    273828373',
+    '198.51.100.245   Nov 15 00:30:25   198.51.100.140   full duplex     382746452    192.0.2.51',
+];
+test('#692: rows after a sentence among the rows take no "=" reading the rows before it refuse (gate 1 fails, or every "Port List" is whole)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...PROSE_EQ)]));
+    if (!r.gate1.passed) return;
+    const recs = records(r.samples[0].output);
+    for (const v of ['half duplex', 'full duplex', 'err disabled']) assert.ok(recs.some(x => Object.values(x).includes(v)), `${v}: ${fail}`);
+}));
