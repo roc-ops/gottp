@@ -4,6 +4,14 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+### Library format
+
+No change.
+
+### Added
+
+- **A written promise for a library's format version** ([#1026](https://github.com/roc-ops/gottp/issues/1026), [ADR 0008](docs/adr/0008-format-version-promise.md)). A library that loads cleanly as format version 1 loads with every later gottp that reads version 1, and means the same. `format_version` rises only when that would stop being true, and a release that introduces a new format version still reads the old one for at least 12 months. Additions don't raise it, so a project that depends on the format names the format version and a minimum gottp release; v0.5.5 is the baseline. From this release on, each release says under "Library format" whether the format changed: no change, an addition and the release it needs, or a new format version. Documentation only: nothing in the format or the loader changed.
+
 ## [v0.5.5] - 2026-12-14
 
 Fewer silent wrong values, with `generate-core/53`. `gottp parse --strict` fails a parse that passes with warnings. Gate 1 accepts one header line as one group's `_start_` and another's `_end_`. Generate reads same-width `|` tables under the headers structure proves, makes a ruled `|` header over a capitalized row loud instead of misread, and leaves fewer silent wrong values in fixed-width tables. Python-style `<vars>` bodies are read as Python TTP runs them, or refused with a warning or error where gottp can't match it.

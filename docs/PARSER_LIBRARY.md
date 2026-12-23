@@ -64,13 +64,27 @@ schema:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `format_version` | yes | The folder format version, `1`. It is not the library's version. |
+| `format_version` | yes | The folder format version, `1`. It is not the library's version. What it promises, and when it rises, is in [Format version and additions](#format-version-and-additions). |
 | `id` | yes | A random lowercase UUID written when the library is created. It ties the library to its anonymizer key, which is kept outside the library. |
 | `name` | yes | The library's name. |
 | `description` | no | Free text. |
 | `schema.namespace_base` | no | Base of schema namespaces. Default `urn:gottp:parser`. A `schema:` block must set it. |
 
 A library has no version field. Its version identity is its library digest.
+
+### Format version and additions
+
+[ADR 0008](adr/0008-format-version-promise.md) says what `format_version` promises: a library that loads cleanly as format version 1 with a gottp release loads with every later release that reads version 1, and means the same. The number rises only when that would stop being true, and the release that introduces a new format version still reads the old one, for at least 12 months.
+
+An addition (a new optional field, file or folder, a new allowed value, a new kind of parser) does not raise the number. Because the files are decoded strictly ([Loading](#loading)), a gottp from before an addition fails on a library that uses it. So a project that depends on this format names two things: the format version, and the minimum gottp release it accepts. The baseline is **format version 1 as v0.5.5 reads it**; additions made before v0.5.5 are not listed.
+
+Additions to format version 1 since v0.5.5, and the release a library that uses one needs:
+
+| Addition | Needs gottp |
+|---|---|
+| None yet. | |
+
+Each release's section in [`CHANGELOG.md`](../CHANGELOG.md) says under "Library format" whether the format changed.
 
 ## `platform.yaml`
 

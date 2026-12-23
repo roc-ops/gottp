@@ -115,7 +115,7 @@ make -C editor wasm GOTTP_VERSION=v0.5.0
 
 A release is two tags on the same commit of `main`: `vX.Y.Z` (the root module) and `cmd/gottp/vX.Y.Z` (the command's module).
 
-1. In a pull request: in `cmd/gottp/go.mod`, require `github.com/roc-ops/gottp vX.Y.Z`, and change the version in the root `go.work`'s `replace` to match; turn `## [Unreleased]` into `## [vX.Y.Z] - <date>` in `CHANGELOG.md` (the release notes are that section).
+1. In a pull request: in `cmd/gottp/go.mod`, require `github.com/roc-ops/gottp vX.Y.Z`, and change the version in the root `go.work`'s `replace` to match; turn `## [Unreleased]` into `## [vX.Y.Z] - <date>` in `CHANGELOG.md` (the release notes are that section). The section must have a `### Library format` heading, saying "No change." when nothing changed (ADR 0008).
 2. `cmd/gottp/go.sum` must hold the hash of the root module as tagged. The root module's zip leaves out `cmd/gottp`, so the hash can be computed before tagging, but it covers every other file: any commit to the root module changes it. On the commit to tag, run `.github/scripts/release-sum.sh vX.Y.Z`: it tags a local clone, checks the hash and runs `go install github.com/roc-ops/gottp/cmd/gottp@vX.Y.Z` against it. If the hash is stale, `--fix` (on a branch checked out at that commit) updates `cmd/gottp/go.sum`; merge that change through a pull request (it doesn't change the root module's hash) and run the script again on the merge commit.
 3. Tag the commit the script passed, with annotated tags, and push both at once: `git push --atomic origin cmd/gottp/vX.Y.Z vX.Y.Z`. The root tag runs `.github/workflows/release.yml` (binaries for Linux, macOS and Windows on amd64 and arm64, `SHA256SUMS`, the GitHub release, titled from the tag message's first line) and the Pages deploy; `cmd/gottp/vX.Y.Z` runs neither.
 
@@ -140,6 +140,7 @@ This needs no Python. `test/ttpsuite/known_failures.json` lists every case that 
 ## Conventions
 
 - **CHANGELOG**: add each user-visible change under `## [Unreleased]` in `CHANGELOG.md`.
+- **Library format**: a change to what the library loader reads is an addition, a correction or a new format version ([ADR 0008](docs/adr/0008-format-version-promise.md)). Say which under `### Library format` in `## [Unreleased]`, and add an addition to the table in [Format version and additions](docs/PARSER_LIBRARY.md#format-version-and-additions). A change after which a library that loaded cleanly would stop loading, or would mean something else, needs a new format version and is not made without a decision.
 - **Differences from Python TTP**: record each one in `test/comparison/KNOWN_DIFFERENCES.md` and in `docs/source/Differences from Python TTP.rst`. The two lists must agree.
 - **Docs**: when behaviour changes, update `docs/USER_GUIDE.md`, `docs/MIGRATION_GUIDE.md` or the reference under `docs/source/` too.
 
