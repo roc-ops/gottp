@@ -684,20 +684,26 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// Array(1e6).fill(1.5) and a for-of failed at 1.35 times what they
 	// take). It is counted the 40 it makes (densified), the rebase after
 	// crediting the 24 of them that are garbage (#959 review r1016e M1:
-	// counted 16, a fill alone passed at 1.58 times the budget). Its last
+	// counted 16, a fill alone passed at 1.58 times the budget), asked
+	// before the write that makes it dense (#959 review r1016f S1: a fill
+	// of an array made twice as long as its items failed only once the
+	// heap was 1.53 times the budget). Its last
 	// item is what fill sets there; a calm array with quiet prototypes
 	// and room for items has no setter or trap to see the order. Its
 	// items are then counted, all one value: an iteration of it doesn't
 	// count them again (sourced). A dense array's fill makes nothing.
 	wrap(A, "Array.prototype.", "fill", function (o, a) {
-		var n = span(o, a, 1, 2), l = len(o), whole = l > 0 && n === l, dense = l > 0 && 0 in o && (l - 1) in o, per = elem;
+		var n = span(o, a, 1, 2), l = len(o), whole = l > 0 && n === l, dense = l > 0 && 0 in o && (l - 1) in o;
 		if (!dense && whole && n * grown >= small && !((l - 1) in o) && calm(o) && isExt(o) && quiet()) {
+			// Asked before the write, which makes the array dense.
+			var m = est(n * densified);
+			if (m >= small) check(m, "Array.prototype.fill");
 			o[l - 1] = a[0];
-			dense = true;
-			per = densified;
+			if (whole && kind(o) === 1) apply(wmSet, sourced, [o, l]);
+			return 0;
 		}
 		if (whole && kind(o) === 1) apply(wmSet, sourced, [o, l]);
-		return n * (dense ? per : grown);
+		return n * (dense ? elem : grown);
 	}, false, null, "--nn", true, true);
 	// join reads each item once and converts it once (#952 review r952h
 	// M2, S1): a length getter, a Proxy or an item's toString can't give

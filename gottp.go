@@ -369,7 +369,11 @@ type MacroLimits struct {
 	// is held until its callee returns, with 32 bytes more for each item
 	// goja's stack holds already when the spread will grow it, and the
 	// garbage measured after a runtime collection is bounded by what was
-	// allocated since. Array(n).fill(x) counts 40 bytes an item. A call's spread asks 84 bytes an item more, and 112
+	// allocated since. Each of a call's several spreads asks what the
+	// earlier ones hold beside its own; a spread into push, unshift or
+	// splice of an array asks 20 bytes for each item the array will
+	// hold. Array(n).fill(x) counts 40 bytes an item, asked before it
+	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
 	// more when the function it reaches makes an arguments object of
 	// them: one that reads arguments, called directly, bound, through
 	// Function.prototype.call, or with the spread given to bind (its

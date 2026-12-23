@@ -499,7 +499,10 @@ object of them (one that reads ``arguments``, called directly, bound, through
 ``Function.prototype.call``, or with the spread given to ``bind``), or when
 gottp can't resolve the callee (a ``Proxy``, a bound ``call``, one the spread's
 own items name), held until the callee returns, and 32 bytes more for each
-item goja's stack holds already when the spread will grow it; and the garbage a macro
+item goja's stack holds already when the spread will grow it; each of a call's
+several spreads asks what the earlier ones hold beside its own, and a spread
+into ``push``, ``unshift`` or ``splice`` of an array asks 20 bytes for each
+item the array will hold, its old copy beside the new as it grows; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap. Other parses' garbage and the

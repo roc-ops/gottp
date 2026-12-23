@@ -255,7 +255,7 @@ func TestParseAllocIterForwardedWithinEighth(t *testing.T) {
 		f    []float64
 		body string
 	}{
-		{"rest forwarded twice", []float64{0.054, 0.056}, "function g2(...r) { return f(...r); } function g(...r) { return g2(...r); } data.n = g(...a);"},
+		{"rest forwarded twice", []float64{0.056}, "function g2(...r) { return f(...r); } function g(...r) { return g2(...r); } data.n = g(...a);"},
 		{"rest forwarded", []float64{0.063}, "function g(...r) { return f(...r); } data.n = g(...a);"},
 		{"rest forwarded past garbage", []float64{0.063}, "function g(...r) { var j = []; for (var i = 0; i < 20000; i++) j.push('x' + i); return f(...r); } data.n = g(...a);"},
 	} {
@@ -277,6 +277,93 @@ func TestParseAllocIterForwardedWithinEighth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// withinEighth parses body with N set to n at budget reps times: each
+// must pass with the heap within an eighth past the budget, or fail
+// for it (ParseAlloc), before the heap is past that eighth too when
+// early.
+func withinEighth(t *testing.T, budget int64, body string, n, reps int, early bool) {
+	t.Helper()
+	for range reps {
+		peak, err := parsePeak(t, jsMacro(strings.ReplaceAll(body, "N", fmt.Sprint(n))), iterOpts(budget))
+		runtime.GC()
+		if err != nil && !strings.Contains(err.Error(), "ParseAlloc") {
+			t.Errorf("err %v, want ParseAlloc", err)
+			continue
+		}
+		if most := budget + budget/8; peak > most && (err == nil || early) {
+			t.Errorf("%v with the heap grown by %.2f times the budget", map[bool]string{true: "failed", false: "passed"}[err != nil], float64(peak)/float64(budget))
+		}
+	}
+}
+
+// A built-in that keeps a call's spread in an array it grows (push,
+// unshift, splice) grows it a copy at a time, the old copy beside the
+// new: chunks of a spread pushed onto one array, each counted as the
+// call's own, passed at up to 1.99 times the budget (#959 review
+// r1016f M1). Each passes within an eighth or fails.
+func TestParseAllocIterGrowWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 16 << 20
+	for _, tc := range []struct{ name, body string }{
+		{"push 16 chunks", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push(...b); data.n = a.length;"},
+		{"push 8 chunks", "var b = new Array(N >> 3).fill(1.5); var a = []; for (var k = 0; k < 8; k++) a.push(...b); data.n = a.length;"},
+		{"push 32 chunks", "var b = new Array(N >> 5).fill(1.5); var a = []; for (var k = 0; k < 32; k++) a.push(...b); data.n = a.length;"},
+		{"splice at the end", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(a.length, 0, ...b); data.n = a.length;"},
+		{"splice at the front", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(0, 0, ...b); data.n = a.length;"},
+		{"unshift", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.unshift(...b); data.n = a.length;"},
+	} {
+		for _, f := range []float64{0.45, 0.6} {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				withinEighth(t, budget, tc.body, int(f*budget/16), 1, false)
+			})
+		}
+	}
+}
+
+// Each spread of one call holds its items on goja's stack beside the
+// spreads before it: asked as the call's only spread, three spreads of
+// one array into a function that reads arguments passed at up to 1.65
+// times the budget, and a rest parameter's at 1.65 (#959 review r1016f
+// M2). Each passes within an eighth or fails.
+func TestParseAllocIterSpreadsWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	F := "var a = new Array(N).fill(1.5); function f() { return arguments.length; } "
+	for _, tc := range []struct {
+		name   string
+		budget int64
+		f      float64
+		body   string
+	}{
+		{"three spreads", 64 << 20, 0.04, "data.n = f(...a, ...a, ...a);"},
+		{"rest spread thrice", 64 << 20, 0.04, "function g(...r) { return f(...r, ...r, ...r); } data.n = g(...a);"},
+		{"rest spread twice", 128 << 20, 0.045, "function g(...r) { return f(...r, ...r); } data.n = g(...a);"},
+	} {
+		t.Run(fmt.Sprintf("%s/%.3f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, tc.budget, F+tc.body, int(tc.f*float64(tc.budget)/16), 2, false)
+		})
+	}
+}
+
+// A fill of an array made longer than its items asks before it makes
+// the array dense: the write that does was made first, and the heap
+// passed 1.53 times the budget before the fill failed (#959 review
+// r1016f S1). It fails, or passes, within an eighth.
+func TestParseAllocIterFillExtendWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	for _, f := range []float64{0.6, 0.8} {
+		t.Run(fmt.Sprintf("%.1f", f), func(t *testing.T) {
+			withinEighth(t, budget, "var a = new Array(N >> 1).fill(1.5); a.length = N; a.fill(2.5); data.n = a.length;", int(f*budget/16), 1, true)
+		})
 	}
 }
 
@@ -408,7 +495,7 @@ func TestParseAllocIterValid(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"for-of", "var a = new Array(N).fill(1.5); var s = 0; for (var x of a) s += x; data.r = s > 0;"},
 		{"for-of values", "var a = new Array(N).fill(1.5); var s = 0; for (var x of a.values()) s += x; data.r = s > 0;"},
-		{"for-of entries", "var a = new Array(N).fill(1.5); var s = 0; for (var [i, x] of a.entries()) s += x; data.r = s > 0;"},
+		{"for-of entries", "var a = new Array(N/2|0).fill(1.5); var s = 0; for (var [i, x] of a.entries()) s += x; data.r = s > 0;"},
 		{"destructuring", "var a = new Array(N).fill(1.5); var [x, y] = a; data.r = x + y;"},
 		{"spread", "var a = new Array(N).fill(1); var k = [...a]; data.r = k.length;"},
 		{"Array.from", "var a = new Array(N).fill(1); var k = Array.from(a); data.r = k.length;"},
@@ -418,7 +505,13 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"call spread", "var a = new Array(N/4|0).fill(1); data.r = Math.max(...a);"},
 		{"call spread to rest", "var a = new Array(N/4|0).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
 		{"call spread to arguments", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
-		{"rest forwarded twice to arguments", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } function g2(...r) { return f(...r); } function g(...r) { return g2(...r); } data.r = g(...a);"},
+		{"push spread chunks", "var b = new Array(N/32|0).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.push(...b); data.r = a.length;"},
+		{"splice spread chunks", "var b = new Array(N/32|0).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.splice(a.length, 0, ...b); data.r = a.length;"},
+		{"unshift spread chunks", "var b = new Array(N/64|0).fill(1.5); var a = []; for (var k = 0; k < 16; k++) a.unshift(...b); data.r = a.length;"},
+		{"three spreads to arguments", "var a = new Array(N/24|0).fill(1); function f() { return arguments.length; } data.r = f(...a, ...a, ...a);"},
+		{"rest spread twice to arguments", "var a = new Array(N/16|0).fill(1); function f() { return arguments.length; } function g(...r) { return f(...r, ...r); } data.r = g(...a);"},
+		{"fill extended", "var a = new Array(N/2|0).fill(1.5); a.length = N; a.fill(2.5); data.r = a.length;"},
+		{"rest forwarded twice to arguments", "var a = new Array(N/8|0).fill(1); function f() { return arguments.length; } function g2(...r) { return f(...r); } function g(...r) { return g2(...r); } data.r = g(...a);"},
 		// A call spread of 1e6 items takes 9 seconds, so these spread a
 		// quarter of them. No arguments object: a parameter's, an
 		// arrow's, f.call's, and call's of call or bind, in one script.

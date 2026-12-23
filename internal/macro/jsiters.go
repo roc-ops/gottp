@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"runtime/metrics"
+	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -61,6 +62,9 @@ type jsIters struct {
 	// callFn and bindFn are Function.prototype.call and bind, whose
 	// callee is their this (makesArgs).
 	callFn, bindFn *goja.Object
+	// growers are Array.prototype's push, unshift and splice once the
+	// prelude has wrapped them (grows), read at the first call's spread.
+	growers []goja.Value
 }
 
 // newJSIters makes the prelude's iterator wrappers: its arguments are
@@ -145,6 +149,7 @@ type iterState struct {
 	hold, holdCall       float64 // what of each is held past what is counted (ask)
 	res                  float64 // what of it the Meter holds for this step (Reserve), till its last item
 	below                float64 // what of call a copy of goja's stack below its items holds (stackCopies)
+	grow                 float64 // what a call's spread of it holds past call in the array its callee grows (grows)
 	wait                 int
 	what                 goja.Value
 	// argsOnly is whether only a call's spread that makes an arguments
@@ -160,13 +165,17 @@ type iterState struct {
 
 // jsHold is a call's while its callee runs: the stack's marker at at,
 // the callee at callee (callArgs), what the Meter holds for it (n,
-// Meter.Hold) and the count's generation then.
+// Meter.Hold) and the count's generation then. top is the stack's
+// length past the spread's items: a later spread of the same call finds
+// the stack at least that long. grow is what the array the callee grows
+// with the items holds past them at its growth (grows). prior is what
+// the same call's earlier spreads held (callArgs).
 type jsHold struct {
-	at, calleeAt int
-	callee       goja.Value
-	n            float64
-	native       bool
-	gen          int64
+	at, calleeAt, top int
+	callee            goja.Value
+	n, grow, prior    float64
+	native            bool
+	gen               int64
 }
 
 func (s *jsIters) seen(o *goja.Object, st *iterState) {
@@ -435,8 +444,8 @@ func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 	}
 	s.unheld()
 	fits := func(n float64) bool { return n < s.budget/32 || n <= s.room() }
-	if l*kept <= s.budget && fits(max(st.peak, st.call)) {
-		if fits(l*(callPeak+argsPeak) + st.below) {
+	if l*kept <= s.budget && fits(max(st.peak, st.call+st.grow)) {
+		if fits(l*(callPeak+argsPeak) + st.below + st.grow) {
 			return
 		}
 		st.argsOnly = true
@@ -473,7 +482,7 @@ func (s *jsIters) asked(st *iterState, by int) {
 			st.call += (st.call - st.below) / callPeak * argsPeak
 			st.holdCall = st.call
 		}
-		s.peak(st.call, st.what.String())
+		s.peak(st.call+st.grow, st.what.String())
 		st.res = st.holdCall
 	default:
 		return
@@ -495,14 +504,21 @@ func (s *jsIters) asked(st *iterState, by int) {
 // built-in's call (Math.max) returns before any spread of the script's
 // can run, and holds nothing.
 func (s *jsIters) callHeld(st *iterState, l float64) {
+	if s.call.grow > 0 {
+		s.call.grow += l * peakSlack
+	}
+	st.grow = s.call.grow
 	if s.call.native {
 		return
 	}
+	st.grow += s.call.prior
 	st.held = s.call
-	st.held.n = l * callHold
+	st.held.top = s.call.at + int(l)
+	st.held.n = s.call.prior + l*callHold
 	if s.args {
 		st.held.n += l * argsPeak
 	}
+	s.call.prior = 0
 }
 
 // unheld lets go of what the Meter holds for calls whose callees have
@@ -725,6 +741,7 @@ func jsInstrName(in reflect.Value) string {
 // the marker isn't found (it is goja's own symbol, not one a script
 // named as it: #959 review r1016c MF-A), it does.
 func (s *jsIters) callArgs(f *goja.StackFrame) bool {
+	old := s.call
 	s.call = jsHold{}
 	code, pc, _ := jsFrameCode(f)
 	if !code.IsValid() {
@@ -754,18 +771,40 @@ func (s *jsIters) callArgs(f *goja.StackFrame) bool {
 		return true
 	}
 	// A call that starts where another's marker was is past that one's
-	// return (unheld).
-	for len(s.holds) > 0 && s.holds[len(s.holds)-1].at >= at {
+	// return (unheld), but a later spread of the same call finds its
+	// marker, its callee and its earlier spreads' items still on the
+	// stack, which the holds of those spreads stay for (#959 review
+	// r1016f M2: f(...a, ...a, ...a), each spread asked as the call's
+	// only one, passed at 1.64 times the budget).
+	// The later spread asks and holds what the earlier ones held, in its
+	// own Peak: a rebase that Peak makes counts from the live heap, which
+	// a hold left out, and the arguments object of them all is made only
+	// once the last is done.
+	prior := 0.0
+	for len(s.holds) > 0 {
 		h := s.holds[len(s.holds)-1]
+		if h.at < at {
+			break
+		}
 		s.unhold(h.n, h.gen)
 		s.holds = s.holds[:len(s.holds)-1]
+		if h.at == at && len(stack) >= h.top && h.calleeAt < len(stack) && stack[h.calleeAt] == h.callee {
+			prior = h.n
+			break
+		}
 	}
 	callee := at + 2 // a call's (or eval's): the marker, this, the callee, its arguments
 	if kind == "_newVariadic" {
 		callee = at + 1 // the marker, the callee, its arguments
 	}
 	if callee < len(stack) {
-		s.call = jsHold{at: at, calleeAt: callee, callee: stack[callee], native: jsNative(stack[callee], s)}
+		if prior == 0 && old.prior > 0 && old.at == at && old.calleeAt == callee && old.callee == stack[callee] {
+			prior = old.prior // popped by this spread's first look (arrayIter's source)
+		}
+		s.call = jsHold{at: at, calleeAt: callee, callee: stack[callee], native: jsNative(stack[callee], s), prior: prior}
+		if kind != "_newVariadic" {
+			s.call.grow = s.grows(stack[callee], stack[at+1])
+		}
 	}
 	switch {
 	case kind == "" || kind == "_superCallVariadic":
@@ -774,6 +813,34 @@ func (s *jsIters) callArgs(f *goja.StackFrame) bool {
 		return at+1 >= len(stack) || s.makesArgs(stack[at+1], nil, stack[at+2:], 0)
 	}
 	return at+2 >= len(stack) || s.makesArgs(stack[at+2], stack[at+1], stack[at+3:], 0)
+}
+
+// grows is what an array this, which callee (push, unshift or splice)
+// grows with a call's spread, holds past the items at its growth, but
+// for the spread's own items' share (callHeld): goja grows it a copy at
+// a time, by a quarter, and the old copy is garbage beside the new
+// (peakSlack an item it has). 0 for any other call. The items it keeps
+// are counted as the spread steps them (#959 review r1016f M1: sixteen
+// chunks of a spread pushed onto one array, asked the call's own peak
+// alone, passed at 1.99 times the budget).
+func (s *jsIters) grows(callee, this goja.Value) float64 {
+	if s.growers == nil {
+		s.growers = []goja.Value{}
+		if a, ok := s.vm.Get("Array").(*goja.Object); ok {
+			if p, ok := a.Get("prototype").(*goja.Object); ok {
+				for _, name := range []string{"push", "unshift", "splice"} {
+					if f, ok := p.Get(name).(*goja.Object); ok {
+						s.growers = append(s.growers, f)
+					}
+				}
+			}
+		}
+	}
+	o, ok := this.(*goja.Object)
+	if !ok || !slices.Contains(s.growers, callee) {
+		return 0
+	}
+	return max(s.length(o), 1) * peakSlack
 }
 
 // jsNative reports whether v is a built-in (a Go function) a call of
