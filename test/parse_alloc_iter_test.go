@@ -200,6 +200,86 @@ func TestParseAllocIterPeakWithinEighth(t *testing.T) {
 	}
 }
 
+// A fill of the whole of an array new Array(n) made asks what goja
+// makes of it: a slot an item, made dense at an eighth of the way, 40
+// bytes an item made and 16 kept (#959 review r1016e M1: asked at 16,
+// a fill alone of 0.7 to 0.96 times the budget in items of 16 bytes
+// passed at 1.17 to 1.58 times it, and one followed by a for-of at 16
+// MiB at up to 1.40).
+func TestParseAllocIterFillWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	for _, tc := range []struct {
+		name   string
+		budget int64
+		body   string
+	}{
+		{"fill", 64 << 20, "var a = new Array(N).fill(1.5); data.n = a.length;"},
+		{"fill then for-of", 16 << 20, "var a = new Array(N).fill(1.5); var c = 0; for (var x of a) c++; data.n = c;"},
+	} {
+		for _, f := range []float64{0.7, 0.8, 0.96} {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				n := int(f * float64(tc.budget) / 16)
+				for range 2 {
+					peak, err := parsePeak(t, jsMacro(strings.ReplaceAll(tc.body, "N", fmt.Sprint(n))), iterOpts(tc.budget))
+					runtime.GC()
+					if err != nil {
+						if !strings.Contains(err.Error(), "ParseAlloc") {
+							t.Errorf("err %v, want ParseAlloc", err)
+						}
+						continue
+					}
+					if most := tc.budget + tc.budget/8; peak > most {
+						t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/float64(tc.budget))
+					}
+				}
+			})
+		}
+	}
+}
+
+// A call's spread on goja's stack grows it a copy at a time, each copy
+// holding the items of the calls it runs in beside the new: a rest
+// parameter forwarded twice, its last spread asked for its own items
+// only, passed at up to 1.19 times a 128 MiB budget, and once at 1.15
+// (#959 review r1016e M2). Each passes within an eighth or fails.
+func TestParseAllocIterForwardedWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 128 << 20
+	F := "var a = new Array(N).fill(1.5); function f() { return arguments.length; } "
+	for _, tc := range []struct {
+		name string
+		f    []float64
+		body string
+	}{
+		{"rest forwarded twice", []float64{0.054, 0.056}, "function g2(...r) { return f(...r); } function g(...r) { return g2(...r); } data.n = g(...a);"},
+		{"rest forwarded", []float64{0.063}, "function g(...r) { return f(...r); } data.n = g(...a);"},
+		{"rest forwarded past garbage", []float64{0.063}, "function g(...r) { var j = []; for (var i = 0; i < 20000; i++) j.push('x' + i); return f(...r); } data.n = g(...a);"},
+	} {
+		for _, f := range tc.f {
+			t.Run(fmt.Sprintf("%s/%.3f", tc.name, f), func(t *testing.T) {
+				n := int(f * budget / 16)
+				for range 2 {
+					peak, err := parsePeak(t, jsMacro(strings.ReplaceAll(F+tc.body, "N", fmt.Sprint(n))), iterOpts(budget))
+					runtime.GC()
+					if err != nil {
+						if !strings.Contains(err.Error(), "ParseAlloc") {
+							t.Errorf("err %v, want ParseAlloc", err)
+						}
+						continue
+					}
+					if most := int64(budget + budget/8); peak > most {
+						t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A step over an array a push loop just made comes with the heap
 // holding what the loop made since the runtime's last collection, which
 // the count's items cancelled from the garbage measured (#959 review
@@ -338,6 +418,7 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"call spread", "var a = new Array(N/4|0).fill(1); data.r = Math.max(...a);"},
 		{"call spread to rest", "var a = new Array(N/4|0).fill(1); function f(...r) { return r.length; } data.r = f(...a);"},
 		{"call spread to arguments", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } data.r = f(...a);"},
+		{"rest forwarded twice to arguments", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } function g2(...r) { return f(...r); } function g(...r) { return g2(...r); } data.r = g(...a);"},
 		// A call spread of 1e6 items takes 9 seconds, so these spread a
 		// quarter of them. No arguments object: a parameter's, an
 		// arrow's, f.call's, and call's of call or bind, in one script.

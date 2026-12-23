@@ -147,3 +147,50 @@ func TestJSItersItemsBytes(t *testing.T) {
 		t.Errorf("turns: counted %.0f bytes, want just past %d", got, 1<<16)
 	}
 }
+
+// A typed array counts its items' bytes, not a property an index
+// (#959 review r1016e S2: counted 80 bytes an item of 8).
+func TestJSItersTypedBytes(t *testing.T) {
+	vm := goja.New()
+	for _, tc := range []struct {
+		src  string
+		want float64
+	}{
+		{"new Float64Array(1000)", jsObjBytes + 8000},
+		{"new Uint8Array(1000)", jsObjBytes + 1000},
+		{"new Int32Array(new ArrayBuffer(4096), 1024, 10)", jsObjBytes + 40},
+	} {
+		v, err := vm.RunString(tc.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := jsObjectBytes(v.ToObject(vm), 1e15); got != tc.want {
+			t.Errorf("%s: counted %.0f bytes, want %.0f", tc.src, got, tc.want)
+		}
+	}
+}
+
+// An array's count stands while its length does and the heap has
+// allocated less than the larger of small and a sixteenth of it since
+// (#959 review r1016e S1).
+func TestJSWalkFresh(t *testing.T) {
+	w := jsWalk{n: 1 << 24, l: 1000, allocs: 5000}
+	for _, tc := range []struct {
+		l    int
+		at   uint64
+		want bool
+	}{
+		{1000, 5000, true},
+		{1000, 5000 + 1<<20 - 1, true},
+		{1000, 5000 + 1<<20, false},
+		{1001, 5000, false},
+		{1000, 4000, false},
+	} {
+		if got := w.fresh(tc.l, tc.at, 1<<16); got != tc.want {
+			t.Errorf("l %d, at %d: fresh %v, want %v", tc.l, tc.at, got, tc.want)
+		}
+	}
+	if small := (jsWalk{n: 1000, l: 10}); !small.fresh(10, 1<<16-1, 1<<16) || small.fresh(10, 1<<16, 1<<16) {
+		t.Error("a small count stands for less than small allocated")
+	}
+}

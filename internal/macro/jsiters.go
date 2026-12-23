@@ -3,9 +3,11 @@ package macro
 import (
 	"math"
 	"reflect"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"unsafe"
+	"weak"
 
 	"github.com/dop251/goja"
 )
@@ -44,7 +46,11 @@ type jsIters struct {
 	call jsHold
 	// charged is a WeakMap of the arrays whose items made counted (the
 	// script's own, uncounted: a push loop's), to the bytes counted.
-	charged        goja.Value
+	charged goja.Value
+	// walks are the arrays source last counted, each with its length
+	// and the heap's allocations then (jsWalk).
+	walks          map[weak.Pointer[goja.Object]]jsWalk
+	allocs         []metrics.Sample
 	last, prev     *goja.Object
 	lastSt, prevSt *iterState
 	pending        float64
@@ -71,6 +77,7 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 		charged: call.Argument(8),
 		budget:  budget, made: made, peak: peak, room: room, reserve: reserve,
 		hold: hold, unhold: unhold,
+		walks: map[weak.Pointer[goja.Object]]jsWalk{}, allocs: []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}},
 	}
 	if fn, ok := vm.Get("Function").(*goja.Object); ok {
 		if p, ok := fn.Get("prototype").(*goja.Object); ok {
@@ -137,6 +144,7 @@ type iterState struct {
 	peak, call           float64 // what a spread and a call's spread of it would hold at once (ask)
 	hold, holdCall       float64 // what of each is held past what is counted (ask)
 	res                  float64 // what of it the Meter holds for this step (Reserve), till its last item
+	below                float64 // what of call a copy of goja's stack below its items holds (stackCopies)
 	wait                 int
 	what                 goja.Value
 	// argsOnly is whether only a call's spread that makes an arguments
@@ -416,7 +424,8 @@ func (s *jsIters) sized(l, kept float64, what goja.Value) *iterState {
 // such a call's spread asks (#959 review r1016c SF: asking it of every
 // spread made 10 to 15 times the collections).
 func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
-	st.peak, st.call = l*(kept+slack), l*callPeak
+	st.below = s.stackCopies(l)
+	st.peak, st.call = l*(kept+slack), l*callPeak+st.below
 	st.hold, st.holdCall = l*slack, st.call
 	by := 0
 	if l*(callHold+argsPeak) >= s.budget/32 {
@@ -427,7 +436,7 @@ func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 	s.unheld()
 	fits := func(n float64) bool { return n < s.budget/32 || n <= s.room() }
 	if l*kept <= s.budget && fits(max(st.peak, st.call)) {
-		if fits(l * (callPeak + argsPeak)) {
+		if fits(l*(callPeak+argsPeak) + st.below) {
 			return
 		}
 		st.argsOnly = true
@@ -461,7 +470,7 @@ func (s *jsIters) asked(st *iterState, by int) {
 		st.res = st.hold
 	case stepCall:
 		if s.args {
-			st.call += st.call / callPeak * argsPeak
+			st.call += (st.call - st.below) / callPeak * argsPeak
 			st.holdCall = st.call
 		}
 		s.peak(st.call, st.what.String())
@@ -517,6 +526,25 @@ func (s *jsIters) unheld() {
 		s.holds = s.holds[:len(s.holds)-1]
 	}
 }
+
+// stackCopies is what goja's stack holds past its items while a call's
+// spread of l items grows it, for the items already on it: each growth
+// copies them, a slot an item, and the copy it leaves is garbage (old)
+// beside the new (#959 review r1016e M2: a rest parameter forwarded
+// twice, asked its own items' callPeak alone, passed at 1.19 times the
+// budget, its first two calls' items copied at its spread). None when
+// the stack has room for l more.
+func (s *jsIters) stackCopies(l float64) float64 {
+	stack, ok := jsVMStack(s.vm)
+	if !ok || float64(len(stack))+l < float64(cap(stack)) {
+		return 0
+	}
+	return float64(len(stack)) * stackCopy
+}
+
+// stackCopy is what a copy of goja's stack holds an item already on it
+// when a call's spread grows it: the old copy's slot and the new one's.
+const stackCopy = 32
 
 // callHold is what a call's spread holds an item while its callee runs,
 // past an arguments object: its slot on goja's stack and a rest
@@ -880,7 +908,8 @@ func (s *jsIters) stepped(st *iterState) {
 		st.src = nil
 	}
 	if st.each > 0 { // an array's: what is left of it
-		st.peak, st.call = st.left*(st.each+peakSlack), st.left*callPeak
+		st.below = s.stackCopies(st.left)
+		st.peak, st.call = st.left*(st.each+peakSlack), st.left*callPeak+st.below
 		st.hold, st.holdCall = st.left*peakSlack, st.call
 	}
 	if by == stepCall {
@@ -908,20 +937,63 @@ const jsSourceMin = 1024
 // counted (#959 review r1016b MF2: a Map of 200,000 such pairs passed at
 // 1.8 times the budget when only the items pushed since counted). The
 // count stops past twice the budget, which has the Meter measure.
+//
+// What a script gives an array's items, the heap allocates, unless it
+// is a value made before. So an array of the same length is counted
+// again only once the heap has allocated, since its last count, the
+// larger of small and a sixteenth of that count (fresh): a loop over
+// it that starts over walked all its items at each start (#959 review
+// r1016e S1: 100 loops over 100,000 rows of 24 took 1.30 seconds, 0.43
+// before the count). What it may have missed in between, the garbage
+// measures have counted as allocated (Meter.Garbage).
 func (s *jsIters) source(o *goja.Object, l float64, what goja.Value) {
 	vs, ok := jsDense(o)
 	if !ok || len(vs) < jsSourceMin {
+		return
+	}
+	key := weak.Make(o)
+	metrics.Read(s.allocs)
+	at := s.allocs[0].Value.Uint64()
+	if w, ok := s.walks[key]; ok && w.fresh(len(vs), at, s.small) {
 		return
 	}
 	var was float64
 	if v := must(s.unitGet(s.charged, o)); !goja.IsUndefined(v) {
 		was = v.ToFloat()
 	}
-	if n := jsItemsBytes(vs, 2*s.budget, true); n-was >= s.small {
+	n := jsItemsBytes(vs, 2*s.budget, true)
+	if len(s.walks) >= jsWalksMax {
+		for k := range s.walks {
+			if k.Value() == nil {
+				delete(s.walks, k)
+			}
+		}
+	}
+	s.walks[key] = jsWalk{n: n, l: len(vs), allocs: at}
+	if n-was >= s.small {
 		s.made(n-was, what.String())
 		must(s.unitSet(s.charged, o, s.vm.ToValue(n)))
 	}
 }
+
+// jsWalk is an array's last count by source: n bytes over l items, with
+// the heap's allocations then.
+type jsWalk struct {
+	n      float64
+	l      int
+	allocs uint64
+}
+
+// fresh reports whether the count still stands for the array's l items
+// with the heap's allocations at: the same length, and less allocated
+// since than the larger of small and a sixteenth of the count.
+func (w jsWalk) fresh(l int, at uint64, small float64) bool {
+	return l == w.l && at >= w.allocs && float64(at-w.allocs) < max(small, w.n/16)
+}
+
+// jsWalksMax is how many counts source keeps before it drops those of
+// arrays collected since.
+const jsWalksMax = 256
 
 // The bytes goja takes for a value an array holds, past its 16-byte
 // slot, measured on goja (#959 review r1016a M2: the live heap an item
@@ -994,7 +1066,9 @@ func jsValueBytes(v goja.Value) float64 {
 
 // jsObjectBytes is what o takes: an array its slots and, with most past
 // 0, each of its items as jsItemsBytes counts them (not deep), up to
-// most; any other object its own properties (none
+// most; a plain object its own properties at jsPropBytes each, whatever
+// their values; a typed array its items' bytes; any other object (a Map,
+// a Set) its own properties at jsPropBytes each, not its entries (none
 // read for a Proxy, whose keys are a trap's). An array that isn't dense
 // counts as an empty one.
 func jsObjectBytes(o *goja.Object, most float64) float64 {
@@ -1008,6 +1082,11 @@ func jsObjectBytes(o *goja.Object, most float64) float64 {
 		return jsArrBytes + jsItemsBytes(items, most-jsArrBytes, false)
 	case t == jsTypes.plain && jsTypes.propNames != nil:
 		return jsObjBytes + jsPropBytes*float64(impl.Elem().FieldByIndex(jsTypes.propNames).Len())
+	case t == jsTypes.typed && jsTypes.typed != nil:
+		// Its items' bytes, not a property each: Keys lists every index
+		// (#959 review r1016e S2: counted 9 times what it takes).
+		e := impl.Elem()
+		return jsObjBytes + float64(e.FieldByIndex(jsTypes.typedLen).Int()*e.FieldByIndex(jsTypes.typedElem).Int())
 	}
 	switch jsKind(o) {
 	case 1:

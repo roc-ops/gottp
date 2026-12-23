@@ -271,6 +271,11 @@ var jsTypes struct {
 	// other names.
 	arrayIter        reflect.Type
 	iterObj, iterIdx []int
+	// typed is goja's typed array's, typedLen and typedElem its length
+	// and the bytes of an item (jsObjectBytes); nil where it has other
+	// names.
+	typed               reflect.Type
+	typedLen, typedElem []int
 }
 
 func init() { jsBuiltinsPatched() }
@@ -311,6 +316,15 @@ func jsBuiltinsPatched() (ok bool) {
 			idx, ok2 := t.Elem().FieldByName("nextIdx")
 			if ok1 && ok2 && obj.Type == reflect.TypeOf((*goja.Object)(nil)) && idx.Type.Kind() == reflect.Int64 {
 				jsTypes.arrayIter, jsTypes.iterObj, jsTypes.iterIdx = t, obj.Index, idx.Index
+			}
+		}
+	}
+	if ta, err := vm.RunString(`new Float64Array(2)`); err == nil {
+		if t := dyn(ta.ToObject(vm)).Type(); t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			n, ok1 := t.Elem().FieldByName("length")
+			e, ok2 := t.Elem().FieldByName("elemSize")
+			if ok1 && ok2 && n.Type.Kind() == reflect.Int && e.Type.Kind() == reflect.Int {
+				jsTypes.typed, jsTypes.typedLen, jsTypes.typedElem = t, n.Index, e.Index
 			}
 		}
 	}

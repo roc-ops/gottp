@@ -34,8 +34,9 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	"use strict";
 	// The bytes goja takes for an item of an array it makes in one step
 	// (elem: a value), more for one it grows an item at a time (grown,
-	// spread: the growth's garbage included), measured on goja.
-	var small = 65536, elem = 16, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
+	// spread: the growth's garbage included), or makes dense from a sparse
+	// one at an eighth of the way (densified), measured on goja.
+	var small = 65536, elem = 16, densified = 40, grown = 128, spread = 640, big = 1e15, quick = 1 << 24, deepest = 4611686018427387904;
 	// sourced is how many of an array's items an iteration of it has
 	// counted (jsIters.source), or a fill made (#959 review r1016a M2).
 	var sourced = new WeakMap();
@@ -681,18 +682,22 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// from its first item made it dense at every growth, 157 bytes an
 	// item, and was counted 128 (#959 review r1016a S1: new
 	// Array(1e6).fill(1.5) and a for-of failed at 1.35 times what they
-	// take). Its last item is what fill sets there; a calm array with
-	// quiet prototypes and room for items has no setter or trap to see
-	// the order. Its items are then counted, all one value: an iteration
-	// of it doesn't count them again (sourced).
+	// take). It is counted the 40 it makes (densified), the rebase after
+	// crediting the 24 of them that are garbage (#959 review r1016e M1:
+	// counted 16, a fill alone passed at 1.58 times the budget). Its last
+	// item is what fill sets there; a calm array with quiet prototypes
+	// and room for items has no setter or trap to see the order. Its
+	// items are then counted, all one value: an iteration of it doesn't
+	// count them again (sourced). A dense array's fill makes nothing.
 	wrap(A, "Array.prototype.", "fill", function (o, a) {
-		var n = span(o, a, 1, 2), l = len(o), whole = l > 0 && n === l, dense = l > 0 && 0 in o && (l - 1) in o;
+		var n = span(o, a, 1, 2), l = len(o), whole = l > 0 && n === l, dense = l > 0 && 0 in o && (l - 1) in o, per = elem;
 		if (!dense && whole && n * grown >= small && !((l - 1) in o) && calm(o) && isExt(o) && quiet()) {
 			o[l - 1] = a[0];
 			dense = true;
+			per = densified;
 		}
 		if (whole && kind(o) === 1) apply(wmSet, sourced, [o, l]);
-		return n * (dense ? elem : grown);
+		return n * (dense ? per : grown);
 	}, false, null, "--nn", true, true);
 	// join reads each item once and converts it once (#952 review r952h
 	// M2, S1): a length getter, a Proxy or an item's toString can't give

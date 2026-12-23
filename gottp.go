@@ -357,14 +357,19 @@ type MacroLimits struct {
 	// within the budget, and its steps' garbage is collected within what
 	// is left beside that peak while it runs. An array's items no check counted (a push
 	// loop's) are counted when it is iterated, and what they grew by
-	// since each time it is iterated again. Every item is counted, none
-	// sampled: a number, a string's characters, an object's own
-	// properties, an array's slots and its own items (a level deeper
-	// counts at its slot and fixed size only); an object repeated next
-	// to itself counts once, and the count stops past twice the budget.
-	// A call's spread's ask is held until its callee returns, and the
+	// since each time it is iterated again with its length changed or
+	// the heap having allocated 64 KiB or a 16th of the count since its
+	// last walk. The walk counts a number, a string's characters, an
+	// array's slots and its own items, and a typed array's bytes; at a
+	// fixed size whatever they hold, what lies a level deeper, a plain
+	// object (80 bytes a property, not its values) and a Map or a Set
+	// (its own properties, not its entries), which can pass at several
+	// times the count. An object repeated next to itself counts once,
+	// and the count stops past twice the budget. A call's spread's ask
+	// is held until its callee returns, with 32 bytes more for each item
+	// goja's stack holds already when the spread will grow it, and the
 	// garbage measured after a runtime collection is bounded by what was
-	// allocated since. A call's spread asks 84 bytes an item more, and 112
+	// allocated since. Array(n).fill(x) counts 40 bytes an item. A call's spread asks 84 bytes an item more, and 112
 	// more when the function it reaches makes an arguments object of
 	// them: one that reads arguments, called directly, bound, through
 	// Function.prototype.call, or with the spread given to bind (its
