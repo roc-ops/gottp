@@ -3123,7 +3123,11 @@
      *   under each run, none over the gap between the runs and none one
      *   space after a value under the first ("full duplex" under "Port
      *   List" over "==== ======" is one value);
-     * - no row value lies under two runs.
+     * - no row value lies under two runs, and none, two spaces or more
+     *   after the value before it, starts past the last run and the
+     *   last word, runs past the last run's end after a value under it,
+     *   or lies under the same run as the value before it, where no row runs one value of words across that gap, a space
+     *   between two of its words inside it.
      */
     function eqPaired(words, runs, rows) {
         const inside = (w, t) => w.start >= t.start && w.end <= t.end;
@@ -3132,6 +3136,34 @@
         if (runs.some((t, k) => !of.includes(k))) return false;
         const toks = rows.map(r => tokensOf(r.raw));
         if (toks.some(ts => ts.some(x => runs.filter(t => overlap(x, t) > 0).length > 1))) return false;
+        // (Nor where a row has a value two spaces or more after the value
+        // before it that starts past the last run and the last word, runs
+        // past the last run's end after a value under it, or lies under
+        // the same run as the value before it: read as a "-" rule's
+        // columns, that run's column would take both, as in "498849048
+        // 755", "full duplex   508", "82  admin down" and "no link  21",
+        // where the header's cells read a column of their own. #692 round
+        // 5, fuzz cases s1001-465, s1002-52, s1006-683 and s1018-972.)
+        const last = runs[runs.length - 1], past = Math.max(last.end, words[words.length - 1].end);
+        const valueEnd = (ts, m) => {
+            while (m + 1 < ts.length && ts[m + 1].start - ts[m].end === 1) m++;
+            return ts[m].end;
+        };
+        const values = toks.map(ts => ts.reduce((vs, x, m) => {
+            if (m > 0 && x.start - ts[m - 1].end === 1) {
+                const v = vs[vs.length - 1];
+                v.end = x.end;
+                v.spaces.push(x.start - 1);
+            } else vs.push({ start: x.start, end: x.end, spaces: [] });
+            return vs;
+        }, []));
+        // (A gap another row runs one value of words across, one space
+        // between its words inside the gap, is padding inside one value:
+        // "Tue Jun  7 14:42:19 2016" under "Time Stamp" beside "Wed May
+        // 25 13:43:18 2016". One word across it is not: "198.51.100.154/25"
+        // over the gap of "192.0.2.90/28  full duplex".)
+        const crossed = (a, b) => values.some(vs => vs.some(v => v.start < a && v.end > b && v.spaces.some(c => c >= a && c < b)));
+        if (toks.some(ts => ts.some((x, m) => m > 0 && x.start - ts[m - 1].end >= 2 && (x.start >= past || (valueEnd(ts, m) > last.end && overlap(ts[m - 1], last) > 0) || runs.some(t => overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0)) && !crossed(ts[m - 1].end, x.start)))) return false;
         for (let k = 1; k < words.length; k++) {
             const gap = words[k].start - words[k - 1].end;
             if (of[k] === of[k - 1]) {
@@ -3165,6 +3197,39 @@
             }
         }
         return true;
+    }
+
+    /**
+     * poolEqRules makes the tables under one header over one "=" rule (the
+     * same lines, in any sample) take the "=" reading together or not at
+     * all: each such rule's rows (eqRows) are all those tables' rows, and
+     * it is closed (eqClosed) only where every one of them is. Judged one
+     * table at a time, a table of short rows that end before the header's
+     * last word could take the "=" reading where a table of full rows
+     * under the same header refused it; read in one group, the short
+     * rows' line then read a full row, its later values run into one
+     * field, gate 1 passing (#692 round 4, fuzz case s911-140).
+     */
+    function poolEqRules(perSample) {
+        const byKey = new Map();
+        const walk = items => items.forEach(it => {
+            if (it.kind === 'section') walk(it.body);
+            if (it.kind !== 'table' || !it.rule || !/^[ \t]*=+(?:[ \t]+=+)+[ \t]*$/.test(it.rule.raw)) return;
+            const key = it.header.raw + '\n' + it.rule.raw;
+            if (!byKey.has(key)) byKey.set(key, []);
+            byKey.get(key).push(it);
+        });
+        perSample.forEach(walk);
+        byKey.forEach(tables => {
+            const rules = [...new Set(tables.map(it => it.rule))];
+            if (rules.length < 2) return;
+            const rows = [...new Set(tables.flatMap(it => it.rule.eqRows || it.rows))];
+            const closed = rules.every(r => r.eqClosed === true);
+            rules.forEach(r => {
+                r.eqRows = rows;
+                r.eqClosed = closed;
+            });
+        });
     }
 
     function headerSpans(H, rows, rule, split) {
@@ -5593,6 +5658,7 @@
         const toRead = rest.map(lines => (coded ? lines.filter(L => !coded.taken.has(L)) : lines));
         markGoesOn(toRead);
         const perSample = toRead.map(lines => structure(lines, 0));
+        poolEqRules(perSample);
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
         if (coded) [{ group: coded.group, first: coded.first }].concat(coded.extra).forEach(x => placeGroup(top, x.group, x.first, all));
         return { ctx, groups: top, all };

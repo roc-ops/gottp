@@ -578,15 +578,16 @@ test('#692: "Index Unit" over two "=" runs with no value under "Unit" reads as o
 }));
 
 // Two "=" tables under one header, the second of short rows (fuzz case
-// s911-140, #692 round 4). generate-core/66 leaves the short rows
-// unmatched (loud). On /67 they take the "=" reading and join the first
-// table's group, so a line that ends at "Remote AS Number" (its value may
-// hold runs of spaces) sits beside the full line, and the engine reads the
-// first row with it: "Wed Apr 14 08:04:26 2018    198.51.100.153
-// 49338" becomes one value, gate 1 passing. Its "-" twin puts the tables
-// in two groups and reads every row right. A known limit: which line of a
-// group reads a row is the engine's choice (docs/PARSER_LIBRARY.md).
-const TWO_EQ_SHORT = rule => lines(
+// s911-140, #692 round 4). Judged one table at a time, the first table
+// (right-aligned counts under "Card Type") refused the "=" reading and the
+// second (short rows ending at "Remote AS Number") took it; read in one
+// group, the short rows' line read the first row and "Wed Apr 14 08:04:26
+// 2018    198.51.100.153       49338" became one value, gate 1 passing.
+// Now the tables under one header over one "=" rule, in any sample, take
+// the "=" reading together or not at all, so here the header refuses it
+// and reads as on generate-core/66 (loud). The "-" and "~" twins read
+// every row right.
+const TWO_EQ_SHORT_FULL = rule => [
     '  Hop      Cost       Type             Remote AS Number            Port             Card Type',
     `  ${rule('=======')}  ${rule('========')}   ${rule('==============')}   ${rule('========================')}    ${rule('==============')}   ${rule('=========')}`,
     '  Gi0/35   srv-689    192.0.2.91       Wed Apr 14 08:04:26 2018    198.51.100.153       49338',
@@ -595,27 +596,176 @@ const TWO_EQ_SHORT = rule => lines(
     '  eth84    Gi0/30     198.51.100.94    Sun Sep 10 10:35:37 2017    198.51.100.144         713',
     '  srv-314  down       203.0.113.192    Fri Apr 16 21:47:15 2017    198.51.100.43         1844',
     '  access   Te1/0/17   198.51.100.29    Sun Apr 24 06:46:01 2010    203.0.113.135          698',
-    '',
+];
+const TWO_EQ_SHORT_SHORT = rule => [
     '  Hop      Cost       Type             Remote AS Number            Port             Card Type',
     `  ${rule('=======')}  ${rule('========')}   ${rule('==============')}   ${rule('========================')}    ${rule('==============')}   ${rule('=========')}`,
     '  srv-745  9          414403439',
     '  eth54    9          558951577        Wed Jun  4 13:06:39 2015',
-);
-const TWO_EQ_SHORT_TRUTH = [
+];
+const TWO_EQ_SHORT = rule => lines(...TWO_EQ_SHORT_FULL(rule), '', ...TWO_EQ_SHORT_SHORT(rule));
+const TWO_EQ_SHORT_TRUTH_FULL = [
     ['Gi0/35', 'srv-689', '192.0.2.91', 'Wed Apr 14 08:04:26 2018', '198.51.100.153', '49338'],
     ['Gi0/43', 'srv-757', '192.0.2.128', 'Wed Feb 11 08:22:29 2014', '198.51.100.91', '2'],
+];
+const TWO_EQ_SHORT_TRUTH_SHORT = [
     ['srv-745', '9', '414403439'],
     ['eth54', '9', '558951577', 'Wed Jun  4 13:06:39 2015'],
 ];
+const TWO_EQ_SHORT_TRUTH = TWO_EQ_SHORT_TRUTH_FULL.concat(TWO_EQ_SHORT_TRUTH_SHORT);
 
-test('#692 limit: two "=" tables, the second of short rows, read every row of the first', { todo: 'the short rows\' line reads a full row in the same group: the engine picks which line reads a row (#692 round 4, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+test('#692: two "=" tables under one header, the second of short rows, read every row of the first (or loud)', withEngine(async (t, bridge) => {
     const { r, fail } = await check(bridge, named([TWO_EQ_SHORT(s => s)]));
     if (!r.gate1.passed) return;
     assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_SHORT_TRUTH), fail);
 }));
 
-test('#692 limit twin: the same two tables under "-" rules read every row, gate 1 passing', withEngine(async (t, bridge) => {
-    const { r, fail } = await check(bridge, named([TWO_EQ_SHORT(s => s.replace(/=/g, '-'))]));
+test('#692: the same two "=" tables in two samples read every row of the first (or loud)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(...TWO_EQ_SHORT_FULL(s => s)), lines(...TWO_EQ_SHORT_SHORT(s => s))]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_SHORT_TRUTH_FULL), fail);
+    assert.ok(readsAll(records(r.samples[1].output), TWO_EQ_SHORT_TRUTH_SHORT), fail);
+}));
+
+for (const ch of ['-', '~']) {
+    test(`#692 twin: the same two tables under "${ch}" rules read every row, gate 1 passing`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named([TWO_EQ_SHORT(s => s.replace(/=/g, ch))]));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_SHORT_TRUTH), fail);
+    }));
+}
+
+// Values past an "=" rule's last run (fuzz case s1001-465, #692 round 5).
+// generate-core/66 reads the header's cells and a column of its own past
+// them, right; read as a "-" rule's columns, the last run's column took
+// "498849048   755" as one value, gate 1 passing (as the "-" and "~"
+// twins still do on /66: a value past the rule's last run is read into
+// it). So an "=" rule marks no columns where a row has a value past its
+// last run, two or more spaces after the value before it.
+const PAST_LAST = rule => lines(
+    'Descr              Port         Mode    Card Type   Oper Status',
+    `${rule('==============')}   ${rule('======')}    ${rule('=========')}    ${rule('=========')}   ${rule('===========')}`,
+    '198.51.100.149   150298                 20:23:09      128030307',
+    '192.0.2.235       22925    732524813    8w5d          400255258',
+    '192.0.2.243         850    407682040    26d10h        583290891',
+    '',
+    'Descr              Port         Mode    Card Type   Oper Status',
+    `${rule('==============')}   ${rule('======')}    ${rule('=========')}    ${rule('=========')}   ${rule('===========')}`,
+    '192.0.2.44       147250    967214756    15:37:56      498849048   755',
+    '198.51.100.99    244267    983866516    7w1d          299365361   Gi0/27',
+);
+const PAST_LAST_TRUTH = [
+    ['198.51.100.149', '150298', '20:23:09', '128030307'],
+    ['192.0.2.235', '22925', '732524813', '8w5d', '400255258'],
+    ['192.0.2.44', '147250', '967214756', '15:37:56', '498849048', '755'],
+    ['198.51.100.99', '244267', '983866516', '7w1d', '299365361', 'Gi0/27'],
+];
+
+test('#692: values past an "=" rule\'s last run are read apart from its column (or loud), as on generate-core/66', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([PAST_LAST(s => s)]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), PAST_LAST_TRUTH), fail);
+}));
+
+test('#692 limit: values past a "-" rule\'s last run are read apart from its column', { todo: 'a value past a "-" rule\'s last run is read into it (#692 round 5, docs/PARSER_LIBRARY.md)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([PAST_LAST(s => s.replace(/=/g, '-'))]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), PAST_LAST_TRUTH), fail);
+}));
+
+test('#692 limit twin: the same tables under a "-" rule read "498849048   755" as one value, gate 1 passing (silent, as on generate-core/66)', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([PAST_LAST(s => s.replace(/=/g, '-'))]));
     assert.equal(r.gate1.passed, true, fail);
-    assert.ok(readsAll(records(r.samples[0].output), TWO_EQ_SHORT_TRUTH), fail);
+    assert.ok(records(r.samples[0].output).some(x => Object.values(x).includes('498849048   755')), fail);
+}));
+
+// The same past the last run's end from inside it (fuzz case s1002-52):
+// "508" starts under "Remote AS Number" two spaces after "full duplex"
+// and ends past its run; generate-core/66 reads it apart, right.
+test('#692: a value from inside an "=" rule\'s last run past its end is read apart (or loud), as on generate-core/66', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        '  Name        Area   Flags               Remote AS Number',
+        '  =======   ======   =================   ================',
+        '  srv-675    53573   198.51.100.136/25   full duplex   508',
+        '',
+        '  Name        Area   Flags               Remote AS Number',
+        '  =======   ======   =================   ================',
+        '  eth50     865187   192.0.2.163/19      admin down',
+        '  trunk      70622   198.51.100.223/12   err disabled',
+        '  eth56       6881   203.0.113.148/20    half duplex',
+    )]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), [['srv-675', '53573', '198.51.100.136/25', 'full duplex', '508'], ['eth50', '865187', '192.0.2.163/19', 'admin down'], ['eth56', '6881', '203.0.113.148/20', 'half duplex']]), fail);
+}));
+
+// The same where the value's first word is inside the run and its last
+// past the end (fuzz case s1006-683): "admin down" two spaces after "82"
+// under "Oper Status"; generate-core/66 reads it apart, right.
+test('#692: a value of several words from inside an "=" rule\'s last run past its end is read apart (or loud), as on generate-core/66', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        'Slot     Last Flap Time  Proto               Oper Status',
+        '=======  ==============  =================   ===========',
+        'eth97    admin down      203.0.113.101/23    82  admin down',
+        '',
+        'Slot     Last Flap Time  Proto               Oper Status',
+        '=======  ==============  =================   ===========',
+        'edge     err disabled    198.51.100.154/13   21',
+        'Te1/0/3  admin down      198.51.100.73/13    70',
+        'eth55    admin down      192.0.2.205/30      dn',
+    )]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), [['eth97', 'admin down', '203.0.113.101/23', '82', 'admin down'], ['edge', 'err disabled', '198.51.100.154/13', '21'], ['eth55', 'admin down', '192.0.2.205/30', 'dn']]), fail);
+}));
+
+// The same where another row's one word lies over the gap (fuzz case
+// s1004-258): "198.51.100.154/25" over the gap in "192.0.2.90/28  full
+// duplex" is no padding inside one value, so "full duplex" is read apart
+// (or loud), as on generate-core/66.
+test('#692: a value past an "=" rule\'s last run beside a wide word in another row is read apart (or loud), as on generate-core/66', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([lines(
+        ' Hop             Count    Time Stamp         Uptime  Age',
+        ' =============   =======  =================  ======  =================',
+        ' 192.0.2.96      Gi0/21   198.51.100.112/24       5  198.51.100.18/31',
+        ' 203.0.113.104   eth51    203.0.113.199/16    47584  198.51.100.154/25',
+        ' 192.0.2.174     eth74    198.51.100.75/19           192.0.2.68/13',
+        '',
+        ' Hop             Count    Time Stamp         Uptime  Age',
+        ' =============   =======  =================  ======  =================',
+        ' 198.51.100.4    active   198.51.100.189/14      10  192.0.2.90/28  full duplex',
+        ' 192.0.2.107     srv-246  198.51.100.37/22    49579  198.51.100.38/20    half duplex',
+    )]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), [['192.0.2.96', 'Gi0/21', '198.51.100.112/24', '5', '198.51.100.18/31'], ['198.51.100.4', 'active', '198.51.100.189/14', '10', '192.0.2.90/28', 'full duplex'], ['192.0.2.107', 'srv-246', '198.51.100.37/22', '49579', '198.51.100.38/20', 'half duplex']]), fail);
+}));
+
+// The same with both values under the last run (fuzz cases s1018-972 and
+// s1024-599): "no link  21" under "Remote AS Number" and "36  eth3" under
+// "Last Flap Time" are two values, read apart (or loud), as on
+// generate-core/66.
+test('#692: two values two spaces apart under an "=" rule\'s last run are read apart (or loud), as on generate-core/66', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named([
+        lines(
+            'Peer           Admin Oper    Remote AS Number',
+            '====           ==========    ================',
+            '203.0.113.68   err disabled  not present',
+            '192.0.2.184    full duplex   half duplex',
+            '',
+            'Peer           Admin Oper    Remote AS Number',
+            '====           ==========    ================',
+            '192.0.2.2      no link       no link  21',
+        ),
+        lines(
+            ' Role                Speed    Last Flap Time',
+            ' ================    =====    ==============',
+            ' 203.0.113.138/27    5        36  eth3',
+            '',
+            ' Role                Speed    Last Flap Time',
+            ' ================    =====    ==============',
+            ' 203.0.113.245/18    4671',
+            ' 198.51.100.98/18    9511',
+        ),
+    ]));
+    if (!r.gate1.passed) return;
+    assert.ok(readsAll(records(r.samples[0].output), [['203.0.113.68', 'err disabled', 'not present'], ['192.0.2.2', 'no link', 'no link', '21']]), fail);
+    assert.ok(readsAll(records(r.samples[1].output), [['203.0.113.138/27', '5', '36', 'eth3'], ['203.0.113.245/18', '4671']]), fail);
 }));
