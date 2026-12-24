@@ -434,7 +434,7 @@
     //    than one word that starts outside every run (reviews r1008c,
     //    r1008d and r1008e). Tables under one header over
     //    "=" rules take the reading together (poolEqRules).
-    const GENERATOR_VERSION = 'generate-core/67';
+    const GENERATOR_VERSION = 'generate-core/68';
 
     // ------------------------------------------------------------ samples
 
@@ -2277,7 +2277,7 @@
         if (!x || x.kind === 'blank' || x.kind === 'sep' || (y && y.kind === 'sep')) return rows;
         return tableRowsBy(lines, j, fits, head, true);
     }
-    function tableRowsBy(lines, j, fits, head, noRuns) {
+    function tableRowsBy(lines, j, fits, head, noRuns, noLead) {
         const rows = [];
         // (The one-word rows it ran past, loneRow: rows of the run that are
         // no rows of the table; structure() gives them to the void group.)
@@ -2299,6 +2299,43 @@
         // BUILTIN   FPC CPU".)
         const nested = r => cells.length >= 2 && (r.kind === 'data' || (r.kind === 'text' && !r.legend)) && !r.kv && r.tokens.length >= 2 &&
             r.indent.length > head.indent.length && r.tokens[0].end < cells[1].start - 1 && chunksOf(r).length >= 2 && lined(r);
+        // Under a header of three or more cells, an indented row whose
+        // first cell is empty is one more row (#966, #925.2: an RX-PKTS
+        // or PEER column left blank on a row): each of its cells starts
+        // exactly where a header cell after the first starts (or, a
+        // right-aligned value, ends exactly where one ends), and the row
+        // above has a value in each of those columns. (A RouterOS ";;;"
+        // line under its row fills the columns that row left empty, so it
+        // stays out; a line off the header's cell starts stays nested.
+        // Each of its cells is one word: a cell of words one space apart,
+        // "no link" under "Tx Bytes", may be one value or two, and the
+        // header's columns don't tell, #923.)
+        // All or nothing: where the rows stop at a line that looks like
+        // one (indented, its first word past the first header cell) and
+        // isn't read as one, the table is read as before, never cut in
+        // two there (noLead); and such a line anywhere in the input that
+        // the rule can't place turns it off for the whole input
+        // (leadReading, see heuristicTemplate), so no table of one sample
+        // is read by it while a table of another is read as before.
+        const cellAt = ch => { const k = cells.findIndex(c => c.start === ch[0].start); return k >= 0 ? k : cells.findIndex(c => c.end === ch[ch.length - 1].end); };
+        const fills = (a, k) => a.tokens.some(t => t.end > cells[k].start && (k + 1 === cells.length || t.start < cells[k + 1].start));
+        const leadLike = r => !!r && head && cells.length >= 3 && r.kind !== 'blank' && r.tokens.length >= 1 && r.indent.length > head.indent.length && r.tokens[0].start > cells[0].end;
+        const placed = (r, a) => !!a && cells.length >= 3 && (r.kind === 'data' || r.kind === 'text') && !r.kv && r.tokens.length >= 2 &&
+            r.indent.length > head.indent.length && r.tokens[0].start > cells[0].end && chunksOf(r).length >= 2 &&
+            chunksOf(r).every(ch => ch.length === 1 && cellAt(ch) >= 1 && fills(a, cellAt(ch)));
+        const emptyLead = (r, a) => {
+            if (noLead || (leadReading && !leadReading.on)) return false;
+            if (placed(r, a)) {
+                rows.byLead = true;
+                if (leadReading) {
+                    leadReading.hit = true;
+                    leadReading.heads.set(head.raw, { ind: head.indent.length, end: cells[0].end });
+                }
+                return true;
+            }
+            if (leadReading && leadLike(r)) leadReading.miss = true;
+            return false;
+        };
         // (A row of one word, its other cells empty, between two rows of
         // the run: loneRow, #593.)
         // (One-word rows before the run's first row, #875: N is the
@@ -2355,6 +2392,10 @@
             a.tokens.length >= 2 && b.tokens.length >= 2 && a.tokens[0].end === b.tokens[0].end && a.tokens.every(inRun) && b.tokens.every(inRun) && !overRule(ia) && !overRule(ib);
         // (rows[0] is lines[j0]: rows are lines[j] in order from here.)
         const j0 = j;
+        // (A first row under the header that looks like a row with an
+        // empty first cell has no row above it to place it by: a known
+        // limit, it turns the #966 reading off for the input.)
+        if (leadReading && leadLike(lines[j0])) leadReading.miss = true;
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
@@ -2371,7 +2412,7 @@
                 j++;
                 continue;
             }
-            if ((r.kind !== 'data' && !(rows.length && nested(r))) || r.kv || r.tokens.length < 2) break;
+            if ((r.kind !== 'data' && !(rows.length && (nested(r) || emptyLead(r, rows[rows.length - 1])))) || r.kv || r.tokens.length < 2) break;
             if (fits && !fits(r)) break;
             // (A sentence after a row is no row: prose, #594.)
             if (head && rows.length && prose(head, r, rows)) break;
@@ -2384,7 +2425,7 @@
             // eth2", #916 item 3. By positions, never by the words' kinds
             // or lengths.)
             const marks = (a, b) => markedRow(a, b) || markedRow(b, a);
-            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r) && !(inRuns(rows[0], r, j0, j) && (rows.byRuns = true))) break;
+            if (rows.length && r.indent.length !== rows[0].indent.length && !right(rows[0], r) && !marks(rows[0], r) && !nested(r) && !(head && rows.length && emptyLead(r, rows[rows.length - 1])) && !(inRuns(rows[0], r, j0, j) && (rows.byRuns = true))) break;
             // (Under a rule line of "-" or "~" runs, R0, a line indented
             // more after a row, over a rule line, is a header repeated
             // further down, no nested line: the row before it is still the
@@ -2397,9 +2438,13 @@
             const reRule = i => { const x = lines[i + 1]; return !!x && x.kind === 'sep' && x.tokens.length === R0.tokens.length && x.tokens.every((t, k) => t.start === R0.tokens[k].start && t.end === R0.tokens[k].end && t.text === R0.tokens[k].text); };
             if (dashRule && rows.length && reRule(j) && r.indent.length > rows[rows.length - 1].indent.length) break;
             const n = lines[j + 1];
-            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n) && !(dashRule && reRule(j + 1)) && !(inRuns(r, n, j, j + 1) && (rows.byRuns = true))) break;
+            if (n && n.kind !== 'blank' && n.indent.length > r.indent.length && !right(r, n) && !markedRow(r, n) && !nested(n) && !(head && emptyLead(n, r)) && !(dashRule && reRule(j + 1)) && !(inRuns(r, n, j, j + 1) && (rows.byRuns = true))) break;
             rows.push(r);
             j++;
+        }
+        if (rows.byLead && (leadLike(lines[j]) || (lines[j] && lines[j].kind !== 'blank' && leadLike(lines[j + 1])))) {
+            if (leadReading) leadReading.miss = true;
+            return tableRowsBy(lines, j0, fits, head, noRuns, true);
         }
         // (One-word rows with no row after them are no table.)
         if (rows.every(x => rows.lone.has(x) || rows.lead.has(x))) rows.length = 0;
@@ -5588,6 +5633,10 @@
     // of the tables read tabIndented, and of the lines of the tables read
     // under a header.
     let tabReading = null;
+    // (The #966 empty-first-cell reading for the input being built: on,
+    // and whether it placed a row (hit) or left a line that looks like
+    // one unplaced (miss); see heuristicTemplate.)
+    let leadReading = null;
     // The build under way (buildHeuristic) holds a lone key=value line
     // with no digit, a line of one pair no key=value table joined, or a
     // kvOff (#984): a sample holds a row of one pair that joins no table,
@@ -5663,6 +5712,7 @@
             });
         });
         undoDigitLabels(all);
+        if (leadReading && leadReading.on) leadReading.alls.push(all);
         // (Key=value rows of one pair, #984: joined, unless kvOff keeps
         // the reading of generate-core/60: a row of one pair that joins
         // no table, a lone key=value line (no key=value line at its indent
@@ -15372,7 +15422,48 @@
      * a tabbed line the reading can't place anywhere in it turns the
      * reading off for every table (a known limit, #963 review r963f).
      */
+    /**
+     * leadDoubted: a header the #966 rule read a row under (by its text)
+     * is in doubt wherever it stands, in any sample: the line under it
+     * (past rule lines) looks like a row with an empty first cell, which
+     * no row above places; or the line above it does, or is a row at its
+     * indent lined up with it, so the "header" may be a row of a table
+     * above (taken for a second header, or under the real header and a
+     * first row read as header lines). Positions alone don't tell those
+     * readings apart, so the rule is off for the input (#966).
+     */
+    function leadDoubted(reading) {
+        const lead = (r, h) => !!r && r.kind !== 'blank' && r.tokens.length >= 1 && r.indent.length > h.ind && r.tokens[0].start > h.end;
+        return reading.alls.some(all => all.some(ls => ls.some((L, k) => {
+            const h = L.kind !== 'blank' && reading.heads.get(L.raw);
+            if (!h || L.indent.length !== h.ind) return false;
+            let m = k + 1;
+            while (m < ls.length && ls[m].kind === 'sep') m++;
+            const p = ls[k - 1];
+            return lead(ls[m], h) || lead(p, h) || (!!p && (p.kind === 'data' || p.kind === 'text') && p.tokens.length >= 2 && p.indent === L.indent && aligned(L, p));
+        })));
+    }
+
     function heuristicTemplate(samples, opts = {}) {
+        // (The #966 reading of rows with an empty first cell, emptyLead in
+        // tableRowsBy, is decided for the whole input too: kept when it
+        // placed a row and no line that looks like such a row was left
+        // unplaced, else the input is built with it off, as
+        // generate-core/67 built it, byte for byte.)
+        const outerLead = leadReading;
+        try {
+            leadReading = { on: true, hit: false, miss: false, heads: new Map(), alls: [] };
+            const out = heuristicTabbed(samples, opts);
+            if (!leadReading.hit) return out;
+            if (!leadReading.miss && !leadDoubted(leadReading)) return out;
+            leadReading = { on: false };
+            return heuristicTabbed(samples, opts);
+        } finally {
+            leadReading = outerLead;
+        }
+    }
+
+    function heuristicTabbed(samples, opts = {}) {
         const outer = tabReading;
         const outerKv = kvOn;
         kvOn = !!opts.keyValue;
