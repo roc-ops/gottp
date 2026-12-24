@@ -43,6 +43,17 @@ type jsIters struct {
 	// holds are what the Meter holds for the calls whose spreads are
 	// done and whose callees run (Hold), outermost first.
 	holds []jsHold
+	// callRes is what a call's spread into a callee that grows an array
+	// (grow) reserved (reserved) for its callee's run, past its last
+	// item: the stack and the growth no check sees, held till the callee
+	// returns (unheld). callResAt is how many holds there were with the
+	// call's own, or -1 where it has none (a built-in's call, done by
+	// the next ask). Other calls let theirs go at their last item: held
+	// past a built-in such as bind till the next ask, it collected the
+	// heap through the rest of the script, and a later call's arguments
+	// passed at 1.13 times the budget where they had failed loud.
+	callRes   float64
+	callResAt int
 	// call is the call whose spread stepBy last found (callArgs).
 	call jsHold
 	// charged is a WeakMap of the arrays whose items made counted (the
@@ -206,6 +217,7 @@ type iterState struct {
 	peak, call           float64 // what a spread and a call's spread of it would hold at once (ask)
 	hold, holdCall       float64 // what of each is held past what is counted (ask)
 	res                  float64 // what of it the Meter holds for this step (Reserve), till its last item
+	resCall              bool    // res is a growing call's (stepCall), held till its callee returns (callRes)
 	below                float64 // what of call a copy of goja's stack below its items holds (stackCopies)
 	grow                 float64 // what a call's spread of it holds past call in the array its callee grows (grows)
 	copies, beside       float64 // the growth copies of a call's only spread, and what its peak holds beside them (callHeld, collected)
@@ -329,15 +341,29 @@ func (s *jsIters) stepper(next goja.Callable, what goja.Value, lost float64) goj
 		if st.left > 0 {
 			st.left--
 			n += st.each
-			if st.left == 0 && st.res > 0 {
-				st.res = 0
-				s.reserve(0)
-			}
 			if st.left == 0 && st.held.n > 0 {
 				h := st.held
 				st.held.n = 0
 				h.gen = s.hold(h.n)
 				s.holds = append(s.holds, h)
+				if st.resCall {
+					s.callResAt = len(s.holds)
+				}
+			} else if st.left == 0 && st.resCall {
+				s.callResAt = -1
+			}
+			if st.left == 0 && st.res > 0 {
+				if st.resCall {
+					// The callee runs once its last item is stepped to,
+					// and grows its array then: a runtime collection then
+					// marked that growth, unreserved, as other work's
+					// heap past the count, and the Meter held off its
+					// next collection till the heap passed the budget by
+					// 1.16 times (#959 round 10: p.call(...ab) at 0.3).
+					s.callRes = st.res
+				}
+				st.res, st.resCall = 0, false
+				s.reserve(s.callRes)
 			}
 		} else {
 			n += st.extra
@@ -602,18 +628,19 @@ func (s *jsIters) asked(st *iterState, by int) {
 // sixteen arrays pushed full passed at 1.15 times the budget one run in
 // four (#959 review r1016i M1, CI on round 9).
 func (s *jsIters) reserved(st *iterState, by int) {
+	st.resCall = false
 	switch by {
 	case stepKeeps:
 		st.res = st.hold
 	case stepCall:
-		st.res = st.holdCall + st.grow
+		st.res, st.resCall = st.holdCall+st.grow, st.grow > 0 // only a growth outlasts the steps
 	default:
 		st.res = 0
 	}
 	if st.left > 0 && st.res > 0 {
-		s.reserve(st.res)
+		s.reserve(s.callRes + st.res) // beside what a running callee's call holds
 	} else {
-		st.res = 0
+		st.res, st.resCall = 0, false
 	}
 }
 
@@ -669,7 +696,7 @@ func (s *jsIters) callHeld(st *iterState, l float64) {
 	if s.args {
 		hold += argsPeak
 	}
-	st.held.n = s.call.prior + l*max(hold-s.call.kept, 0)
+	st.held.n = s.call.prior + l*hold
 	if s.call.more && s.call.len > 0 {
 		st.held.n += l * peakSlack // its items in the array's new copy
 	}
@@ -717,10 +744,21 @@ func (s *jsIters) headroom() float64 {
 	return float64(goal - objs)
 }
 
+// unreserved lets go of what a call reserved for its callee's run
+// (callRes) once the callee has returned: its hold is gone, or it had
+// none (a built-in returns before the next check).
+func (s *jsIters) unreserved() {
+	if s.callRes > 0 && (s.callResAt < 0 || len(s.holds) < s.callResAt) {
+		s.callRes = 0
+		s.reserve(0)
+	}
+}
+
 // unheld lets go of what the Meter holds for calls whose callees have
 // returned: goja's stack no longer has the call's marker and callee
 // where they were.
 func (s *jsIters) unheld() {
+	defer s.unreserved()
 	if len(s.holds) == 0 {
 		return
 	}
@@ -1167,10 +1205,12 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 // it makes, the generator it returns or its result may hold (#959
 // review r1016i M-2: a closure over arguments, kept, passed at 3.77
 // times the budget, a generator's rest at 1.29). They are counted as
-// the spread steps the items, in place of what the call holds of them
-// while it runs (callHeld), so a callee that keeps none of them is
-// asked no more: a rebase finds them gone. 0 where its code makes
-// neither or can't be read (callArgs holds them then).
+// the spread steps the items, beside what the call holds of them while
+// it runs (callHeld): held less them, a spread of arguments inside the
+// callee asked against a Room that left the outer call's items out and
+// passed at 1.38 times the budget. A callee that keeps none of them is
+// asked no more once it returns: a rebase finds them gone. 0 where its
+// code makes neither or can't be read (callArgs holds them then).
 func jsArgsKept(o *goja.Object) float64 {
 	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
 	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct {

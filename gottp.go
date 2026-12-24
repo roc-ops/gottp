@@ -355,7 +355,8 @@ type MacroLimits struct {
 	// from a loop), of an array, a Map, a Set or a typed array, first
 	// asks that its array's peak as it grows fit beside the live heap
 	// within the budget, and its steps' garbage is collected within what
-	// is left beside that peak while it runs. An array's items no check counted (a push
+	// is left beside that peak while it runs (a spread into a call that grows an
+	// array, until the call returns). An array's items no check counted (a push
 	// loop's) are counted when it is iterated, and what they grew by
 	// since each time it is iterated again with its length changed or
 	// the heap having allocated 64 KiB or a 16th of the count since its

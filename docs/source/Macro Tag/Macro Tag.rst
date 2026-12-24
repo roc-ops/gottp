@@ -486,7 +486,8 @@ A spread, a rest element or ``Array.from`` (of an array, a ``Map``, a ``Set``
 or a typed array) first asks that what it holds at once as its array grows
 fit beside the live heap within the budget, so it fails rather than pass
 the budget by more than an eighth, and the garbage its steps make while it runs
-is collected within what is left beside what it holds; an array's items no check counted (a
+is collected within what is left beside what it holds, a spread into a call that
+grows an array until the call returns; an array's items no check counted (a
 ``push`` loop's) are counted when it is iterated (an array item with its own
 items, a typed array at its bytes; at a fixed size whatever they hold, what lies
 a level deeper, a plain object's property values and a ``Map``'s or a ``Set``'s

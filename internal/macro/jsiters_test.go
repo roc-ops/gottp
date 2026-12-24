@@ -73,6 +73,33 @@ func TestJSItersBindsScale(t *testing.T) {
 	}
 }
 
+// A Proxy with no apply trap is resolved to the function it wraps; one
+// whose handler, or a prototype of it, has an apply trap or is a Proxy
+// is not, and the handler's getters aren't run (#959 review r1016i S-1).
+func TestJSItersUntrapped(t *testing.T) {
+	vm := goja.New()
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{"new Proxy(function () {}, {})", true},
+		{"new Proxy(new Proxy(function () {}, {}), {})", true},
+		{"new Proxy(function () {}, {apply() {}})", false},
+		{"new Proxy(function () {}, Object.create({apply() {}}))", false},
+		{"new Proxy(function () {}, Object.create(new Proxy({}, {})))", false},
+		{"new Proxy(function () {}, Object.defineProperty({}, 'apply', {get() { throw new Error('ran'); }}))", false},
+		{"function () {}", false},
+	} {
+		v, err := vm.RunString("(" + tc.src + ")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := jsUntrapped(v.(*goja.Object)) != nil; got != tc.want {
+			t.Errorf("%s: resolved %v, want %v", tc.src, got, tc.want)
+		}
+	}
+}
+
 // The count of a call's spread reads goja's stack, its marker and its
 // functions' code with reflection (callArgs): where an upgrade of goja
 // moves them, the count asks every call's spread for an arguments
@@ -259,5 +286,47 @@ func TestJSWalkFresh(t *testing.T) {
 	}
 	if small := (jsWalk{n: 1000, l: 10}); !small.fresh(10, 1<<16-1, 1<<16) || small.fresh(10, 1<<16, 1<<16) {
 		t.Error("a small count stands for less than small allocated")
+	}
+}
+
+// What a call's spread reserves for its callee's run (the stack and the
+// growth no check sees) is held past its last item till the callee
+// returns, and a spread inside the callee reserves beside it (#959
+// round 10: released at the last item, a collection as push grew its
+// array marked the growth unreserved, and p.call(...ab) at 0.3 of the
+// budget passed at 1.16 times it).
+func TestJSItersCallReserve(t *testing.T) {
+	var got []float64
+	s := &jsIters{reserve: func(n float64) { got = append(got, n) }}
+	last := func() float64 { return got[len(got)-1] }
+
+	st := &iterState{left: 1, holdCall: 30, grow: 70}
+	s.reserved(st, stepCall)
+	if last() != 100 || !st.resCall {
+		t.Fatalf("a call's spread reserved %v (resCall %v), want 100", last(), st.resCall)
+	}
+	// Its last item: a built-in's call (no hold) keeps it till the next check.
+	s.callRes, s.callResAt = st.res, -1
+	s.unreserved()
+	if last() != 0 || s.callRes != 0 {
+		t.Errorf("a built-in's call's reserve after the next check: %v, want 0", last())
+	}
+
+	// A script's callee: held while its call's hold is.
+	s.holds = []jsHold{{}}
+	s.callRes, s.callResAt = 100, 1
+	s.unreserved()
+	if s.callRes != 100 {
+		t.Errorf("a running callee's call let go of its reserve")
+	}
+	inner := &iterState{left: 1, hold: 40}
+	s.reserved(inner, stepKeeps)
+	if last() != 140 {
+		t.Errorf("a spread inside the callee reserved %v, want 140 beside its call's", last())
+	}
+	s.holds = nil // the callee returned
+	s.unreserved()
+	if last() != 0 || s.callRes != 0 {
+		t.Errorf("a returned callee's call's reserve: %v, want 0", last())
 	}
 }

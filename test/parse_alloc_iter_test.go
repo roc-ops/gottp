@@ -648,6 +648,11 @@ func TestParseAllocIterValid(t *testing.T) {
 		// quarter of them. No arguments object: a parameter's, an
 		// arrow's, f.call's, and call's of call or bind, in one script.
 		{"call spreads to a parameter", "var a = new Array(N/4|0).fill(1); function f(x) { return x; } var g = (x) => x; var c = Function.prototype.call; data.r = f(...a) + g(...a) + f.call(null, ...a) + c.call(f, null, ...a) + f.bind(null, ...a)();"},
+		// Array.of, a Proxy with no apply trap and a bound chain into a
+		// script's function, asked 640 or 180 bytes an item, failed at
+		// 1.35 times their need where round 8 passed (#959 review r1016i
+		// S-1).
+		{"call spreads resolved", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } var p = new Proxy(f, {}); var g = f.bind(null).bind(null); data.r = Array.of(...a).length + p(...a) + g(...a);"},
 		{"for-of a Set", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var n = 0; for (var x of s) n += x; data.r = n > 0;"},
 		{"Set spread", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var k = [...s]; data.r = k.length;"},
 		{"Set destructured", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var [x, ...k] = s; data.r = k.length;"},
