@@ -1098,3 +1098,126 @@ test('#692: a header indented with a tab takes the "=" reading apart from the sa
     assert.ok(readsAll(records(r.samples[0].output), UP_SINCE_TRUTH), fail);
     assert.ok(readsAll(records(r.samples[1].output), [['Gi0/8', '192.0.2.20', 'never'], ['Gi0/9', '192.0.2.21', 'never']]), fail);
 }));
+
+// ---- Review r1008e (#692 round 8). ----
+
+// A header and rule 2 to 4 columns right of their rows, a padded or
+// multi-word value starting before its run and running into it (r1008e
+// M1, p/m1.txt and fuzz cases s5006-942, s5012-31, s5020-740, s5028-206,
+// s5038-850 and s5040-509). "18 days" starts two columns before the
+// "Owner" run and overlaps it, so the value built across the padding,
+// "18 days  6:31", passed as starting under a run; but the "=" reading
+// cuts at the run's start, the row fell in doubt and gate 1 failed. A
+// value built across padding, or of more than one word, must start inside
+// a run. Generate-core/66 reads each right, gate 1 passing. "Mtu7" in
+// s5038-850 has a digit, so that one may be a lucky right; it is kept as
+// a test all the same.
+const STARTS_BEFORE_RUN = [
+    ['p/m1', [lines(
+        '      Port     Owner',
+        '      =======  ===============',
+        '    eth5     18 days  6:31',
+        '    srv-424  155 days 18:49',
+    )], [
+        ['eth5', '18 days  6:31'],
+        ['srv-424', '155 days 18:49'],
+    ]],
+    ['s5006-942', [lines(
+        '          Last Change       Admin State',
+        '          =============     ==============',
+        '      198.51.100.147    May 18 2024 17:41',
+        '      198.51.100.136    Feb 10 2023 15:06',
+        '      198.51.100.64     Wed Feb 15 11:47:08 2016',
+        '      192.0.2.67        Oct 22 12:11',
+        '      203.0.113.242     Fri Jul  7 19:22:56 2017',
+    )], [
+        ['198.51.100.147', 'May 18 2024 17:41'],
+        ['198.51.100.136', 'Feb 10 2023 15:06'],
+        ['198.51.100.64', 'Wed Feb 15 11:47:08 2016'],
+        ['192.0.2.67', 'Oct 22 12:11'],
+        ['203.0.113.242', 'Fri Jul  7 19:22:56 2017'],
+    ]],
+    ['s5012-31', [lines(
+        '      Drops    Owner',
+        '      =======  ===============',
+        '    down     19:45:50',
+        '    eth5     18 days  6:31',
+        '    srv-424  155 days 18:49',
+        '    srv-640  391 days 23:09',
+        '    srv-577  6w5d',
+    )], [
+        ['down', '19:45:50'],
+        ['eth5', '18 days  6:31'],
+        ['srv-424', '155 days 18:49'],
+        ['srv-640', '391 days 23:09'],
+        ['srv-577', '6w5d'],
+    ]],
+    ['s5020-740', [lines(
+        '      Link Mode       Index             Drops',
+        '    ================ ================= ===============',
+        '    192.0.2.254     learned via peer  167 days 17:16',
+        '    203.0.113.178   a b               94 days  0:03',
+        '    198.51.100.21   full duplex       8w2d',
+        '    198.51.100.224  a b               122 days 18:31',
+    )], [
+        ['192.0.2.254', 'learned via peer', '167 days 17:16'],
+        ['203.0.113.178', 'a b', '94 days  0:03'],
+        ['198.51.100.21', 'full duplex', '8w2d'],
+        ['198.51.100.224', 'a b', '122 days 18:31'],
+    ]],
+    // No padding here: "a b c d e" is one value of several words, starting
+    // one column before the "Hop" run.
+    ['s5028-206', [lines(
+        '      Descr      Hop         Local Boot Time    Cost                Status',
+        '      ========= ===========  ================  ==================   =======',
+        '    Te1/0/18   Te1/0/19    a b                not present            233',
+        '    eth50      trunk       full duplex        admin down',
+        '    Te1/0/17   Te1/0/13    not present        learned via peer    930873',
+        '    Gi0/36     a b c d e   not present        not present',
+    )], [
+        ['Te1/0/18', 'Te1/0/19', 'a b', 'not present', '233'],
+        ['eth50', 'trunk', 'full duplex', 'admin down'],
+        ['Te1/0/17', 'Te1/0/13', 'not present', 'learned via peer', '930873'],
+        ['Gi0/36', 'a b c d e', 'not present', 'not present'],
+    ]],
+    ['s5038-850', [lines(
+        '         Mtu      Mtu7     Up Time',
+        '         =====    =====    ==========',
+        '      Gi0/41   4:39:50  Feb 15  2011',
+        '      Te1/0/7  2w1d     Oct 23 2016 11:52',
+        '      Te1/0/6  52 days  May 12  2012',
+        '      eth93    8w2d     Fri Dec 23 22:53:42 2023',
+    )], [
+        ['Gi0/41', '4:39:50', 'Feb 15  2011'],
+        ['Te1/0/7', '2w1d', 'Oct 23 2016 11:52'],
+        ['Te1/0/6', '52 days', 'May 12  2012'],
+        ['eth93', '8w2d', 'Fri Dec 23 22:53:42 2023'],
+    ]],
+    ['s5040-509', [lines(
+        '       Area      Tx Bytes',
+        '       =======   ========',
+        '    Te1/0/20  60d 13h 16m',
+        '    alpha     56 days  7:06',
+        '    Te1/0/7   96 days',
+    ), lines(
+        '       Area      Tx Bytes',
+        '       =======   ========',
+        '    srv-297   10:34:39',
+        '    mgmt      5 days',
+        '    srv-16    1:48:24',
+    )], [
+        ['Te1/0/20', '60d 13h 16m'],
+        ['alpha', '56 days  7:06'],
+        ['Te1/0/7', '96 days'],
+        ['srv-297', '10:34:39'],
+        ['mgmt', '5 days'],
+        ['srv-16', '1:48:24'],
+    ]],
+];
+for (const [name, texts, truth] of STARTS_BEFORE_RUN) {
+    test(`#692: an "=" table whose header and rule sit right of its rows, a padded or multi-word value starting before its run, reads every row, gate 1 passing, as on generate-core/66 (${name})`, withEngine(async (t, bridge) => {
+        const { r, fail } = await check(bridge, named(texts));
+        assert.equal(r.gate1.passed, true, fail);
+        assert.ok(readsAll(r.samples.flatMap(s => records(s.output)), truth), fail);
+    }));
+}
