@@ -366,6 +366,16 @@ func TestParseAllocIterKeepingCalleesWithinEighth(t *testing.T) {
 		{"call through Reflect.apply", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) Reflect.apply(Function.prototype.call, a.push, [a, ...b]); data.n = a.length;", nil},
 		{"proxy of an array", "var b = new Array(N >> 4).fill(1.5); var a = new Proxy([], {}); for (var k = 0; k < 16; k++) a.push(...b); data.n = a.length;", nil},
 		{"many arrays bound", "var b = new Array(N >> 4).fill(1.5); var keep = []; for (var k = 0; k < 16; k++) { var a = []; a.push.bind(a)(...b); keep.push(a); } data.n = keep.length;", nil},
+		// A bound function keeps the arguments bound with it, and a
+		// generator or closure the rest or arguments it was called with:
+		// bound into push, kept by push, and kept by a generator or a
+		// closure, these passed at 1.29 to 3.77 times the budget (#959
+		// review r1016i M-2).
+		{"bind args push", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) [].push.bind(a, ...b)(); data.n = a.length;", nil},
+		{"bind args call", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) Function.prototype.bind.call([].push, a, ...b)(); data.n = a.length;", nil},
+		{"keep bound args", "var b = new Array(N >> 4).fill(1.5); var a = []; function g() {} for (var k = 0; k < 16; k++) a.push(g.bind(null, ...b)); data.n = a.length;", nil},
+		{"gen rest", "var b = new Array(N >> 4).fill(1.5); var a = []; function* g(...r) { yield r; } for (var k = 0; k < 16; k++) a.push(g(...b)); data.n = a.length;", nil},
+		{"closure keep", "var b = new Array(N >> 4).fill(1.5); var a = []; function mk() { var r = arguments; return function () { return r; }; } for (var k = 0; k < 16; k++) a.push(mk(...b)); data.n = a.length;", nil},
 	} {
 		fs := tc.fs
 		if fs == nil {
@@ -374,6 +384,29 @@ func TestParseAllocIterKeepingCalleesWithinEighth(t *testing.T) {
 		for _, f := range fs {
 			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
 				withinEighth(t, budget, tc.body, int(f*budget/16), 1, false)
+			})
+		}
+	}
+}
+
+// A source that grows while it is spread, a getter on its first item
+// pushing onto it, spreads items past the length it was asked at: into
+// push and into a function that reads arguments, these passed at 1.96
+// and 1.32 times the budget (#959 review r1016i M-1). Each passes
+// within an eighth or fails.
+func TestParseAllocIterGrownSourceWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	G := "var c = new Array(N).fill(2.5); var b = [0]; Object.defineProperty(b, 0, {get() { b.push(...c); return 0; }}); "
+	for _, tc := range []struct{ name, body string }{
+		{"into push", G + "var a = []; a.push(...b); data.n = a.length;"},
+		{"into arguments", G + "function f() { return arguments.length; } data.n = f(...b);"},
+	} {
+		for _, f := range []float64{0.65, 0.8} {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				withinEighth(t, budget, tc.body, int(f*budget/100), 1, false)
 			})
 		}
 	}

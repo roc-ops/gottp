@@ -522,8 +522,17 @@ array-like (``[].push.call({length: 0}, ...b)``) counts 80 bytes an item more;
 any other callee but a script's function, ``bind`` or a built-in that keeps
 none of its arguments (``Math.max``, ``Math.min``, ``Math.hypot``,
 ``String.fromCharCode``, ``String.fromCodePoint``, ``Date.UTC``) may keep every
-item, as a ``Proxy`` of ``push`` may, and asks at least 640 bytes an item with
-the call's own; and the garbage a macro
+item, as a ``Proxy`` with an ``apply`` trap may, and asks at least 640 bytes an
+item with the call's own, as a spread into ``push`` on a ``Proxy`` of an array
+or an array-like does (a ``Proxy`` with no ``apply`` trap is asked as the
+function it wraps; ``Array.of`` and ``Array`` count 16 bytes an item); a spread
+given to ``bind`` counts 48 bytes an item and, bound to ``push``, ``unshift`` or
+``splice`` with an array, what that spread into the array asks, bound to a
+script's function what it keeps, and to a callee that may keep them, at least
+640; a script's function that makes an ``arguments`` object or a rest parameter
+of the spread counts 144 or 32 bytes an item as kept, which a closure, a
+generator or a bound function it returns may hold; a source that grows while
+it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap. Other parses' garbage and the

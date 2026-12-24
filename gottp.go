@@ -388,7 +388,17 @@ type MacroLimits struct {
 	// more. Any other callee but a script's function, bind or a
 	// built-in that keeps none (Math.max, Math.min, Math.hypot,
 	// String.fromCharCode, String.fromCodePoint, Date.UTC) asks at least
-	// 640 bytes an item with the call's own. Array(n).fill(x) counts 40 bytes an item, asked before it
+	// 640 bytes an item with the call's own, as a spread into push on a
+	// Proxy of an array or an array-like does; a Proxy with no apply
+	// trap is asked as the function it wraps, and Array.of and Array
+	// count 16 bytes an item. A spread given to bind counts 48 bytes an
+	// item and, bound to a grower with an array, what that spread into
+	// it asks; bound to a script's function, what it keeps; to a callee
+	// that may keep them, at least 640. A script's function that makes
+	// an arguments object or a rest parameter of the spread counts 144
+	// or 32 bytes an item as kept, which what it returns may hold, and a
+	// source that grows while it is spread asks 640 bytes for each item
+	// past the length it was asked at. Array(n).fill(x) counts 40 bytes an item, asked before it
 	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
 	// more when the function it reaches makes an arguments object of
 	// them: one that reads arguments, called directly, bound, through
