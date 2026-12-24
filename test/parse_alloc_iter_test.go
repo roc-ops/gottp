@@ -289,6 +289,7 @@ func withinEighth(t *testing.T, budget int64, body string, n, reps int, early bo
 	for range reps {
 		peak, err := parsePeak(t, jsMacro(strings.ReplaceAll(body, "N", fmt.Sprint(n))), iterOpts(budget))
 		runtime.GC()
+		t.Logf("peak %.3f of the budget, failed %v", float64(peak)/float64(budget), err != nil)
 		if err != nil && !strings.Contains(err.Error(), "ParseAlloc") {
 			t.Errorf("err %v, want ParseAlloc", err)
 			continue

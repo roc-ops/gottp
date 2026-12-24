@@ -502,6 +502,7 @@ func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 	fits := func(n float64) bool { return n < s.budget/32 || n <= s.room() }
 	if l*kept <= s.budget && fits(max(st.peak, st.call+st.grow)) {
 		if fits(l*(callPeak+argsPeak) + st.below + st.grow) {
+			s.reserved(st, by)
 			return
 		}
 		st.argsOnly = true
@@ -527,6 +528,7 @@ func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 // heap reach 1.31 times the budget at its array's last growth).
 func (s *jsIters) asked(st *iterState, by int) {
 	if st.argsOnly && (by != stepCall || !s.args) {
+		s.reserved(st, by)
 		return
 	}
 	switch by {
@@ -539,9 +541,28 @@ func (s *jsIters) asked(st *iterState, by int) {
 			st.holdCall = st.call
 		}
 		s.peak(st.call+st.grow, func() float64 { return st.call + st.grow - s.collected(st) }, st.what.String())
-		st.res = st.holdCall
 	default:
 		return
+	}
+	s.reserved(st, by)
+}
+
+// reserved has the Meter hold, beside its count, what st's step by
+// holds past it once its last item is stepped to (Reserve): a spread's
+// old copy, or the stack and growth a call's spread holds while its
+// callee runs, which no check sees. A step that fits holds it too: the
+// garbage its items make, measured with nothing held beside it, took
+// the count to the top (Garbage) and the push's growth past it, and
+// sixteen arrays pushed full passed at 1.15 times the budget one run in
+// four (#959 review r1016i M1, CI on round 9).
+func (s *jsIters) reserved(st *iterState, by int) {
+	switch by {
+	case stepKeeps:
+		st.res = st.hold
+	case stepCall:
+		st.res = st.holdCall + st.grow
+	default:
+		st.res = 0
 	}
 	if st.left > 0 && st.res > 0 {
 		s.reserve(st.res)
