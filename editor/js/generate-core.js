@@ -3129,7 +3129,10 @@
      *   List" over "==== ======" is one value);
      * - every row value lies under a run, and one built across padding
      *   or of more than one word starts inside one (r1008c, r1008d and
-     *   r1008e, header and rule right of the rows), none under two runs, and none, two spaces or more
+     *   r1008e, header and rule right of the rows); a one-word value
+     *   not so built need only overlap its run (r1008f, a count
+     *   right-aligned under "Count");
+     * - no row value lies under two runs, and none, two spaces or more
      *   after the value before it, starts past the last run and the
      *   last word, runs past the last run's end after a value under it,
      *   or lies under the same run as the value before it, where no row

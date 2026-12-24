@@ -1221,3 +1221,47 @@ for (const [name, texts, truth] of STARTS_BEFORE_RUN) {
         assert.ok(readsAll(r.samples.flatMap(s => records(s.output)), truth), fail);
     }));
 }
+
+// ---- Review r1008f (#692 round 9). ----
+
+// The other side of r1008e's check (r1008f S1): a one-word value that is
+// not joined across padding need only overlap its run, not start inside
+// it. "1234567" right-aligned under "Count" starts one column before its
+// run, and "core-sw-01" under "Owner" overflows one column left of its
+// run; each still pairs, so the "=" rule marks the columns and "Time
+// Stamp" over its padded dates reads whole, as under "-" and "~".
+// Generate-core/66 cuts "Time Stamp" in two and fails gate 1 on the "="
+// form; so would a check that every value start inside a run.
+const ONE_WORD_LEFT_OF_RUN = [
+    ['right-aligned count', rule => lines(
+        'Commit   Count    Time Stamp',
+        `${rule('======')}   ${rule('======')}   ${rule('========================')}`,
+        'a1b2c3       12   Tue Jun  7 14:42:19 2016',
+        'e5f6a7  1234567   Wed May 25 13:43:18 2016',
+        'c9d0e1      345   Mon Jun  6 09:01:55 2016',
+    ), [
+        ['a1b2c3', '12', 'Tue Jun  7 14:42:19 2016'],
+        ['e5f6a7', '1234567', 'Wed May 25 13:43:18 2016'],
+        ['c9d0e1', '345', 'Mon Jun  6 09:01:55 2016'],
+    ]],
+    ['value overflowing left', rule => lines(
+        'Port      Owner         Time Stamp',
+        `${rule('======')}    ${rule('==========')}    ${rule('========================')}`,
+        'eth5      srv-424       Tue Jun  7 14:42:19 2016',
+        'Gi0/1    core-sw-01     Wed May 25 13:43:18 2016',
+        'eth22     gw-1          Mon Jun  6 09:01:55 2016',
+    ), [
+        ['eth5', 'srv-424', 'Tue Jun  7 14:42:19 2016'],
+        ['Gi0/1', 'core-sw-01', 'Wed May 25 13:43:18 2016'],
+        ['eth22', 'gw-1', 'Mon Jun  6 09:01:55 2016'],
+    ]],
+];
+for (const [name, text, truth] of ONE_WORD_LEFT_OF_RUN) {
+    for (const ch of ['=', '-', '~']) {
+        test(`#692: a one-word value starting left of its "${ch}" run still pairs, padded dates read whole, gate 1 passing (${name})`, withEngine(async (t, bridge) => {
+            const { r, fail } = await check(bridge, named([text(s => s.replace(/=/g, ch))]));
+            assert.equal(r.gate1.passed, true, fail);
+            assert.ok(readsAll(records(r.samples[0].output), truth), fail);
+        }));
+    }
+}
