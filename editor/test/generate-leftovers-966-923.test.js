@@ -1,6 +1,8 @@
 // Pins for the leftovers of #966 and #923 that stay as they are (known
-// limits, generate-core/68), each with a twin that reads right. The fixed
-// item, #966 item 6, is in generate-empty-lead-966.test.js. Run from the
+// limits of the column model, generate-core/67), each with a twin that
+// reads right. #966 item 6 (#925 item 2), a row with an empty first cell,
+// and the lines laid out like one are in generate-empty-lead-966.test.js.
+// Run from the
 // repo root:
 //   node --test editor/test/*.test.js
 // The inputs are invented (made-up names; the #923 rows come from the
