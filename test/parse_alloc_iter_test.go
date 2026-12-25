@@ -447,6 +447,115 @@ func TestParseAllocIterKeptArgsWithinEighth(t *testing.T) {
 	}
 }
 
+// Array.of with a this that is a constructor other than Array makes
+// its result with new and gives it each item as a property, not a
+// slot: counted as Array's slots, a spread into it passed at 1.38 times
+// the budget, and sixteen of them pushed at 2.25 (#959 review r1016j
+// M-1). Each passes within an eighth or fails.
+func TestParseAllocIterArrayOfWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(64)
+	A := "var a = new Array(N).fill(1.5); function C() {} "
+	P := "var b = new Array(N >> 4).fill(1.5); var a = []; function C() {} for (var k = 0; k < 16; k++) "
+	for _, tc := range []struct {
+		name, body string
+		f          float64
+	}{
+		{"ctor", A + "var r = Array.of.call(C, ...a); data.n = 1;", 0.1},
+		{"object", A + "var r = Array.of.call(Object, ...a); data.n = 1;", 0.1},
+		{"own of", A + "C.of = Array.of; var r = C.of(...a); data.n = 1;", 0.1},
+		{"ctor chunks", P + "a.push(Array.of.call(C, ...b)); data.n = a.length;", 0.3},
+		{"bound ctor chunks", "var ao = Array.of.bind(function C() {}); " + P + "a.push(ao(...b)); data.n = a.length;", 0.3},
+		{"bind ctor chunks", P + "a.push(Array.of.bind(C, ...b)()); data.n = a.length;", 0.3},
+	} {
+		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), 2, false)
+		})
+	}
+}
+
+// A spread through a bound call (Function.prototype.call.bind([].push))
+// was asked as call's this being the spread's first item, past the
+// call's own first argument: with that item an empty array, sixteen
+// chunks pushed onto one passed to 1.14 times the budget, and a callee
+// keeping its arguments object, near the budget, ran with a 16th of
+// garbage past it beside what its call reserved, to 1.13 times it
+// (#959 review r1016j S-1). Each fails, or passes, within an eighth.
+func TestParseAllocIterLateKeepWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(64)
+	A := "var b = [[]].concat(new Array(N >> 4).fill(1.5)); var a = []; "
+	P := "var b = new Array(N >> 4).fill(1.5); var a = []; "
+	L := "for (var k = 0; k < 16; k++) "
+	for _, tc := range []struct {
+		name, body string
+		f          float64
+	}{
+		{"bound call push", A + "var cp = Function.prototype.call.bind([].push); " + L + "cp(a, ...b); data.n = a.length;", 0.45},
+		{"bindbind call push", A + "var cp = Function.prototype.bind.bind(Function.prototype.call)([].push); " + L + "cp(a, ...b); data.n = a.length;", 0.45},
+		{"global args keep", P + "var K = []; function g() { K.push(arguments); } " + L + "g(...b); data.n = K.length;", 0.45},
+		{"map args keep", P + "var M = new Map(); function g() { M.set(M.size, arguments); } " + L + "g(...b); data.n = M.size;", 0.45},
+	} {
+		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), 2, true)
+		})
+	}
+}
+
+// What a function applied to a list keeps of it (its arguments object)
+// stays counted once it returns, as a call's spread keeps it: asked at
+// 228 bytes an item and counted none after, k.apply(null, a) of a k that
+// returns arguments, spread again, passed at 1.30 times the budget
+// (#959 round 12). Each passes within an eighth or fails.
+func TestParseAllocIterApplyKeepWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(64)
+	F := "var a = new Array(N).fill(1.5); function f() { return arguments.length; } "
+	for _, tc := range []struct{ name, body string }{
+		{"apply keep", F + "function k() { return arguments; } var A = k.apply(null, a); data.n = f(...A);"},
+		{"reflect apply keep", F + "function k() { return arguments; } var A = Reflect.apply(k, null, a); data.n = f(...A);"},
+		{"bound apply keep", F + "function k() { return arguments; } var A = k.bind(null).apply(null, a); data.n = f(...A);"},
+		{"construct keep", F + "function C() { this.A = arguments; } var c = Reflect.construct(C, a); data.n = f(...c.A);"},
+	} {
+		for _, f := range []float64{0.03, 0.06} {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				withinEighth(t, budget, tc.body, int(f*float64(budget)/16), 2, false)
+			})
+		}
+	}
+}
+
+// An array whose index is an accessor or isn't writable holds goja's
+// own record of it where its values are, which the Sandbox counted and
+// goja panicked at: a spread of such a source of 12,000 items or more
+// failed the macro (#959 review r1016j M-3). Each runs as it does with
+// the Sandbox off.
+func TestParseAllocIterAccessorItems(t *testing.T) {
+	G := "var b = new Array(40000).fill(1.5); Object.defineProperty(b, 0, {get() { return 2.5; }}); "
+	for _, tc := range []struct{ name, body string }{
+		{"push", G + "var a = []; a.push(...b); data.r = a.length;"},
+		{"arguments", G + "function f() { return arguments.length; } data.r = f(...b);"},
+		{"for-of", G + "var n = 0; for (var x of b) n += x; data.r = n;"},
+		{"map", G + "var m = new Map(b.map(function (x, i) { return [i, x]; })); data.r = m.size;"},
+		{"non-writable", "var b = new Array(40000).fill(1.5); Object.defineProperty(b, 3, {value: [1, 2], writable: false}); var k = [...b]; data.r = k.length;"},
+		{"frozen", "var b = Object.freeze(new Array(40000).fill('ab')); var k = [...b, ...b]; data.r = k.length;"},
+		{"getter this", "var a = []; var b = [a].concat(new Array(20000).fill(1.5)); Object.defineProperty(b, 0, {get() { return a; }}); var p = a.push; p.call(...b); data.r = a.length;"},
+		{"value this", "var a = []; var b = [a].concat(new Array(20000).fill(1.5)); Object.defineProperty(b, 0, {value: a, writable: false}); var p = a.push; p.call(...b); data.r = a.length;"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parsePeak(t, jsMacro(tc.body), iterOpts(256<<20)); err != nil {
+				t.Errorf("Sandbox on: %v", err)
+			}
+		})
+	}
+}
+
 // A source that grows while it is spread, a getter on its first item
 // pushing onto it, spreads items past the length it was asked at: into
 // push and into a function that reads arguments, these passed at 1.96
@@ -723,6 +832,15 @@ func TestParseAllocIterValid(t *testing.T) {
 		{"typed spread", "var t = new Float64Array(N); var k = [...t]; data.r = k.length;"},
 		{"for-of typed", "var t = new Float64Array(N); var n = 0; for (var x of t) n += x; data.r = n === 0;"},
 		{"pushed then spread", "var all = []; for (var i = 0; i < N; i++) all.push(i * 1.5); var k = [...all]; data.r = k.length;"},
+		// f.apply of a plain array into a function that reads arguments
+		// failed at 1.35 times its need where round 9 passed (#959 review
+		// r1016j M-2).
+		{"user apply", "function f() { return arguments.length; } var b = new Array(524288).fill(1.5); data.r = f.apply(null, b);"},
+		// A getter or a non-writable value on an index of a spread's
+		// source panicked goja as the items were counted (#959 review
+		// r1016j M-3).
+		{"getter item", "var b = new Array(N/16|0).fill(1.5); Object.defineProperty(b, 0, {get() { return 2.5; }}); Object.defineProperty(b, 1, {value: 3, writable: false}); var a = []; a.push(...b); data.r = a.length;"},
+		{"frozen spread", "var b = Object.freeze(new Array(N/16|0).fill(1.5)); var a = []; a.push(...b); data.r = a.length;"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := strings.ReplaceAll(tc.body, "N", "1000000")
@@ -745,6 +863,24 @@ func TestParseAllocIterValid(t *testing.T) {
 	}
 }
 
+// f.apply of 524288 items into a function that reads arguments
+// needs about 103 MiB with the Sandbox off; asked 256 B an item past
+// the live heap, it failed at a 130 MiB budget, 1.26 times its need,
+// where round 9 sometimes passed (#959 review r1016j M-2). A fixed
+// budget keeps the test from riding on the Sandbox-off measure.
+func TestParseAllocIterUserApplyFits(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	body := "function f() { return arguments.length; } var b = new Array(524288).fill(1.5); data.r = f.apply(null, b);"
+	for range 3 {
+		if _, err := parsePeak(t, jsMacro(body), iterOpts(130<<20)); err != nil {
+			t.Errorf("at 130 MiB: %v", err)
+		}
+		runtime.GC()
+	}
+}
+
 // A loop of garbage beside a heap near the budget collects at most a
 // geometric few times, not at each check (#959 review r1016a S3: 316
 // collections in 5.4 seconds).
@@ -759,7 +895,9 @@ func TestParseAllocIterGarbageCollectsFew(t *testing.T) {
 	if _, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n := forcedGCs() - f0; n > 200 {
+	n := forcedGCs() - f0
+	t.Logf("%d forced collections", n)
+	if n > 200 {
 		t.Errorf("%d forced collections, want 200 at most", n)
 	}
 }

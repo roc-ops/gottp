@@ -1466,6 +1466,15 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// a.push.apply(a, [...b]) passed at 1.37 times the budget), reached
 	// through call too (#959 review r1016h M3: Reflect.apply(call,
 	// a.push, [a, ...b]) passed at 1.37 times).
+	// A call of a list peaks at applied bytes an item: the list goja
+	// makes of it and the copy on its stack (elem each), and an arguments
+	// object as a call's spread makes it (84 and 112: callPeak and
+	// argsPeak), at least eight ninths of the 218 to 242 a function that
+	// reads arguments was measured at (#959 review r1016j M-2: asked 256,
+	// twice grown, f.apply(null, b) of 524,288 items failed at 1.35 times
+	// its need, which had to come out past live + 128 MiB to pass). A
+	// grower is asked that 256 at least, beside its growth.
+	var applied = 2 * elem + 84 + 112;
 	var arrSplice;
 	function lister(obj, owner, name, at, fn) {
 		var orig = obj[name];
@@ -1479,7 +1488,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				c[at] = snap(list, what);
 				a = c;
 			}
-			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * 2 * grown);
+			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * applied), keep = 0;
 			if (n >= small) {
 				var f = fn < 0 ? this : fn === 0 ? a[0] : undefined, self = fn < 0 ? a[0] : a[1], k = elem;
 				if (f === call && l > 0) {
@@ -1489,13 +1498,18 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				}
 				if (f !== undefined && (f === arrPush || f === arrUnshift || f === arrSplice) && plainArr(self)) {
 					var g = (len(self) + l) * regrown + l * 5 * elem;
-					n = mmax(n, est(g + mmin(mmax(l - len(self) / 4, 0) * 4 * elem, mmax(nat.headroom() - g, 0))));
+					n = mmax(n, est(l * 2 * grown), est(g + mmin(mmax(l - len(self) / 4, 0) * 4 * elem, mmax(nat.headroom() - g, 0))));
 					k += elem / 4; // the room its growth leaves
 				}
 				fits(n, what);
 				if (est(l * k) >= small) check(est(l * k), what);
+				// What its function keeps of the list stays counted once
+				// it returns, as a call's spread keeps it (nat.kept).
+				keep = est(l * nat.kept(f !== undefined ? f : a[0]));
 			}
-			return apply(orig, this, a);
+			var r = apply(orig, this, a);
+			if (keep > 0) nat.hold(keep);
+			return r;
 		}));
 	}
 	lister(Function.prototype, "Function.prototype.", "apply", 1, -1);

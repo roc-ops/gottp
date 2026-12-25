@@ -276,6 +276,12 @@ var jsTypes struct {
 	// names.
 	typed               reflect.Type
 	typedLen, typedElem []int
+	// prop is the type goja stores in an array's values for an index
+	// that is an accessor or isn't writable (its valueProperty), and
+	// propValue its value's field (jsPropValue); bigint a BigInt's
+	// (jsValueBytes). nil where goja has other ones.
+	prop, bigint reflect.Type
+	propValue    []int
 }
 
 func init() { jsBuiltinsPatched() }
@@ -341,6 +347,18 @@ func jsBuiltinsPatched() (ok bool) {
 	jsTypes.values = vf.Index
 	if f, ok := jsTypes.array.Elem().FieldByName("objCount"); ok && f.Type.Kind() == reflect.Int {
 		jsTypes.objCount = f.Index
+	}
+	if p, err := vm.RunString(`var p = [0]; Object.defineProperty(p, 0, {get() { return 0; }}); p`); err == nil {
+		if vs, ok := jsDense(p.ToObject(vm)); ok && len(vs) == 1 && vs[0] != nil {
+			if t := reflect.TypeOf(vs[0]); t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+				if f, ok := t.Elem().FieldByName("value"); ok && f.Type == reflect.TypeOf((*goja.Value)(nil)).Elem() {
+					jsTypes.prop, jsTypes.propValue = t, f.Index
+				}
+			}
+		}
+	}
+	if b, err := vm.RunString(`10n`); err == nil {
+		jsTypes.bigint = reflect.TypeOf(b)
 	}
 	if sp, err := vm.RunString(`var s = []; s[100000000] = 1; s`); err == nil {
 		if t := dyn(sp.ToObject(vm)).Type(); t != jsTypes.array && t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
@@ -1020,7 +1038,9 @@ func jsArrayValues(o *goja.Object) []goja.Value {
 }
 
 // jsDense is the items of o when goja keeps them in one slice (a plain
-// array that isn't sparse), and false for any other object (#959).
+// array that isn't sparse), and false for any other object (#959): as
+// goja stores them, so a hole is nil and an accessor or a non-writable
+// index goja's own record of it (jsPropValue), never to be exported.
 func jsDense(o *goja.Object) ([]goja.Value, bool) {
 	if jsTypes.array == nil || jsTypes.values == nil {
 		return nil, false
@@ -1032,6 +1052,21 @@ func jsDense(o *goja.Object) ([]goja.Value, bool) {
 	vs := impl.Elem().FieldByIndex(jsTypes.values)
 	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
 	return vs.Interface().([]goja.Value), true
+}
+
+// jsPropValue reports whether v, read from an array's values, is goja's
+// own record of an index that is an accessor or isn't writable (never
+// exported: its Export panics), and then the value it holds (nil for
+// an accessor's, whose getter makes one at each read) (#959 review
+// r1016j M-3).
+func jsPropValue(v goja.Value) (goja.Value, bool) {
+	if v == nil || jsTypes.prop == nil || reflect.TypeOf(v) != jsTypes.prop {
+		return nil, false
+	}
+	f := reflect.ValueOf(v).Elem().FieldByIndex(jsTypes.propValue)
+	f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
+	inner, _ := f.Interface().(goja.Value)
+	return inner, true
 }
 
 // jsArrayHas is how many items o, an array goja made, has (not its

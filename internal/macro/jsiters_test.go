@@ -127,6 +127,11 @@ func TestJSItersGojaLayout(t *testing.T) {
 	if !found || !seen {
 		t.Fatalf("goja's stack read %v, marker on it %v; want both", found, seen)
 	}
+	// An array's record of an accessor index is found, so its items are
+	// counted (jsPropValue); without it, they count as none.
+	if jsTypes.prop == nil || jsTypes.bigint == nil {
+		t.Fatalf("goja's property record %v, BigInt %v; want both", jsTypes.prop, jsTypes.bigint)
+	}
 }
 
 // makesArgs follows Function.prototype.call and bind to the function a
@@ -240,6 +245,42 @@ func TestJSItersItemsBytes(t *testing.T) {
 	if got := jsItemsBytes(fill, 1<<16, true); got <= 1<<16 || got > 1<<16+2*jsObjBytes+2*jsPropBytes+16*1000 {
 		t.Errorf("turns: counted %.0f bytes, want just past %d", got, 1<<16)
 	}
+}
+
+// An array's raw storage holds goja's own values for an accessor or a
+// non-writable index: reading one's export panicked goja (#959 review
+// r1016j M-3: a getter on an index of a spread's source, at 12,000
+// items and up, failed the macro with "Cannot export valueProperty").
+// Each is counted as a property a script's code may give any value
+// (jsAccessorBytes), and every other value goja stores is counted
+// without a panic.
+func TestJSItersAccessorItems(t *testing.T) {
+	vm := goja.New()
+	v, err := vm.RunString(`var b = [1.5, 2, "ab", true, null, undefined, Symbol("s"), 10n, {}, 0, 0];
+		Object.defineProperty(b, 9, {get() { return 2.5; }});
+		Object.defineProperty(b, 10, {value: 3, writable: false});
+		b`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs, ok := jsDense(v.(*goja.Object))
+	if !ok {
+		t.Fatal("not dense")
+	}
+	vs = append(vs, nil) // a hole
+	got := jsItemsBytes(vs, 1e15, true)
+	want := 16*float64(len(vs)) + 3*jsNumBytes + jsStrBytes + 2 + jsObjBytes + 2*jsAccessorBytes + jsBigIntBytes
+	if got != want {
+		t.Errorf("counted %.0f bytes, want %.0f", got, want)
+	}
+	f, err := vm.RunString(`var f = Object.freeze([1, 2, 3]); f`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vs, ok := jsDense(f.(*goja.Object)); ok {
+		_ = jsItemsBytes(vs, 1e15, true)
+	}
+	_ = jsObjectBytes(v.(*goja.Object), 1e15)
 }
 
 // A typed array counts its items' bytes, not a property an index

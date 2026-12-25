@@ -1016,6 +1016,35 @@ func TestMeterReserve(t *testing.T) {
 	(*Meter)(nil).Reserve(1)
 }
 
+// With a reservation held, Garbage collects once the count, the
+// garbage and the reservation pass the budget, not a 16th past it: a
+// call that reserved its peak makes it at its end, beside that garbage
+// (#959 review r1016j S-1: a callee keeping its arguments object ran to
+// 1.13 times the budget). The same count without a reservation waits
+// for the 16th.
+func TestMeterGarbageReservedTop(t *testing.T) {
+	const budget = 64 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	for _, reserve := range []bool{true, false} {
+		m := Start(budget, 0, nil)
+		m.Garbage(1, 0) // its first call: the runtime's count of collections
+		if err := m.Check(budget/4, what("a quarter")); err != nil {
+			t.Fatal(err)
+		}
+		rest := int64(budget*3/4 - budget/64)
+		if reserve {
+			m.Reserve(rest)
+		} else if err := m.Check(rest, what("the rest")); err != nil {
+			t.Fatal(err)
+		}
+		m.junkGap.Store(budget / 2) // as backed off: only the top collects
+		if got := m.Garbage(budget/32, Small); got != reserve {
+			t.Errorf("reserved %v: a 32nd of garbage a 64th past the budget collected %v, want %v", reserve, got, reserve)
+		}
+		m.Stop()
+	}
+}
+
 // What a call's spread holds while its callee runs (Hold) takes the
 // room, and is let go when the callee returns (Unhold): unless a rebase
 // set the count from the live heap meanwhile, which took it in (#959

@@ -391,13 +391,15 @@ type MacroLimits struct {
 	// String.fromCharCode, String.fromCodePoint, Date.UTC) asks at least
 	// 640 bytes an item with the call's own, as a spread into push on a
 	// Proxy of an array or an array-like does; a Proxy with no apply
-	// trap is asked as the function it wraps, and Array.of and Array
-	// count 16 bytes an item. A spread given to bind counts 48 bytes an
+	// trap is asked as the function it wraps, and Array and Array.of with
+	// Array or no constructor as its this count 16 bytes an item (with
+	// another constructor, Array.of is asked as keeping every item). A spread given to bind counts 48 bytes an
 	// item and, bound to a grower with an array, what that spread into
 	// it asks; bound to a script's function, 48 more for each bound
 	// function it is reached through and what it keeps (to one that
-	// makes arguments, at least 244 in all, what a later call of it
-	// makes); to a callee
+	// makes arguments, 48 and the larger of 244, what a later call of it
+	// makes, and 144 with 48 for each bound function: 292 through one
+	// or two); to a callee
 	// that may keep them, at least 640 (a bound bind or call is asked
 	// as the function it was bound to). A script's
 	// function that makes an arguments object or a rest parameter of the
@@ -406,7 +408,14 @@ type MacroLimits struct {
 	// the function returns, and what a bound function's call copies
 	// past it, or a built-in keeps, is counted at the spread's last
 	// item. A spread into a grower holds the array's old copy (20 bytes
-	// an item) beside its growth until the call returns, and a
+	// an item) beside its growth until the call returns; a bound function's call
+	// keeps its own arguments where gottp reads them only when bind was
+	// given none past its this; apply, Reflect.apply and
+	// Reflect.construct of a list ask 228 bytes an item (256 into a
+	// grower beside its growth), and what a script's function they
+	// reach keeps of it stays counted, as for a spread; an item that is an accessor or isn't
+	// writable counts 48 bytes past its value, a BigInt 48, neither
+	// exported; and a
 	// source that grows while it is spread asks 640 bytes for each item
 	// past the length it was asked at. Array(n).fill(x) counts 40 bytes an item, asked before it
 	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
@@ -418,7 +427,8 @@ type MacroLimits struct {
 	// What the heap
 	// allocates between checks past what they count (a push loop,
 	// goja's slice, concat and fill) is measured as garbage, which
-	// collects near the budget; the count is never raised to the live
+	// collects near the budget (at it while a step a check let through
+	// holds a reservation); the count is never raised to the live
 	// heap it finds, which other parses and the host share, and lowered
 	// no further than a 16th of the budget past it; but a spread whose
 	// peak doesn't fit beside the count (and the garbage the process

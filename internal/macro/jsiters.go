@@ -83,9 +83,10 @@ type jsIters struct {
 	// push and unshift are Array.prototype's, read at the start, and
 	// bound the this each bound function made of one of the growers
 	// was given (Function.prototype.bind: goja keeps it where it can't
-	// be read), till the function is gone (growTarget).
+	// be read), and whether it was given arguments too, till the
+	// function is gone (growTarget).
 	push, unshift *goja.Object
-	bound         map[weak.Pointer[goja.Object]]weak.Pointer[goja.Object]
+	bound         map[weak.Pointer[goja.Object]]jsBind
 	// pruned is how many bound held after their last prune of dead
 	// functions (recordBinds).
 	pruned int
@@ -96,8 +97,9 @@ type jsIters struct {
 	// keep none of them (Math.max), read at the start (grows).
 	quiet []goja.Value
 	// slots are the built-ins that keep each item of a call's spread in
-	// a slot of the array they return and no more (Array.of, Array),
-	// read at the start (grows).
+	// a slot of the array they return and no more (Array, then
+	// Array.of, given a this that allows it: slotsOnly), read at the
+	// start (grows).
 	slots []goja.Value
 }
 
@@ -168,6 +170,37 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 	})
 	// headroom(): how much the heap may grow before the runtime collects it.
 	_ = o.Set("headroom", func(goja.FunctionCall) goja.Value { return vm.ToValue(s.headroom()) })
+	// kept(f): what a script's function f, reached through bound
+	// functions and Proxies with no apply trap, may keep of an item of
+	// a list it is applied to past its return (jsArgsKept); hold(n)
+	// counts n bytes so kept, failing nothing, as a call's spread keeps
+	// that much of its hold (unheld): Function.prototype.apply counting
+	// none, k.apply(null, a) of function k() { return arguments; }
+	// left f(...A) to pass at 1.30 times the budget, where k(...a) fails
+	// (#959 round 12).
+	_ = o.Set("kept", func(c goja.FunctionCall) goja.Value {
+		t, _ := c.Argument(0).(*goja.Object)
+		for range 8 {
+			w := jsBoundTarget(t)
+			if w == nil {
+				w = jsUntrapped(t)
+			}
+			if w == nil {
+				break
+			}
+			t = w
+		}
+		if t == nil || !jsScriptFn(t) {
+			return vm.ToValue(0)
+		}
+		return vm.ToValue(jsArgsKept(t))
+	})
+	_ = o.Set("hold", func(c goja.FunctionCall) goja.Value {
+		if n := c.Argument(0).ToFloat(); n > 0 {
+			s.hold(n)
+		}
+		return goja.Undefined()
+	})
 	// growers(push, unshift, splice): the prelude's own, once it has
 	// wrapped splice (grows).
 	_ = o.Set("growers", func(c goja.FunctionCall) goja.Value {
@@ -1265,13 +1298,15 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 			return
 		case slices.Contains(s.quiet, goja.Value(t)):
 			return
-		case slices.Contains(s.slots, goja.Value(t)):
+		case s.slotsOnly(t, nil) || hops == 0 && len(args) > 0 && s.slotsOnly(t, args[0]):
+			// Array, or Array.of bound to this bind's this: one a bound
+			// function reaches it through has its own.
 			s.call.kept += jsSlot
 			return
 		}
 	case slices.Contains(s.quiet, callee):
 		return
-	case slices.Contains(s.slots, callee):
+	case s.slotsOnly(o, this):
 		s.call.kept = jsSlot // the array it returns
 		return
 	case jsScriptFn(o):
@@ -1279,6 +1314,24 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 		return
 	}
 	s.call.grow, s.call.blind = peakSlack, true
+}
+
+// slotsOnly reports whether fn, called with this, keeps each item of a
+// call's spread in a slot of the array it returns and no more: Array,
+// and Array.of with this Array or not a constructor. Given another
+// constructor, Array.of makes its result with new and gives it each
+// item as a property (#959 review r1016j M-1: Array.of.call(C, ...a),
+// counted as slots, passed at 1.38 times the budget, and sixteen of
+// them pushed at 2.25), and is asked blind.
+func (s *jsIters) slotsOnly(fn *goja.Object, this goja.Value) bool {
+	if fn == nil || !slices.Contains(s.slots, goja.Value(fn)) {
+		return false
+	}
+	if goja.Value(fn) == s.slots[0] || this == s.slots[0] {
+		return true // Array, or Array.of of Array
+	}
+	_, ctor := goja.AssertConstructor(this)
+	return this != nil && !ctor // nil: a this not known
 }
 
 // jsArgsKept is what a script's function o may keep of an item it is
@@ -1361,7 +1414,7 @@ func jsScriptFn(o *goja.Object) bool {
 // function's this is the one Function.prototype.bind was given
 // (recordBinds); where it can't be known, nor can the this (nil).
 func (s *jsIters) growTarget(callee, this goja.Value, args []goja.Value) (goja.Value, goja.Value, []goja.Value, int) {
-	hops := 0
+	hops, known := 0, true
 	for range 8 {
 		o, ok := callee.(*goja.Object)
 		if !ok {
@@ -1372,6 +1425,9 @@ func (s *jsIters) growTarget(callee, this goja.Value, args []goja.Value) (goja.V
 			continue
 		}
 		if o == s.callFn {
+			if !known {
+				return this, nil, nil, hops // call's this not known
+			}
 			if len(args) == 0 {
 				// call's this is the spread's first item (p.call(...ab):
 				// #959 review r1016h M3), read where its array is dense.
@@ -1379,10 +1435,19 @@ func (s *jsIters) growTarget(callee, this goja.Value, args []goja.Value) (goja.V
 					return this, nil, nil, hops
 				}
 				vs, ok := jsDense(s.spreadOf)
-				if !ok || len(vs) == 0 {
+				if !ok || len(vs) == 0 || vs[0] == nil {
 					return this, nil, nil, hops
 				}
-				callee, this = this, vs[0]
+				first := vs[0]
+				if inner, ok := jsPropValue(first); ok {
+					// goja's record of the index, not a value: a getter's
+					// this is made as it is read (#959 review r1016j M-3).
+					if inner == nil {
+						return this, nil, nil, hops
+					}
+					first = inner
+				}
+				callee, this = this, first
 				continue
 			}
 			callee, this, args = this, args[0], args[1:]
@@ -1392,16 +1457,35 @@ func (s *jsIters) growTarget(callee, this goja.Value, args []goja.Value) (goja.V
 		if w == nil {
 			break
 		}
-		this, args = nil, nil // what bind was given comes first
-		if t, ok := s.bound[weak.Make(o)]; ok {
-			if v := t.Value(); v != nil {
+		// What bind was given comes first: its this, and its arguments
+		// before the call's own. Those it doesn't record, so the call's
+		// own are known past the hop only where bind was given none:
+		// dropped, the this call is given was read from the spread's
+		// first item, past the call's own first argument, and
+		// Function.prototype.call.bind([].push)(a, ...b) with b[0] an
+		// empty array was asked as a push onto it and passed at 1.16
+		// times the budget (#959 review r1016j S-1).
+		this = nil
+		t, ok := s.bound[weak.Make(o)]
+		if ok {
+			if v := t.this.Value(); v != nil {
 				this = v
 			}
+		}
+		if !ok || t.args {
+			args, known = nil, false
 		}
 		callee = w
 		hops++
 	}
 	return callee, this, args, hops
+}
+
+// jsBind is what bind was given for a bound function (recordBinds): its
+// this, and whether any arguments past it.
+type jsBind struct {
+	this weak.Pointer[goja.Object]
+	args bool
 }
 
 // jsUntrapped is the target of o, a Proxy whose handler has no apply
@@ -1481,7 +1565,7 @@ func (s *jsIters) recordBinds() {
 			return r
 		}
 		if s.bound == nil {
-			s.bound = map[weak.Pointer[goja.Object]]weak.Pointer[goja.Object]{}
+			s.bound = map[weak.Pointer[goja.Object]]jsBind{}
 		}
 		// Pruned once it has doubled since the last prune: a prune at
 		// every bind past jsWalksMax made 32,000 kept binds take 2 s
@@ -1494,7 +1578,7 @@ func (s *jsIters) recordBinds() {
 			}
 			s.pruned = len(s.bound)
 		}
-		s.bound[weak.Make(b)] = weak.Make(this)
+		s.bound[weak.Make(b)] = jsBind{this: weak.Make(this), args: len(c.Arguments) > 1}
 		return r
 	}))
 }
@@ -1744,6 +1828,12 @@ const (
 	jsArrBytes  = 590
 	jsObjBytes  = 450
 	jsPropBytes = 80
+	// jsAccessorBytes is goja's record of an index that is an accessor
+	// or isn't writable, past the value it holds: its fields' 40 bytes,
+	// allocated as 48. jsBigIntBytes is a BigInt's: its big.Int and a
+	// word.
+	jsAccessorBytes = 48
+	jsBigIntBytes   = 48
 )
 
 // jsItemsBytes is what the items vs take, each of them counted (#959
@@ -1759,6 +1849,12 @@ func jsItemsBytes(vs []goja.Value, most float64, deep bool) float64 {
 	total := 16 * float64(len(vs))
 	var last *goja.Object
 	for _, v := range vs {
+		if inner, ok := jsPropValue(v); ok {
+			total += jsAccessorBytes
+			if v = inner; v == nil {
+				continue
+			}
+		}
 		o, ok := v.(*goja.Object)
 		if !ok {
 			total += jsValueBytes(v)
@@ -1779,13 +1875,20 @@ func jsItemsBytes(vs []goja.Value, most float64, deep bool) float64 {
 	return total
 }
 
-// jsValueBytes is what v, not an object, takes past its slot.
+// jsValueBytes is what v, not an object, takes past its slot: a
+// number's, a BigInt's or a string's bytes, and none for a boolean,
+// null, undefined, a symbol or any value goja keeps of its own. It
+// exports none: an array's raw values hold goja's own records, whose
+// export panics (#959 review r1016j M-3).
 func jsValueBytes(v goja.Value) float64 {
 	if v == nil {
 		return 0
 	}
-	if t := reflect.TypeOf(v); t == jsTypes.ints || t == jsTypes.floats {
+	switch t := reflect.TypeOf(v); {
+	case t == jsTypes.ints || t == jsTypes.floats:
 		return jsNumBytes
+	case t == jsTypes.bigint:
+		return jsBigIntBytes
 	}
 	if str, ok := v.(goja.String); ok {
 		w := 2.0
@@ -1793,10 +1896,6 @@ func jsValueBytes(v goja.Value) float64 {
 			w = 1
 		}
 		return jsStrBytes + float64(str.Length())*w
-	}
-	switch v.ExportType().Kind() {
-	case reflect.Int64, reflect.Float64:
-		return jsNumBytes
 	}
 	return 0
 }

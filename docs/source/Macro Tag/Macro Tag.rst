@@ -526,12 +526,15 @@ none of its arguments (``Math.max``, ``Math.min``, ``Math.hypot``,
 item, as a ``Proxy`` with an ``apply`` trap may, and asks at least 640 bytes an
 item with the call's own, as a spread into ``push`` on a ``Proxy`` of an array
 or an array-like does (a ``Proxy`` with no ``apply`` trap is asked as the
-function it wraps; ``Array.of`` and ``Array`` count 16 bytes an item); a spread
+function it wraps; ``Array`` and ``Array.of`` with ``Array`` or no constructor
+as its ``this`` count 16 bytes an item, and ``Array.of`` with another
+constructor is asked as keeping every item); a spread
 given to ``bind`` counts 48 bytes an item and, bound to ``push``, ``unshift`` or
 ``splice`` with an array, what that spread into the array asks, bound to a
 script's function 48 more for each bound function it is reached through
-and what it keeps (to one that makes ``arguments``, at least 244 in all, what a
-later call of it makes), and to a
+and what it keeps (to one that makes ``arguments``, 48 and the larger of 244,
+what a later call of it makes, and 144 with 48 for each bound function: 292
+through one or two), and to a
 callee that may keep them, at least 640 (a bound ``bind`` or ``call``, as
 ``Function.prototype.bind.bind(f)``, is asked as the function it was bound
 to); a script's function that makes an ``arguments`` object or a rest parameter
@@ -540,11 +543,18 @@ generator or a bound function it returns may hold: part of what the call asks,
 it stays counted once the function returns, and what a bound function's call
 copies past it, or a built-in keeps, is counted at the spread's last item; a
 spread into a grower holds the array's old copy (20 bytes an item) beside its
-growth until the call returns; a source that grows while
+growth until the call returns; a bound function's call keeps its own arguments
+where gottp reads them only when ``bind`` was given none past its ``this``;
+``Function.prototype.apply``, ``Reflect.apply`` and ``Reflect.construct`` of a
+list ask 228 bytes an item, 256 into a grower beside its growth, and what a
+script's function they reach keeps of it stays counted, as for a spread; an item that
+is an accessor or isn't writable counts 48 bytes past its value, a BigInt 48,
+and neither is exported; a source that grows while
 it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
-than a 16th of the budget past the live heap. Other parses' garbage and the
+than a 16th of the budget past the live heap, and while a step a check let
+through holds a reservation, at the budget. Other parses' garbage and the
 host's memory don't count against a parse, but a spread whose peak doesn't
 fit beside the count fits only if the process's live heap leaves room for
 it, so parses spreading big arrays side by side can fail each other

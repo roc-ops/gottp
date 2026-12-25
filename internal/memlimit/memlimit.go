@@ -664,6 +664,15 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	// Garbage collects once the count and its garbage pass the budget by
 	// a 16th (top), within the eighth past it a parse may go.
 	top := max(ceil-m.alloc/16, m.alloc+m.alloc/16)
+	if m.reserved.Load() > 0 {
+		// A step a Peak let through holds what it reserved beside the
+		// count, and the call it steps for makes that at its end: the
+		// garbage a 16th past the budget beside it took the heap to
+		// 1.13 times the budget as a callee made its arguments object
+		// (#959 review r1016j S-1). With a reservation the top is the
+		// budget.
+		top = min(top, m.alloc)
+	}
 	gap := max(m.junkGap.Load(), m.alloc/junkReserve)
 	since := all - m.junkSet.Load()
 	if !churn && !ahead && since <= gap && (t <= top || since <= m.alloc/64) {
