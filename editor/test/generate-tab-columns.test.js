@@ -565,7 +565,7 @@ test('#925.1 known limit: an unseen shifted row under a space-indented header wi
 // generate-empty-lead-966.test.js).
 test('#925.2 a table led by a numeric column with an empty first cell is read under its header\x27s names', withEngine(async (t, bridge) => {
     const texts = [
-        'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n12345    eth0   1500  678      up\n         eth1   9000           down\n55       eth2   1500  9        up\n',
+        'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n12345    eth0   1500           up\n         eth1   9000           down\n55       eth2   1500  9        up\n',
         'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n7        gi3    1500  12       up\n         gi4    9000  44       down\n8        gi5    1500  3        up\n',
     ];
     const { tpl, r, fail } = await check(bridge, named(texts));

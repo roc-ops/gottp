@@ -2310,6 +2310,12 @@
         // Each of its cells is one word: a cell of words one space apart,
         // "no link" under "Tx Bytes", may be one value or two, and the
         // header's columns don't tell, #923.)
+        // (It has three cells or more and fills every column past the
+        // first that the row above fills: a total line mid-table,
+        // "Aggregate  1993" or "Total  187", fills fewer, and so does a
+        // line that leaves empty a cell the row above fills, #1038 review
+        // r1038a. A total line filling them all is laid out as such a
+        // row, and is read as one, #973.)
         // All or nothing: where the rows stop at a line that looks like
         // one (indented, its first word past the first header cell) and
         // isn't read as one, the table is read as before, never cut in
@@ -2321,8 +2327,9 @@
         const fills = (a, k) => a.tokens.some(t => t.end > cells[k].start && (k + 1 === cells.length || t.start < cells[k + 1].start));
         const leadLike = r => !!r && head && cells.length >= 3 && r.kind !== 'blank' && r.tokens.length >= 1 && r.indent.length > head.indent.length && r.tokens[0].start > cells[0].end;
         const placed = (r, a) => !!a && cells.length >= 3 && (r.kind === 'data' || r.kind === 'text') && !r.kv && r.tokens.length >= 2 &&
-            r.indent.length > head.indent.length && r.tokens[0].start > cells[0].end && chunksOf(r).length >= 2 &&
-            chunksOf(r).every(ch => ch.length === 1 && cellAt(ch) >= 1 && fills(a, cellAt(ch)));
+            r.indent.length > head.indent.length && r.tokens[0].start > cells[0].end &&
+            chunksOf(r).length >= 3 && chunksOf(r).every(ch => ch.length === 1 && cellAt(ch) >= 1 && fills(a, cellAt(ch))) &&
+            cells.every((c, k) => k === 0 || !fills(a, k) || chunksOf(r).some(ch => cellAt(ch) === k));
         // (Never under a row it placed: lines lined up under the header's
         // later cells, one under another, may be a table of their own,
         // its header words and rows ("Peer  Cost" over "r1  5"), as well
@@ -4135,7 +4142,6 @@
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
-            else if (p.opt && p.leadInt && !p.zeros) cap = reArg(`(?:${OPT[p.type]})?`) + ' | to_int';
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
             else if (p.type === 'cell' && (p.words || p.noDigit || p.noEq || p.letters)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit, p.noEq, p.letters));
             else if (p.type === 'wide' && p.words) cap = reArg(cellRegex(p.words, false, false, false, ' +'));
@@ -11365,10 +11371,10 @@
                 const p = { name: uniqueNameOnce(g, n), type: typeOf(rows[0], n) };
                 if (!rows.every(r => r.cells[n])) p.opt = true;
                 // (On a line of rows with an empty first cell, #966, an
-                // optional number keeps its to_int, which leaves an empty
-                // cell's "" as it is: the column's values are ints on the
-                // table's other lines, #1038 review r1038a.)
-                if (p.opt && (p.type === 'int' || p.type === 'sint') && leadReading && leadReading.on && rows.some(r => leadReading.placed.has(lineKey(r.line)))) p.leadInt = true;
+                // optional number drops to_int as on any line: a lead row
+                // leaves a cell empty only where the row above it does, so
+                // the column is optional on that row's line too, and the
+                // two lines read it alike, #1038 review r1038a.)
                 if (!p.opt && pinned(rows[0], n)) {
                     const k = rows[0].cells[n].length;
                     if (rows.every(r => r.cells[n].length === k)) p.words = [k, k];
