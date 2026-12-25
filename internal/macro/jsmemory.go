@@ -1489,7 +1489,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				c[at] = snap(list, what);
 				a = c;
 			}
-			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * applied), keep = 0;
+			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * applied), keep = 0, during = 0, gen = 0;
 			if (n >= small) {
 				var f = fn < 0 ? this : fn === 0 ? a[0] : undefined, self = fn < 0 ? a[0] : a[1], k = elem, hop = 0;
 				if (f === call && l > 0) {
@@ -1504,7 +1504,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				// 228 for any function, f.apply(null, b) of 524,288 items
 				// failed at a runner's 119.4 MiB budget).
 				var e = f !== undefined ? nat.each(f, self) : nat.each(a[0]);
-				n = est(l * (e < 0 ? applied : 2 * elem + e + hop));
+				n = during = est(l * (e < 0 ? applied : 2 * elem + e + hop));
 				if (f !== undefined && (f === arrPush || f === arrUnshift || f === arrSplice) && plainArr(self)) {
 					var g = (len(self) + l) * regrown + l * 5 * elem;
 					n = mmax(n, est(l * 2 * grown), est(g + mmin(mmax(l - len(self) / 4, 0) * 4 * elem, mmax(nat.headroom() - g, 0))));
@@ -1514,11 +1514,22 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 				if (est(l * k) >= small) check(est(l * k), what);
 				// What its function keeps of the list stays counted once
 				// it returns, as a call's spread keeps it (nat.kept).
-				keep = est(l * nat.kept(f !== undefined ? f : a[0]));
+				keep = est(l * (f !== undefined ? nat.kept(f, self) : nat.kept(a[0])));
+				// What it makes of them is held while it runs, as a
+				// call's spread holds it (callHeld): counted only after,
+				// a callee's own loop beside its arguments object ran
+				// with that object past the count, and its garbage took
+				// the heap to 1.42 times the budget (#959 review r1016k
+				// M2). What it keeps stays held once it returns.
+				if (during < small) during = 0;
+				else gen = nat.hold(during);
 			}
-			var r = apply(orig, this, a);
-			if (keep > 0) nat.hold(keep);
-			return r;
+			try {
+				return apply(orig, this, a);
+			} finally {
+				if (keep > during) nat.hold(keep - during);
+				else if (during > keep) nat.unhold(during - keep, gen);
+			}
 		}));
 	}
 	lister(Function.prototype, "Function.prototype.", "apply", 1, -1);
@@ -2026,7 +2037,16 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	// slices of 65,536 items 1.17 times. A join measures its own (meas),
 	// so the measure stops while one runs and starts again after it.
 	// With no budget it reads nothing.
+	//
+	// A script's own loop runs with no check at all (a callee's push
+	// loop beside the arguments object its call made): nothing measured
+	// the garbage it made, so the heap grew as far as with the Sandbox
+	// off, 1.42 times a 64 MiB budget beside 0.77 of it kept (#959
+	// review r1016k M2). A timer (watch) measures it every jsWatchEvery
+	// as the call runs, outside joins; gMu keeps its measures and the
+	// script's own in turn.
 	var gAt, gCounted, gRatio float64
+	var gMu sync.Mutex
 	gRead := func() float64 {
 		metrics.Read(heapAllocs)
 		return float64(heapAllocs[0].Value.Uint64())
@@ -2045,6 +2065,8 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		if budget == math.MaxInt64 || depth > 0 {
 			return
 		}
+		gMu.Lock()
+		defer gMu.Unlock()
 		a := gRead()
 		u := a - gAt - gCounted
 		switch {
@@ -2083,8 +2105,10 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}); err != nil {
 				fail(memError(err))
 			}
-			if counts == 1 {
+			if counts == 1 && budget != math.MaxInt64 {
+				gMu.Lock()
 				gCounted += float64(size)
+				gMu.Unlock()
 			}
 		}
 	}
@@ -2153,8 +2177,10 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}
 			given := frames.enter(call.Argument(0).ToInteger())
 			measure(0)
+			gMu.Lock()
 			depth++
 			inJoin.Store(true)
+			gMu.Unlock()
 			return vm.ToValue(given)
 		}),
 		// leave(given): it ends.
@@ -2168,10 +2194,12 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 				}
 			}
 			if depth == 0 {
+				gMu.Lock()
 				inJoin.Store(false)
 				if budget != math.MaxInt64 {
 					gAt, gCounted = gRead(), 0
 				}
+				gMu.Unlock()
 				if pending != nil {
 					vm.Interrupt(pending)
 				}
@@ -2218,7 +2246,51 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			}
 			fail(nestErrorOf(what, JSJoinNest, sandbox))
 		}), vm.ToValue(JSJoinNest))
-	return &jsStops{hit: func() error { return pending }, stop: func(err error) {
+	// watch measures the garbage made since the last measure, as the
+	// prelude's checks do, but from a timer every jsWatchEvery, so a
+	// script function's own loop, which makes no checks, is measured
+	// too (#959 round 14 M2: a function that keeps arguments while it
+	// churns went uncollected to 1.42x). It gives Garbage no less than
+	// jsGarbageMin. Its next is what the heap grew during the last
+	// collection the watch asked, decaying by a quarter a collection,
+	// and never under a 16th of the budget: a collection from the
+	// timer runs beside the script, which keeps making garbage while
+	// it marks, so the watch asks early by what one may grow. While
+	// the runtime's own pacing collects within the budget (Paced) it
+	// leaves the heap to it: collections forced back to back beside a
+	// built-in's loop of garbage took the heap past what the runtime
+	// alone let it take.
+	var watching atomic.Pointer[time.Timer]
+	var wNext float64
+	watch := func() {
+		gMu.Lock()
+		if !inJoin.Load() && gAt != 0 {
+			next := int64(min(max(wNext, float64(budget/16+1)), 1<<62))
+			if a := gRead(); a-gAt-gCounted >= jsGarbageMin && !m.Paced(next) {
+				if m.Garbage(int64(min(a-gAt-gCounted, 1<<62)), next) {
+					b := gRead()
+					wNext = max(b-a, wNext*3/4)
+
+					a = b
+				}
+				gAt, gCounted = a, 0
+			}
+		}
+		gMu.Unlock()
+		if t := watching.Load(); t != nil {
+			t.Reset(jsWatchEvery)
+		}
+	}
+	return &jsStops{hit: func() error { return pending }, watch: func() {
+		if budget != math.MaxInt64 {
+			gMu.Lock()
+			if gAt == 0 {
+				gAt = gRead()
+			}
+			gMu.Unlock()
+			watching.Store(time.AfterFunc(jsWatchEvery, watch))
+		}
+	}, stop: func(err error) {
 		if inJoin.Load() && stopping.CompareAndSwap(nil, &err) {
 			// The joins stop it as they start or end a level; a macro's
 			// own code running long inside one (a toString's loop) is
@@ -2237,6 +2309,9 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		if t := backup.Load(); t != nil {
 			t.Stop()
 		}
+		if t := watching.Swap(nil); t != nil {
+			t.Stop()
+		}
 		vmRef.Store(nil)
 	}}, err
 }
@@ -2252,9 +2327,23 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 // A nil jsStops (a call with no memory checks) has no hit and stops the
 // call by vm.Interrupt, with nothing allocated for it.
 type jsStops struct {
-	hit  func() error
-	stop func(error)
-	free func()
+	hit   func() error
+	stop  func(error)
+	free  func()
+	watch func()
+}
+
+// jsWatchEvery is how often a call's garbage is measured as it runs
+// (watch in jsMemChecks): a loop of goja's own making about 1 GB/s
+// makes a MiB in it, a 64th of a 64 MiB budget.
+const jsWatchEvery = time.Millisecond
+
+// start starts measuring the call's garbage as it runs, until done;
+// nothing for a nil s.
+func (s *jsStops) start() {
+	if s != nil {
+		s.watch()
+	}
 }
 
 // done stops the backup interrupt stop may have set, and lets go of the

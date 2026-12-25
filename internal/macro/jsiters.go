@@ -178,11 +178,30 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 	// none, k.apply(null, a) of function k() { return arguments; }
 	// left f(...A) to pass at 1.30 times the budget, where k(...a) fails
 	// (#959 round 12).
+	//
+	// kept(f, self) reads a derived class with no constructor of its
+	// own as its parent's (jsCtor), and one whose parent can't be read
+	// as keeping an arguments object. Array.of with a this that is a
+	// constructor other than Array, or one not known (bound), keeps
+	// each item as a property of the object it makes: counted none
+	// once it returns, sixteen Array.of.apply(C, b) pushed passed at
+	// 3.98 times the budget, and Array.of.bind(C).apply(Array, a) at
+	// 1.16 (#959 review r1016k M3, M4).
 	_ = o.Set("kept", func(c goja.FunctionCall) goja.Value {
 		t, _ := c.Argument(0).(*goja.Object)
+		var this goja.Value
+		if v := c.Argument(1); !goja.IsUndefined(v) {
+			this = v
+		}
 		for range 8 {
+			var ok bool
+			if t, ok = jsCtor(t); !ok {
+				return vm.ToValue(callHold + argsPeak)
+			}
 			w := jsBoundTarget(t)
-			if w == nil {
+			if w != nil {
+				this = nil // bind's this isn't recorded for it
+			} else {
 				w = jsUntrapped(t)
 			}
 			if w == nil {
@@ -190,10 +209,17 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 			}
 			t = w
 		}
-		if t == nil || !jsScriptFn(t) {
-			return vm.ToValue(0)
+		if _, derived := jsSuper(t); derived {
+			return vm.ToValue(callHold + argsPeak) // past the hops read
 		}
-		return vm.ToValue(jsArgsKept(t))
+		switch {
+		case t == nil:
+		case jsScriptFn(t):
+			return vm.ToValue(jsArgsKept(t))
+		case len(s.slots) > 1 && goja.Value(t) == s.slots[1] && !s.slotsOnly(t, this):
+			return vm.ToValue(jsSlot + jsPropSlack)
+		}
+		return vm.ToValue(0)
 	})
 	// each(f, self): what a call of f with this self makes an item of a
 	// list past the list goja makes and its stack copy, as a call's
@@ -208,15 +234,43 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 	_ = o.Set("each", func(c goja.FunctionCall) goja.Value {
 		t, _ := c.Argument(0).(*goja.Object)
 		for range 8 {
+			var ok bool
+			if t, ok = jsCtor(t); !ok {
+				break // t nil: may keep them all
+			}
 			w := jsUntrapped(t)
 			if w == nil {
 				break
 			}
 			t = w
 		}
+		if _, derived := jsSuper(t); derived {
+			t = nil
+		}
 		var this goja.Value
 		if v := c.Argument(1); !goja.IsUndefined(v) {
 			this = v
+		}
+		// Array.of with a this that is a constructor other than Array,
+		// or one not known (bound), makes its result with new and sets
+		// each item as a property, the map of them grown beside its old
+		// copy: asked as any other function, Array.of.bind(C).apply(
+		// Array, a) passed at 1.16 times the budget 14 runs in 40 (#959
+		// review r1016k M3). It is asked blind, as a call's spread into
+		// it is.
+		u := t
+		for range 8 {
+			w := jsBoundTarget(u)
+			if w == nil {
+				w = jsUntrapped(u)
+			}
+			if w == nil {
+				break
+			}
+			u = w
+		}
+		if u != nil && len(s.slots) > 1 && goja.Value(u) == s.slots[1] && (u != t || !s.slotsOnly(t, this)) {
+			return vm.ToValue(jsBlindPeak - 2*jsSlot)
 		}
 		switch {
 		case t == nil || jsBoundTarget(t) != nil:
@@ -225,11 +279,20 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 		case s.slotsOnly(t, this):
 			return vm.ToValue(jsSlot)
 		case jsScriptFn(t) && !jsSuspends(t):
-			if k := jsArgsKept(t); k > callHold {
+			k := jsArgsKept(t)
+			if k > callHold {
 				return vm.ToValue(k)
 			}
-			// A rest's array is what is left of the stack copy, and
-			// its callHold stays counted once it returns (kept).
+			// A rest's array is a copy of the stack's (a slot an item),
+			// and its callHold stays counted once it returns (kept):
+			// asked the stack copy alone, k.apply(null, a) of a
+			// function k(...r) { return r; } ran with that copy past
+			// the count, and a loop after it took the heap to 1.27
+			// times the budget (#959 round 14). A function that makes
+			// neither is asked none.
+			if k > 0 {
+				return vm.ToValue(jsSlot)
+			}
 			return vm.ToValue(0)
 		}
 		// A generator or async function keeps its frame, the stack copy
@@ -239,7 +302,14 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 	})
 	_ = o.Set("hold", func(c goja.FunctionCall) goja.Value {
 		if n := c.Argument(0).ToFloat(); n > 0 {
-			s.hold(n)
+			return vm.ToValue(s.hold(n))
+		}
+		return vm.ToValue(0)
+	})
+	// unhold(n, gen): hold's n let go, given the generation hold gave.
+	_ = o.Set("unhold", func(c goja.FunctionCall) goja.Value {
+		if n := c.Argument(0).ToFloat(); n > 0 {
+			s.unhold(n, c.Argument(1).ToInteger())
 		}
 		return goja.Undefined()
 	})
@@ -844,8 +914,19 @@ func (s *jsIters) callHeld(st *iterState, l float64) {
 // garbage, it let sixteen arrays pushed full pass at 1.18 times the
 // budget.
 func (s *jsIters) collected(st *iterState) float64 {
-	return st.copies - min(st.copies, max(s.headroom()-st.beside, 0))
+	c := st.copies - st.copies/copiesFloat
+	return c - min(c, max(s.headroom()-st.beside, 0))
 }
+
+// copiesFloat: a growth copy made while a collection marks is marked
+// live (floating garbage), so an eighth of st's copies is asked past
+// any collection. Crediting them all, a push(...b) of 0.8 times the
+// budget into an array (a subclass's, or one under another prototype,
+// or plain) asked 53.2 MiB after its collection against 53.5 of room
+// and passed at 1.21 times the budget in 1 run of 30, the timer's
+// collection marking while the push grew the array 38 MiB in 18 ms; a
+// quarter asked of them false-failed a valid push of 49 MiB on 66.
+const copiesFloat = 8
 
 // copied is how many of the call's first x items leave growth copies
 // (growCopies) in the array its callee grows: those past a quarter of
@@ -1294,6 +1375,10 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 		t, _ := this.(*goja.Object)
 		hops := 0.0 // bound functions between it and t
 		for range 8 {
+			var ok bool
+			if t, ok = jsCtor(t); !ok {
+				break // t nil: blind
+			}
 			w := jsBoundTarget(t)
 			if w != nil {
 				hops++
@@ -1304,6 +1389,9 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 				break
 			}
 			t = w
+		}
+		if _, derived := jsSuper(t); derived {
+			t = nil
 		}
 		switch {
 		case t == nil:
@@ -1391,8 +1479,14 @@ func (s *jsIters) slotsOnly(fn *goja.Object, this goja.Value) bool {
 // function's copies) is counted at the last item. A callee that keeps
 // none of them is asked no more once it returns: a rebase finds them
 // gone. 0 where its code makes neither or can't be read (callArgs holds
-// them then).
+// them then). A derived class with no constructor of its own is read as
+// the parent it constructs (jsCtor), and as making an arguments object
+// where that parent can't be read (#959 review r1016k M1).
 func jsArgsKept(o *goja.Object) float64 {
+	o, ok := jsCtor(o)
+	if !ok {
+		return callHold + argsPeak
+	}
 	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
 	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct {
 		return 0
@@ -1473,6 +1567,13 @@ func (s *jsIters) growTarget(callee, this goja.Value, args []goja.Value) (goja.V
 		if !ok {
 			break
 		}
+		if p, derived := jsSuper(o); derived {
+			if p == nil {
+				return nil, nil, nil, hops // a parent not known
+			}
+			callee = p // constructs its parent with every argument
+			continue
+		}
 		if t := jsUntrapped(o); t != nil {
 			callee = t // calls its target as it was called
 			continue
@@ -1546,7 +1647,10 @@ type jsBind struct {
 // S-1: new Proxy(f, {})(...b) was asked as a callee that may keep its
 // items). nil for any other o, or a handler whose trap can't be read
 // without running the script's code (a Proxy, or a getter).
-func jsUntrapped(o *goja.Object) *goja.Object {
+func jsUntrapped(o *goja.Object) *goja.Object { return jsUntrappedBy(o, "apply") }
+
+// jsUntrappedBy is jsUntrapped for a handler with no trap named trap.
+func jsUntrappedBy(o *goja.Object, trap string) *goja.Object {
 	if jsKind(o) != 2 {
 		return nil
 	}
@@ -1562,12 +1666,56 @@ func jsUntrapped(o *goja.Object) *goja.Object {
 		if h == nil {
 			return t
 		}
-		if jsKind(h) == 2 || slices.Contains(h.GetOwnPropertyNames(), "apply") {
+		if jsKind(h) == 2 || slices.Contains(h.GetOwnPropertyNames(), trap) {
 			return nil
 		}
 		h = h.Prototype()
 	}
 	return nil
+}
+
+// jsSuper is the parent of o, a derived class with no constructor of
+// its own (class D extends B {}), which goja constructs with every
+// argument o is given: the class's [[Prototype]] (#959 review r1016k
+// M1: read as a function that makes neither, sixteen
+// Reflect.construct(D, b) of a B that keeps its arguments, pushed,
+// passed at 3.88 times the budget, and one new D(...a) at 1.35).
+// derived is false for any other o; p is nil where the parent can't be
+// read: a Proxy whose handler has a construct trap, or can't be read.
+func jsSuper(o *goja.Object) (p *goja.Object, derived bool) {
+	if o == nil {
+		return nil, false
+	}
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct || impl.Elem().Type().Name() != "classFuncObject" {
+		return nil, false
+	}
+	v := impl.Elem()
+	prg, d := v.FieldByName("prg"), v.FieldByName("derived")
+	if !prg.IsValid() || prg.Kind() != reflect.Pointer || !prg.IsNil() || !d.IsValid() || d.Kind() != reflect.Bool || !d.Bool() {
+		return nil, false
+	}
+	p = o.Prototype()
+	if jsKind(p) == 2 && jsUntrappedBy(p, "construct") == nil {
+		return nil, true
+	}
+	return p, true
+}
+
+// jsCtor is the function o runs constructed, past derived classes with
+// no constructor of their own (jsSuper); false where it can't be read.
+func jsCtor(o *goja.Object) (*goja.Object, bool) {
+	for range 64 {
+		p, derived := jsSuper(o)
+		if !derived {
+			return o, true
+		}
+		if p == nil {
+			return nil, false
+		}
+		o = p
+	}
+	return nil, false
 }
 
 // jsBoundTarget is the function o, a bound function, calls, read with

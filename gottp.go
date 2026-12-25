@@ -408,15 +408,26 @@ type MacroLimits struct {
 	// the function returns, and what a bound function's call copies
 	// past it, or a built-in keeps, is counted at the spread's last
 	// item. A spread into a grower holds the array's old copy (20 bytes
-	// an item) beside its growth until the call returns; a bound function's call
+	// an item) beside its growth until the call returns, and an eighth of
+	// the copies its growth leaves is asked past any collection, which
+	// marks those made while it runs as live; a bound function's call
 	// keeps its own arguments where gottp reads them only when bind was
 	// given none past its this; apply, Reflect.apply and
 	// Reflect.construct of a list ask 32 bytes an item past what their
-	// function makes of each (144 for an arguments object, none for a
-	// rest, a function that makes neither or Math.max, 16 for Array,
-	// 196 for a generator, an async, a bound or any other function, 16
-	// more through call; 256 into a grower beside its growth), and what a script's function they
-	// reach keeps of it stays counted, as for a spread; an item that is an accessor or isn't
+	// function makes of each (144 for an arguments object, 16 for a
+	// rest, none for a function that makes neither or a built-in that
+	// keeps none: Math.max, Math.min, Math.hypot, String.fromCharCode,
+	// String.fromCodePoint, Date.UTC; 16 for Array or Array.of with
+	// Array or no constructor as its this, 608 for Array.of with another
+	// constructor or a this not known, 196 for a generator, an async, a
+	// bound or any other function, 16 more through call; 256 into a
+	// grower beside its growth), held while the function runs, and what
+	// a script's function they reach keeps of it (Array.of with another
+	// constructor: 96 bytes an item) stays counted, as for a spread; a
+	// derived class with no constructor of its own is asked as the
+	// parent it constructs with every argument, through each level, or
+	// as a callee that may keep every item when that parent is a Proxy
+	// with a construct trap; an item that is an accessor or isn't
 	// writable counts 48 bytes past its value, a BigInt 48, neither
 	// exported; and a
 	// source that grows while it is spread asks 640 bytes for each item
@@ -429,7 +440,10 @@ type MacroLimits struct {
 	// resolve (a Proxy, a bound call, one the spread's items name).
 	// What the heap
 	// allocates between checks past what they count (a push loop,
-	// goja's slice, concat and fill) is measured as garbage, which
+	// goja's slice, concat and fill) is measured as garbage, at each
+	// check and every millisecond besides (a function's own loop makes
+	// no checks; the timer leaves the heap to the runtime while its goal
+	// is within the budget), which
 	// collects near the budget (at it while a step a check let through
 	// holds a reservation); the count is never raised to the live
 	// heap it finds, which other parses and the host share, and lowered

@@ -543,18 +543,31 @@ generator or a bound function it returns may hold: part of what the call asks,
 it stays counted once the function returns, and what a bound function's call
 copies past it, or a built-in keeps, is counted at the spread's last item; a
 spread into a grower holds the array's old copy (20 bytes an item) beside its
-growth until the call returns; a bound function's call keeps its own arguments
+growth until the call returns, and an eighth of the copies its growth leaves
+is asked past any collection, which marks those made while it runs as live; a
+bound function's call keeps its own arguments
 where gottp reads them only when ``bind`` was given none past its ``this``;
 ``Function.prototype.apply``, ``Reflect.apply`` and ``Reflect.construct`` of a
 list ask 32 bytes an item past what their function makes of each, as for a
-spread (144 for an ``arguments`` object, none for a rest, a function that makes
-neither or ``Math.max``, 16 for ``Array``, and 196 for a generator, an async,
-a bound or any other function, 16 more through ``call``), 256 into a grower beside its growth, and what a
-script's function they reach keeps of it stays counted, as for a spread; an item that
+spread (144 for an ``arguments`` object, 16 for a rest, none for a function that
+makes neither or a built-in that keeps none (``Math.max``, ``Math.min``,
+``Math.hypot``, ``String.fromCharCode``, ``String.fromCodePoint``,
+``Date.UTC``), 16 for ``Array`` or ``Array.of`` with ``Array`` or no
+constructor as its ``this``, 608 for ``Array.of`` with another constructor or
+a ``this`` gottp can't know, and 196 for a generator, an async, a bound or any
+other function, 16 more through ``call``), 256 into a grower beside its
+growth, held while the function runs, and what a script's function they reach
+keeps of it (``Array.of`` with another constructor: 96 bytes an item) stays
+counted, as for a spread; a derived class with no constructor of its own
+(``class D extends B {}``) is asked as the parent it constructs with every
+argument, through each level, or as a callee that may keep every item when
+that parent is a ``Proxy`` with a ``construct`` trap; an item that
 is an accessor or isn't writable counts 48 bytes past its value, a BigInt 48,
 and neither is exported; a source that grows while
 it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
-makes between its checks collects the heap near the budget, less often while
+makes between its checks, measured at each check and every millisecond
+besides (a function's own loop makes no checks; the timer leaves the heap to the
+runtime while its own goal is within the budget), collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap, and while a step a check let
 through holds a reservation, at the budget. Other parses' garbage and the

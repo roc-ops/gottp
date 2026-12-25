@@ -601,6 +601,39 @@ func (m *Meter) Junk(n, next int64) (collected bool) { return m.junkIn(n, next, 
 // budget, and a step more.
 func (m *Meter) Garbage(n, next int64) (collected bool) { return m.junkIn(n, next, false) }
 
+// Paced reports whether a collection forced now, from beside a script
+// still running (jsMemChecks' timer), is no use: the runtime's own
+// heap goal, past what the parse began with, is within the meter's
+// ceiling, a 32nd lower as Junk's, or the heap now and next (what the
+// heap may grow while one marks) reach the goal anyway. A forced
+// collection ends at about the heap it started at and what was made
+// while it marked, all of which it finds live, and the runtime sets
+// its next goal from that: a subclass's push(...b), making its array's
+// copies with no check between, collected from the timer went to 1.29
+// times a 64 MiB budget, where the runtime alone kept it under the
+// budget (#959 round 14). With next added to the goal, a goal of 59
+// MiB on 64 still forced one, which found 45 MiB live and set a goal
+// of 90: the push went to 1.16 to 1.25 times the budget in 3 runs of
+// 12 (#959 round 14 M5). Nor is one of use while the heap itself, past
+// the parse's start, and next stay a 16th below that ceiling: the
+// count, measured from allocations, runs ahead of a heap the runtime
+// collects on its own, and a collection forced at a heap of 45 MiB on
+// 64, counted at 65, found 51 MiB live beside the push and set a goal
+// of 102, where the Sandbox off peaked at 0.82 to 0.87 times the
+// budget. False for a nil meter or none set.
+func (m *Meter) Paced(next int64) bool {
+	if m == nil || m.alloc <= 0 {
+		return false
+	}
+	s := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: sampleNames[0]}}
+	metrics.Read(s)
+	g, h := s[0].Value.Uint64(), s[1].Value.Uint64()
+	ceil := m.ceiling() - m.alloc/junkReserve
+	return g <= m.base || int64(min(g-m.base, 1<<62)) <= ceil ||
+		h >= g || int64(min(g-h, 1<<62)) <= next ||
+		h <= m.base || int64(min(h-m.base, 1<<62)) <= ceil-m.alloc/16-next
+}
+
 // junkIn is Junk, and Garbage when churn is false.
 func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
@@ -1123,6 +1156,9 @@ const (
 	allocsName = "/gc/heap/allocs:bytes"
 )
 
+// runGCPoll is how often runGC reads the runtime's count of cycles.
+const runGCPoll = 50 * time.Microsecond
+
 // runGC runs a garbage collection. Its live is what the collection
 // marked, which takes in all that was allocated while it marked, live
 // or not: a process making garbage fast (a parse in a loop of large
@@ -1142,12 +1178,19 @@ func runGC() collection {
 		runtime.GC()
 		close(done)
 	}()
+	// The cycle's tick is read every runGCPoll, not in a loop of
+	// runtime.Gosched: that took a P from the collection's own workers,
+	// and a script's loop running beside it (a call's, collected from a
+	// timer: jsMemChecks) made a quarter of the budget more while it
+	// marked, to 1.22 times a 64 MiB budget with 0.93 of it live (#959
+	// review r1016k M2).
+	poll := time.NewTicker(runGCPoll)
+	defer poll.Stop()
 	for finished := false; !finished; {
 		select {
 		case <-done:
 			finished = true
-		default:
-			runtime.Gosched()
+		case <-poll.C:
 		}
 		metrics.Read(s)
 		if c := s[0].Value.Uint64(); c > cycles {
