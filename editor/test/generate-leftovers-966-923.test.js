@@ -152,3 +152,45 @@ test('#966.1 twin: the short table with every indent of eight spaces reads one r
     assert.equal(r.gate1.passed, true, fail);
     assert.deepEqual((await parse(bridge, tpl, texts[0])).map(x => x.port), ['Gi0/1', 'Gi0/2'], fail);
 }));
+
+// --- #966 item 7 (#925 item 5): tunnel rows split by their word counts ---
+// An NX-OS "show interface status" tunnel table: the Reason and Reason
+// description cells hold one to four words, and the rows whose counts no
+// other row shares (Link not connected, tunnel link is not connected) go
+// to a second group, interfaces_2. Each value is read under its own
+// column, so the split is in the record's path only (gate 1 passes); the
+// ntc sample of that command is loud for other lines (a double match).
+// One group for every row needs the cells' widths read from the header,
+// which positions alone don't settle for cells of words one space apart
+// (#923). Fixture invented.
+const TUN = [
+    '\n-------------------------------------------------------------------------------\nInterface     Name               Status    Reason            Reason description\n-------------------------------------------------------------------------------\n' +
+    'Tunnel13      Lab Tun13          connected none               none\nTunnel40      Lab Tun40          down      admin down         Administratively down\n' +
+    'Tunnel41      Lab Tun41          down      sourceNotConfigure tunnel source is not configured\nTunnel43      Lab Tun43          down      Link not connected tunnel link is not connected\n',
+    '\n-------------------------------------------------------------------------------\nInterface     Name               Status    Reason            Reason description\n-------------------------------------------------------------------------------\n' +
+    'Tunnel7       Core Tun7          connected none               none\nTunnel8       Core Tun8          down      admin down         Administratively down\n',
+];
+const TUN43 = { interface: 'Tunnel43', name: 'Lab Tun43', status: 'down', reason: 'Link not connected', reason_description: 'tunnel link is not connected' };
+
+test('#966.7 known limit: tunnel rows of other word counts are read right, in a second group', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(TUN));
+    assert.equal(r.gate1.passed, true, fail);
+    const out = r.samples[0].output[0];
+    assert.deepEqual(out.interfaces.map(x => x.interface), ['Tunnel13', 'Tunnel40', 'Tunnel41'], fail);
+    assert.deepEqual(out.interfaces_2, [TUN43], fail);
+    assert.deepEqual((await parse(bridge, tpl, TUN[0])).find(x => x.interface === 'Tunnel43'), TUN43, fail);
+}));
+
+test('#966.7 known limit: every tunnel row is read in one group', { todo: 'cells of words one space apart are read by the rows\' word counts (#923, #973)' }, withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(TUN));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.equal(r.samples[0].output[0].interfaces.length, 4, fail);
+}));
+
+test('#966.7 twin: tunnel rows whose reasons share their word counts read in one group', withEngine(async (t, bridge) => {
+    const texts = [TUN[1], TUN[1].replace(/Tun7/g, 'Tun9').replace(/Tunnel7/g, 'Tunnel9').replace(/Tun8/g, 'Tun6').replace(/Tunnel8/g, 'Tunnel6')];
+    const { r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.deepEqual(Object.keys(r.samples[0].output[0]), ['interfaces'], fail);
+    assert.deepEqual(r.samples[1].output[0].interfaces.map(x => x.reason), ['none', 'admin down'], fail);
+}));

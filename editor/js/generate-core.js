@@ -2323,17 +2323,24 @@
         const placed = (r, a) => !!a && cells.length >= 3 && (r.kind === 'data' || r.kind === 'text') && !r.kv && r.tokens.length >= 2 &&
             r.indent.length > head.indent.length && r.tokens[0].start > cells[0].end && chunksOf(r).length >= 2 &&
             chunksOf(r).every(ch => ch.length === 1 && cellAt(ch) >= 1 && fills(a, cellAt(ch)));
+        // (Never under a row it placed: lines lined up under the header's
+        // later cells, one under another, may be a table of their own,
+        // its header words and rows ("Peer  Cost" over "r1  5"), as well
+        // as rows with an empty first cell, #1038 review r1038a.)
+        const leadSet = new Set();
         const emptyLead = (r, a) => {
             if (noLead || (leadReading && !leadReading.on)) return false;
-            if (placed(r, a)) {
+            if (!leadSet.has(a) && placed(r, a)) {
                 rows.byLead = true;
+                leadSet.add(r);
                 if (leadReading) {
                     leadReading.hit = true;
-                    leadReading.heads.set(head.raw, { ind: head.indent.length, end: cells[0].end });
+                    if (leadReading.miss) throw new LeadOff(leadReading);
+                    if (!leadReading.heads.has(head.raw)) leadReading.heads.set(head.raw, { ind: head.indent.length, end: cells[0].end, starts: new Set(cells.slice(1).map(c => c.start)), ends: new Set(cells.slice(1).map(c => c.end)) });
                 }
                 return true;
             }
-            if (leadReading && leadLike(r)) leadReading.miss = true;
+            if (leadLike(r)) leadMiss();
             return false;
         };
         // (A row of one word, its other cells empty, between two rows of
@@ -2395,7 +2402,7 @@
         // (A first row under the header that looks like a row with an
         // empty first cell has no row above it to place it by: a known
         // limit, it turns the #966 reading off for the input.)
-        if (leadReading && leadLike(lines[j0])) leadReading.miss = true;
+        if (leadLike(lines[j0])) leadMiss();
         while (j < lines.length) {
             const r = lines[j];
             if (lone(r, j)) {
@@ -2442,8 +2449,13 @@
             rows.push(r);
             j++;
         }
-        if (rows.byLead && (leadLike(lines[j]) || (lines[j] && lines[j].kind !== 'blank' && leadLike(lines[j + 1])))) {
-            if (leadReading) leadReading.miss = true;
+        // (Nor as a table's last row: a footer or a total under the
+        // columns, "        Total  2", ends a table as such a row may, and
+        // positions don't tell them apart, #1038 review r1038a.)
+        const leadLast = rows.length > 0 && leadSet.has(rows[rows.length - 1]);
+        if (rows.byLead && leadReading) for (const x of rows) if (leadSet.has(x)) leadReading.placed.add(lineKey(x));
+        if (rows.byLead && (leadLast || leadLike(lines[j]) || (lines[j] && lines[j].kind !== 'blank' && leadLike(lines[j + 1])))) {
+            leadMiss();
             return tableRowsBy(lines, j0, fits, head, noRuns, true);
         }
         // (One-word rows with no row after them are no table.)
@@ -4123,6 +4135,7 @@
             // An optional MAC is SIM's MAC regex, which has "|", made
             // optional: a <vars> regex read as re("OPT_MAC") (#561).
             else if (p.opt && p.type === 'mac' && tl.vars) cap = ` | re("${OPT_MAC}")`;
+            else if (p.opt && p.leadInt && !p.zeros) cap = reArg(`(?:${OPT[p.type]})?`) + ' | to_int';
             else if (p.opt) cap = reArg(`(?:${p.type === 're' ? p.re : OPT[p.type]})?`);
             else if (p.type === 'cell' && (p.words || p.noDigit || p.noEq || p.letters)) cap = reArg(cellRegex(p.words || [1, Infinity], p.noDigit, p.noEq, p.letters));
             else if (p.type === 'wide' && p.words) cap = reArg(cellRegex(p.words, false, false, false, ' +'));
@@ -5637,6 +5650,21 @@
     // and whether it placed a row (hit) or left a line that looks like
     // one unplaced (miss); see heuristicTemplate.)
     let leadReading = null;
+    // (Once the rule has placed a row and a line it can't place is seen,
+    // the input is built with it off whatever comes after: the build stops
+    // there, LeadOff, and is made again with it off, #1038 review r1038a
+    // S1.)
+    class LeadOff extends Error {
+        constructor(reading) {
+            super('lead reading off');
+            this.reading = reading;
+        }
+    }
+    function leadMiss() {
+        if (!leadReading) return;
+        leadReading.miss = true;
+        if (leadReading.hit) throw new LeadOff(leadReading);
+    }
     // The build under way (buildHeuristic) holds a lone key=value line
     // with no digit, a line of one pair no key=value table joined, or a
     // kvOff (#984): a sample holds a row of one pair that joins no table,
@@ -11336,6 +11364,11 @@
                 if (lit !== undefined) return { lit: w ? w.pre + lit + w.suf : lit };
                 const p = { name: uniqueNameOnce(g, n), type: typeOf(rows[0], n) };
                 if (!rows.every(r => r.cells[n])) p.opt = true;
+                // (On a line of rows with an empty first cell, #966, an
+                // optional number keeps its to_int, which leaves an empty
+                // cell's "" as it is: the column's values are ints on the
+                // table's other lines, #1038 review r1038a.)
+                if (p.opt && (p.type === 'int' || p.type === 'sint') && leadReading && leadReading.on && rows.some(r => leadReading.placed.has(lineKey(r.line)))) p.leadInt = true;
                 if (!p.opt && pinned(rows[0], n)) {
                     const k = rows[0].cells[n].length;
                     if (rows.every(r => r.cells[n].length === k)) p.words = [k, k];
@@ -15441,7 +15474,29 @@
             while (m < ls.length && ls[m].kind === 'sep') m++;
             const p = ls[k - 1];
             return lead(ls[m], h) || lead(p, h) || (!!p && (p.kind === 'data' || p.kind === 'text') && p.tokens.length >= 2 && p.indent === L.indent && aligned(L, p));
-        })));
+        })) || all.some(ls => left(ls, reading)));
+    }
+
+    /**
+     * left: a line after a header the #966 rule read a row under, in any
+     * sample, laid out as such a row (indented past the header, its first
+     * word past the first header cell, each of its cells starting or
+     * ending where a later header cell does) that the rule didn't place:
+     * one left in "sections" after a table that stopped for another
+     * reason (#1038 review r1038a).
+     */
+    function left(ls, reading) {
+        let under = [];
+        for (const L of ls) {
+            if (L.kind === 'blank') continue;
+            const h = reading.heads.get(L.raw);
+            if (h && L.indent.length === h.ind) { if (!under.includes(h)) under.push(h); continue; }
+            if (!under.length || L.tokens.length < 1 || reading.placed.has(lineKey(L))) continue;
+            for (const x of under) {
+                if (L.indent.length > x.ind && L.tokens[0].start > x.end && chunksOf(L).every(ch => x.starts.has(ch[0].start) || x.ends.has(ch[ch.length - 1].end))) return true;
+            }
+        }
+        return false;
     }
 
     function heuristicTemplate(samples, opts = {}) {
@@ -15452,10 +15507,17 @@
         // generate-core/67 built it, byte for byte.)
         const outerLead = leadReading;
         try {
-            leadReading = { on: true, hit: false, miss: false, heads: new Map(), alls: [] };
-            const out = heuristicTabbed(samples, opts);
-            if (!leadReading.hit) return out;
-            if (!leadReading.miss && !leadDoubted(leadReading)) return out;
+            const reading = { on: true, hit: false, miss: false, heads: new Map(), alls: [], placed: new Set() };
+            leadReading = reading;
+            let out, stopped = false;
+            try {
+                out = heuristicTabbed(samples, opts);
+            } catch (err) {
+                if (!(err instanceof LeadOff && err.reading === reading)) throw err;
+                stopped = true;
+            }
+            if (!stopped && !reading.hit) return out;
+            if (!stopped && !reading.miss && !leadDoubted(reading)) return out;
             leadReading = { on: false };
             return heuristicTabbed(samples, opts);
         } finally {

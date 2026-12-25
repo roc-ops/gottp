@@ -57,7 +57,7 @@ const drop = recs => recs.map(x => Object.fromEntries(Object.entries(x).filter((
 
 const RX = [
     'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n12345    eth0   1500  678      up\n         eth1   9000           down\n55       eth2   1500  9        up\n',
-    'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n7        gi3    1500  12       up\n         gi4    9000  44       down\n',
+    'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n7        gi3    1500  12       up\n         gi4    9000  44       down\n8        gi5    1500  3        up\n',
 ];
 
 test('#966.6 a row with an empty first cell under a numeric first column is a row of the table', withEngine(async (t, bridge) => {
@@ -72,7 +72,8 @@ test('#966.6 a row with an empty first cell under a numeric first column is a ro
     ], fail);
     assert.deepEqual(drop(await parse(bridge, tpl, RX[1])), [
         { rx_pkts: 7, name: 'gi3', mtu: 1500, tx_pkts: 12, state: 'up' },
-        { name: 'gi4', mtu: 9000, tx_pkts: '44', state: 'down' },
+        { name: 'gi4', mtu: 9000, tx_pkts: 44, state: 'down' },
+        { rx_pkts: 8, name: 'gi5', mtu: 1500, tx_pkts: 3, state: 'up' },
     ], fail);
 }));
 
@@ -88,7 +89,7 @@ test('#966.6 twin: the same table with every first cell filled reads as before',
     const { tpl, r, fail } = await check(bridge, named(texts));
     assert.equal(r.gate1.passed, true, fail);
     assert.doesNotMatch(tpl, /^ +\{\{/m, tpl);
-    assert.deepEqual(drop(await parse(bridge, tpl, texts[1])).map(x => x.rx_pkts), [7, 9], fail);
+    assert.deepEqual(drop(await parse(bridge, tpl, texts[1])).map(x => x.rx_pkts), [7, 9, 8], fail);
 }));
 
 // The row above must fill each column the indented line fills: a line
@@ -118,7 +119,7 @@ test('#966.6 an unseen row with an empty first cell reads right', withEngine(asy
     const { tpl, r, fail } = await check(bridge, named(RX));
     assert.equal(r.gate1.passed, true, fail);
     const recs = drop(await parse(bridge, tpl, 'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n9        eth7   1500  3        up\n         eth8   1500  5        down\n'));
-    assert.deepEqual(recs, [{ rx_pkts: 9, name: 'eth7', mtu: 1500, tx_pkts: 3, state: 'up' }, { name: 'eth8', mtu: 1500, tx_pkts: '5', state: 'down' }], fail);
+    assert.deepEqual(recs, [{ rx_pkts: 9, name: 'eth7', mtu: 1500, tx_pkts: 3, state: 'up' }, { name: 'eth8', mtu: 1500, tx_pkts: 5, state: 'down' }], fail);
 }));
 
 // #925.2 (#829 item 8): a sample whose first row right under the header
@@ -150,7 +151,7 @@ test('#966.6 known limit: an empty first cell in the first row under the header 
 // right on generate-core/67 (its values, under made-up names) gone loud.
 const RA = [
     'TX-PKTS    Age        Port       SPEED\n11         po7        eth22         40\n6790       gi5        srv-429    33188\n521827     po3        eth43     338013\n',
-    'TX-PKTS    Age        Port       SPEED\n24784      po6        active       987\n           po1        srv-460    14920\n386699     xe-0/0/38  eth51     305403\n           gi72       Gi0/3       6472\n           eth99      eth97      64371\n2837       xe-0/0/23  eth68        887\n',
+    'TX-PKTS    Age        Port       SPEED\n24784      po6        active       987\n           po1        srv-460    14920\n386699     xe-0/0/38  eth51     305403\n           gi72       Gi0/3       6472\n4096       eth99      eth97      64371\n2837       xe-0/0/23  eth68        887\n',
 ];
 
 test('#966.6 a right-aligned value in a row with an empty first cell matches its header cell by its end', withEngine(async (t, bridge) => {
@@ -163,7 +164,7 @@ test('#966.6 a right-aligned value in a row with an empty first cell matches its
         { age: 'po1', port: 'srv-460', speed: 14920 },
         { tx_pkts: 386699, age: 'xe-0/0/38', port: 'eth51', speed: 305403 },
         { age: 'gi72', port: 'Gi0/3', speed: 6472 },
-        { age: 'eth99', port: 'eth97', speed: 64371 },
+        { tx_pkts: 4096, age: 'eth99', port: 'eth97', speed: 64371 },
         { tx_pkts: 2837, age: 'xe-0/0/23', port: 'eth68', speed: 887 },
     ], fail);
 }));
@@ -185,7 +186,7 @@ test('#966.6 all or nothing: a table whose rows stop at an empty-first-cell row 
 // in another, or the header it reads under may itself be a row, the
 // input is read as before (generate-core/67): loud here, as it was.
 const SPEED = [
-    '    SPEED    Name     Age\n    srv-976  Gi0/41   989\n    Gi0/33   active   43\n             srv-777  1336\n',
+    '    SPEED    Name     Age\n    srv-976  Gi0/41   989\n    Gi0/33   active   43\n             srv-777  1336\n    Gi0/8    eth3     17\n',
     '    SPEED    Name     Age\n             lab      2\n             eth37    34\n    idle     srv-836  53975\n',
 ];
 
@@ -201,6 +202,7 @@ test('#966.6 twin: the sample with its empty-first-cell row under a row reads ri
         { speed: 'srv-976', name: 'Gi0/41', age: 989 },
         { speed: 'Gi0/33', name: 'active', age: 43 },
         { name: 'srv-777', age: 1336 },
+        { speed: 'Gi0/8', name: 'eth3', age: 17 },
     ], fail);
 }));
 
@@ -240,4 +242,116 @@ test('#966.6 #923 an empty-first-cell row with a cell of words one space apart i
     ];
     const { r, fail } = await check(bridge, named(TX));
     assert.equal(r.gate1.passed, false, fail);
+}));
+
+// Round 1 (#1038 review r1038a, fuzzer fzq). The rule never reads a line
+// that positions can't tell from a row with an empty first cell: a footer
+// or total line ending the table ("        Total  2"), the lines of a
+// table lined up under the header's later cells ("Peer  Cost" over
+// "r1  5"), or such a line left anywhere after the header unplaced. The
+// input is then read as before (generate-core/67), byte for byte: loud
+// in these inputs, as it was.
+const FOOT = [
+    "  Port  Name   Vlan  State\n  1     eth0   10    up\n  2     eth1   20    down\n        Total  2\n",
+    "  Port  Name   Vlan  State\n  3     eth5   30    up\n  4     eth6   40    up\n  5     eth7   50    down\n        Total  3\n",
+];
+
+const SUB = [
+    "  Port  Name   Vlan  State\n  1     eth0   10    up\n  2     eth1   20    down\n        Peer   Cost\n        r1     5\n        r2     7\n",
+    "  Port  Name   Vlan  State\n  3     eth3   30    up\n        Peer   Cost\n        r9     4\n",
+];
+
+const SUMMARY = [
+    " Iface      Site     Label             IF\n     5    0xaf4c     203.0.113.178     0x8bca\n     -    0x4a65     203.0.113.253     0x1d30\n    ok    0x37c6     198.51.100.138    0x9d33\n                     Entries           4133\n",
+    " Iface      Site     Label             IF\n     0    0x9a75     203.0.113.201     0xcaaf\n    ok    0x5844     192.0.2.131       0xcd1b\n     *    0xb691     198.51.100.74     0x843c\n     X    0xdb21     198.51.100.182    0x9c1d\n          0x8740     192.0.2.82        0x257c\n     *    0xf0fd     198.51.100.193    0x8b30\n     2    0x9047     192.0.2.88        0xbc68\n         Summary                       9537\n",
+    " Iface      Site     Label             IF\n     -    0x6636     203.0.113.231     0x6af9\n     X    0x3cba     203.0.113.207     0x3a95\n     U    0x5391     198.51.100.158    0x404b\n    ok    0xf8e7     192.0.2.153       0xc693\n          0x4530     203.0.113.242     0xbad5\n         Entries                       9395\n",
+];
+
+const SUBTAB = [
+    "    Gateway     Errs    Neighbor     Owner   Metric\n    dynamic     *        7644798     0xda35  Te1/20\n    static      3          88976     0x6e0d  h734\n    Te1/6       8        5140844     0xd39a  blue\n    h662        5              9     0xc846  h839\n                errsx   neighborx\n                ok      4574061\n                2       17991\n                ok      72958\n",
+    "    Gateway     Errs    Neighbor     Owner   Metric\n    Te1/24      ok       2764674     0x9cda  ge-7/0/10\n                U           7617     0x2d60  h355\n    Te1/19      X           4176     0xfa59  local\n    Te1/26      9          36213     0x2912  Te1/4\n                errsx   neighborx\n                ok      4574061\n                2       17991\n                ok      72958\n",
+];
+
+const LEFT = [
+    "   Tag  PRIO  Metric     Uptime\n0x80e7                   6765399\n0x6314  10      3703     53961\n0xe914        837474     897843\n                1795     0\n",
+    "   Tag  PRIO  Metric     Uptime\n0x402e                   3414305\n 0x264           803     617\n0x6b68                   15395\n                  96     49\n0x6400        352967     13686\n",
+];
+
+const LEFT3 = [
+    "    Iface  Octets          RING        ERRS   Lane     Gateway     Drops\n      107                  Te1/14    0x4440   0x9b1f   h440           19\n                           vl2113    0x2158   0x3930   yes            78\n       33  198.51.100.195  lo5       0x8422   0xd803   Te1/15    3883215\n",
+    "    Iface  Octets          RING        ERRS   Lane     Gateway     Drops\n   309700  192.0.2.62      lo9       0x940c   0x6388   on            345\n           192.0.2.22      lo3        0xdeb   0xf2fb                 252\n     2592                  bond4     0x9cf3   0xfbcd   h410         4676\n     2369                  lo7       0x8b9f   0xf5ce              232347\n    95123                  bond6     0x5409   0x76fa                7340\n",
+    "    Iface  Octets          RING        ERRS   Lane     Gateway     Drops\n      398  198.51.100.170  lo5       0x54b3   0x62e1   h926           77\n      643                  Te1/24    0xb78f   0x32ae   h821            7\n    41204                  lo1       0x62d0   0xa37f   ge-9/0/6  7424557\n                           vl2233    0x9a57   0x1822                 706\n  4577484                  bond7     0xeb45   0xe6ec   Te1/4     4515243\n           203.0.113.246   vl3194    0x6861   0x137b   fail            6\n",
+];
+
+const REHDR = [
+    "      QUEUE   OCTETS   Uptime  Host\n       8561   h354      92984  ge-6/0/4\n         32   local    672533  Te1/2\n      QUEUE   OCTETS   Uptime  Host\n       8561   h354      92984  ge-6/0/4\n         32   local    672533  Te1/2\n",
+    "      QUEUE   OCTETS   Uptime  Host\n       3940   blue      40613  ge-4/0/4\n                        47365  Te1/4\n         62   Te1/32        2  h599\n       4590   Te1/6   8939494  h579\n        382   h914       6014  h549\n    3951809   Te1/14       55  h819\n     388941   h398    7977193  blue\n      QUEUE   OCTETS   Uptime  Host\n       3940   blue      40613  ge-4/0/4\n                        47365  Te1/4\n",
+];
+
+test('#966.6 r1038a M1: a total line under the table\x27s columns, its last line, is no row', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(FOOT));
+    assert.equal(r.gate1.passed, false, fail);
+    assert.ok(!records(r.samples.map(s => s.output)).some(x => x.name === 'Total' && x.vlan !== undefined), fail);
+}));
+
+test('#966.6 r1038a M1: a right-aligned summary line ending each table is no row', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(SUMMARY));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#966.6 r1038a M2: a sub-table\x27s header and rows under the header\x27s cells are no rows of the table', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(SUBTAB));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#966.6 r1038a M2: a sub-table\x27s header words are no record, and the column keeps its type', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(SUB));
+    const recs = records(r.samples.map(s => s.output));
+    assert.ok(!recs.some(x => x.name === 'Peer' || x.vlan === 'Cost'), `${JSON.stringify(recs)}\n${fail}`);
+    assert.ok(!recs.some(x => x.vlan === '10'), `${JSON.stringify(recs)}\n${tpl}`);
+}));
+
+test('#966.6 r1038a M3: such a row left in another table of another sample turns the rule off for the input', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(LEFT));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#966.6 r1038a M3: the same with three samples, the row in a sections block', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(LEFT3));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+test('#966.6 r1038a M4: a repeated header with such a row under each copy is read as before, never a passing reading with a row lost into sections', withEngine(async (t, bridge) => {
+    const { r, fail } = await check(bridge, named(REHDR));
+    assert.equal(r.gate1.passed, false, fail);
+}));
+
+// Known limits of round 1: a row with an empty first cell that ends its
+// table, or one right under another such row, is laid out as a total
+// line or a sub-table's line is; positions don't tell them apart, so the
+// rule stays off for the input (stay quiet, #973).
+test('#966.6 known limit: a row with an empty first cell ending its table is read as a row', { todo: 'a table\x27s last line laid out so may be a total line (#973)' }, withEngine(async (t, bridge) => {
+    const texts = [RX[0], 'RX-PKTS  NAME   MTU   TX-PKTS  STATE\n7        gi3    1500  12       up\n         gi4    9000  44       down\n'];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /<group name="rx_pkts\*">/, tpl);
+}));
+
+test('#966.6 twin: the same row with a row after it is read as a row', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(RX));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /<group name="rx_pkts\*">/, tpl);
+}));
+
+test('#966.6 known limit: two rows with an empty first cell, one under the other, are read as rows', { todo: 'lines under such a row may be a sub-table\x27s (#973)' }, withEngine(async (t, bridge) => {
+    const texts = [RA[0], RA[1].replace('4096       eth99', '           eth99')];
+    const { tpl, r, fail } = await check(bridge, named(texts));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /<group name="tx_pkts\*">/, tpl);
+}));
+
+test('#966.6 twin: with a full row between them, each is read as a row', withEngine(async (t, bridge) => {
+    const { tpl, r, fail } = await check(bridge, named(RA));
+    assert.equal(r.gate1.passed, true, fail);
+    assert.match(tpl, /<group name="tx_pkts\*">/, tpl);
 }));
