@@ -2,6 +2,7 @@ package test
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -389,6 +390,63 @@ func TestParseAllocIterKeepingCalleesWithinEighth(t *testing.T) {
 	}
 }
 
+// iterReps is how many times a row whose peak hangs on when the runtime
+// collects is parsed: GOTTP_ITER_REPS, or 4. Those that passed past the
+// eighth did so in 1 run of 12 to 60, so a check of them sets it to 40.
+func iterReps() int {
+	n := 4
+	if v := os.Getenv("GOTTP_ITER_REPS"); v != "" {
+		fmt.Sscan(v, &n)
+	}
+	return max(n, 1)
+}
+
+// iterMiB is the budget, in MiB, of a row whose peak hangs on when the
+// runtime collects: GOTTP_ITER_MIB, or def. Some passed past the eighth
+// only at 256.
+func iterMiB(def int64) int64 {
+	n := def
+	if v := os.Getenv("GOTTP_ITER_MIB"); v != "" {
+		fmt.Sscan(v, &n)
+	}
+	return max(n, 16) << 20
+}
+
+// What a script's callee keeps of a call's items (its arguments object,
+// a generator's or a closure's hold on it) is made as the callee is
+// entered. Counted as the spread stepped the items, a collection during
+// the steps lowered the count to a heap that didn't hold it yet, and
+// these passed at 1.33 to 1.42 times the budget, where base failed them
+// (#959 round 11). A bound function's later call makes its arguments
+// object past any check, and a call into push that grows its array
+// holds the old copy beside the new: those passed past the eighth in 1
+// or 2 runs of 40 to 60, as the runtime collected. Each passes within an
+// eighth or fails.
+func TestParseAllocIterKeptArgsWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(64)
+	F := "var a = new Array(N).fill(1.5); function f() { return arguments.length; } "
+	reps := iterReps()
+	for _, tc := range []struct {
+		name, body string
+		f          float64
+	}{
+		{"return args", F + "function g() { return arguments; } var A = g(...a); data.n = f(...A);", 0.06},
+		{"closure fwd", F + "function g() { var A = arguments; return function () { return f(...A); }; } data.n = g(...a)();", 0.06},
+		{"gen fwd", F + "function* g() { yield 0; yield f(...arguments); } var it = g(...a); it.next(); data.n = it.next().value;", 0.06},
+		{"async fwd", F + "async function g() { await null; return f(...arguments); } g(...a); data.n = 1;", 0.06},
+		{"gen fwd2", F + "function* g() { yield 0; yield f(...arguments); } function* g1() { yield 0; yield* g(...arguments); } var it = g1(...a); it.next(); it.next(); data.n = it.next().value;", 0.03},
+		{"bind of bound spread", F + "var g = f.bind(null, 1).bind(null, ...a); data.n = g();", 0.06},
+		{"this in the spread", "var b = new Array(N >> 4).fill(1.5); var a = []; var p = a.push; var ab = [a].concat(b); for (var k = 0; k < 16; k++) p.call(...ab); data.n = a.length;", 0.3},
+	} {
+		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), reps, false)
+		})
+	}
+}
+
 // A source that grows while it is spread, a getter on its first item
 // pushing onto it, spreads items past the length it was asked at: into
 // push and into a function that reads arguments, these passed at 1.96
@@ -653,6 +711,11 @@ func TestParseAllocIterValid(t *testing.T) {
 		// 1.35 times their need where round 8 passed (#959 review r1016i
 		// S-1).
 		{"call spreads resolved", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } var p = new Proxy(f, {}); var g = f.bind(null).bind(null); data.r = Array.of(...a).length + p(...a) + g(...a);"},
+		// bind bound to a function (Function.prototype.bind.bind(f)) is
+		// called with a this the count can't know: reading it as a
+		// bound function panicked in goja (#959 round 11), and the
+		// bound chains here must fit at 1.35 times their need.
+		{"bind of bind", "var a = new Array(N/4|0).fill(1); function f() { return arguments.length; } var bb = Function.prototype.bind.bind(f); var g = f.bind(null, 1).bind(null, ...a); data.r = bb(null, ...a)() + g();"},
 		{"for-of a Set", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var n = 0; for (var x of s) n += x; data.r = n > 0;"},
 		{"Set spread", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var k = [...s]; data.r = k.length;"},
 		{"Set destructured", "var s = new Set(new Array(N).fill(0).map(function (_, i) { return i; })); var [x, ...k] = s; data.r = k.length;"},

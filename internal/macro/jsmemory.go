@@ -2013,7 +2013,12 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	// last window made for each byte it counted (gRatio, at most 4), so
 	// that Junk collects ahead of a call whose garbage the room left
 	// can't take.
-	measure := func(size float64) {
+	var measureNext func(size, next float64)
+	measure := func(size float64) { measureNext(size, size*(1+gRatio)) }
+	// measureNext(size, next) is measure with what the heap will
+	// allocate given (next), as a call's hold (Meter.Hold) is: the
+	// callee makes it with no check between.
+	measureNext = func(size, next float64) {
 		if budget == math.MaxInt64 || depth > 0 {
 			return
 		}
@@ -2024,14 +2029,14 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			// The first read, or the checks counted more than was made.
 			gAt, gCounted, gRatio = a, 0, 0
 			return
-		case u < jsGarbageMin && size*(1+gRatio) < float64(budget/16):
+		case u < jsGarbageMin && next < float64(budget/16):
 			// Too little to tell yet: it adds up until the next.
 			return
 		}
 		if gCounted > 0 {
 			gRatio = min(u/gCounted, 4)
 		}
-		if m.Garbage(int64(min(max(u, 1), 1<<62)), int64(min(size*(1+gRatio), 1<<62))) {
+		if m.Garbage(int64(min(max(u, 1), 1<<62)), int64(min(next, 1<<62))) {
 			a = gRead()
 		}
 		gAt, gCounted = a, 0
@@ -2082,7 +2087,16 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 					}, measures)(n, name)
 				}, func() float64 { return float64(m.Room()) },
 				func(n float64) { m.Reserve(int64(n)) },
-				func(n float64) int64 { return m.Hold(int64(n)) }, func(n float64, gen int64) { m.Unhold(int64(n), gen) })
+				func(n float64) int64 {
+					// The callee makes what the call holds with no check
+					// between: the garbage its spread's steps made is
+					// collected first where the two would near the
+					// ceiling (#959 round 11: a generator forwarding its
+					// arguments twice passed at 1.14 times the budget
+					// once in 40 runs, its peak as the callee made them).
+					measureNext(0, n)
+					return m.Hold(int64(n))
+				}, func(n float64, gen int64) { m.Unhold(int64(n), gen) })
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return jsParts(vm, call.Argument(0)) }),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue(jsCalm(call.Argument(0), arrProto)) }),
@@ -2577,7 +2591,7 @@ var jsArrayType = reflect.TypeOf([]interface{}{})
 // (which JSON.stringify converts), else 0.
 func jsKind(v goja.Value) int {
 	o, ok := v.(*goja.Object)
-	if !ok {
+	if !ok || o == nil { // a nil *goja.Object: a this not known, as Function.prototype.bind.bind(f)'s
 		return 0
 	}
 	switch o.ExportType() {

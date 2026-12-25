@@ -529,10 +529,18 @@ or an array-like does (a ``Proxy`` with no ``apply`` trap is asked as the
 function it wraps; ``Array.of`` and ``Array`` count 16 bytes an item); a spread
 given to ``bind`` counts 48 bytes an item and, bound to ``push``, ``unshift`` or
 ``splice`` with an array, what that spread into the array asks, bound to a
-script's function what it keeps, and to a callee that may keep them, at least
-640; a script's function that makes an ``arguments`` object or a rest parameter
+script's function 48 more for each bound function it is reached through
+and what it keeps (to one that makes ``arguments``, at least 244 in all, what a
+later call of it makes), and to a
+callee that may keep them, at least 640 (a bound ``bind`` or ``call``, as
+``Function.prototype.bind.bind(f)``, is asked as the function it was bound
+to); a script's function that makes an ``arguments`` object or a rest parameter
 of the spread counts 144 or 32 bytes an item as kept, which a closure, a
-generator or a bound function it returns may hold; a source that grows while
+generator or a bound function it returns may hold: part of what the call asks,
+it stays counted once the function returns, and what a bound function's call
+copies past it, or a built-in keeps, is counted at the spread's last item; a
+spread into a grower holds the array's old copy (20 bytes an item) beside its
+growth until the call returns; a source that grows while
 it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
 makes between its checks collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower

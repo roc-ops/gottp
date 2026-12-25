@@ -218,8 +218,11 @@ type iterState struct {
 	hold, holdCall       float64 // what of each is held past what is counted (ask)
 	res                  float64 // what of it the Meter holds for this step (Reserve), till its last item
 	resCall              bool    // res is a growing call's (stepCall), held till its callee returns (callRes)
+	atLast               float64 // what is counted at the last item: what a built-in callee makes of the items (kept)
+	after                float64 // what the call's last item leaves counted: its hold and atLast (callHeld)
 	below                float64 // what of call a copy of goja's stack below its items holds (stackCopies)
 	grow                 float64 // what a call's spread of it holds past call in the array its callee grows (grows)
+	old                  float64 // the backing of the array its callee grows, live beside its new one as it grows (reserved)
 	copies, beside       float64 // the growth copies of a call's only spread, and what its peak holds beside them (callHeld, collected)
 	past, pastAsked      float64 // the items stepped past left, and how many of them a call's spread has asked (pastAsk)
 	pastBy               int     // what steps the items past left (pastAsk), -1 for one that asks nothing
@@ -255,6 +258,7 @@ type jsHold struct {
 	blind             bool    // whether the callee may keep the items in an array grows can't read
 	hops              float64 // the bound functions the call runs through (growTarget), each copying its arguments
 	kept              float64 // what the callee may keep of an item past its return (grows): its arguments object or rest, bind's bound arguments
+	keep              float64 // what of n the count keeps once the callee returns (kept, of all the call's items): what it made of them
 	gen               int64
 }
 
@@ -341,6 +345,16 @@ func (s *jsIters) stepper(next goja.Callable, what goja.Value, lost float64) goj
 		if st.left > 0 {
 			st.left--
 			n += st.each
+			if st.left == 0 && st.atLast > 0 {
+				n += st.atLast
+				// Counted now: reserved no more past the last item.
+				st.res = max(st.res-st.atLast, 0)
+				st.atLast = 0
+				// Checked now, not batched: the callee runs next.
+				n, s.pending = s.pending+n, 0
+				must(s.check(goja.Undefined(), s.vm.ToValue(n), what))
+				n = 0
+			}
 			if st.left == 0 && st.held.n > 0 {
 				h := st.held
 				st.held.n = 0
@@ -572,8 +586,8 @@ func (s *jsIters) ask(st *iterState, l, kept, slack float64, what goja.Value) {
 	}
 	s.unheld()
 	fits := func(n float64) bool { return n < s.budget/32 || n <= s.room() }
-	if l*kept <= s.budget && fits(max(st.peak, st.call+st.grow)) {
-		if fits(l*(callPeak+argsPeak) + st.below + st.grow) {
+	if l*kept <= s.budget && fits(max(st.peak, max(st.call, st.after)+st.grow)) {
+		if fits(max(l*(callPeak+argsPeak)+st.below, st.after) + st.grow) {
 			s.reserved(st, by)
 			return
 		}
@@ -612,7 +626,16 @@ func (s *jsIters) asked(st *iterState, by int) {
 			st.call += (st.call - st.below) / callPeak * argsPeak
 			st.holdCall = st.call
 		}
-		s.peak(st.call+st.grow, func() float64 { return st.call + st.grow - s.collected(st) }, st.what.String())
+		// What the last item leaves counted (after: the hold and what
+		// is counted there, a bound function's copies) is asked where
+		// it is more than the call's own peak: left out, the copies
+		// took the count past the budget at the last item, the ask
+		// having fit, and a spread bound to a bound function passed at
+		// 1.12 to 1.13 times the budget one run in 40 (#959 round 11).
+		// Not beside it: the call's stack is gone by the time a call
+		// of the bound function makes what its copies stand for.
+		c := max(st.call, st.after)
+		s.peak(c+st.grow, func() float64 { return c + st.grow - s.collected(st) }, st.what.String())
 	default:
 		return
 	}
@@ -633,7 +656,14 @@ func (s *jsIters) reserved(st *iterState, by int) {
 	case stepKeeps:
 		st.res = st.hold
 	case stepCall:
-		st.res, st.resCall = st.holdCall+st.grow, st.grow > 0 // only a growth outlasts the steps
+		// Only a growth outlasts the steps. Its old backing is reserved
+		// beside it till the callee returns: a collection that came as
+		// the array grew found both live, and the garbage made before
+		// it, which the count left to the Garbage trigger, was still
+		// uncollected (#959 round 11: p.call(...ab) at 0.3 passed at
+		// 1.16 times the budget in 1 of 60 runs). Reserved, the trigger
+		// collects that garbage as the spread steps, before the growth.
+		st.res, st.resCall = max(st.holdCall, st.after)+st.grow+st.old, st.grow > 0
 	default:
 		st.res = 0
 	}
@@ -658,6 +688,7 @@ func (s *jsIters) reserved(st *iterState, by int) {
 // at 2.04 times the budget). The array a grower grows (grows) holds
 // the earlier spreads' share of its growth too.
 func (s *jsIters) callHeld(st *iterState, l float64) {
+	st.atLast, st.after = 0, 0
 	if s.call.grow > 0 {
 		c := (s.copied(s.call.items+l) - s.copied(s.call.items)) * growCopies
 		st.copies, st.beside = 0, 0
@@ -677,6 +708,10 @@ func (s *jsIters) callHeld(st *iterState, l float64) {
 			st.copies, st.beside = c, st.call+s.call.grow+l*peakSlack
 		}
 		g := l*peakSlack + c
+		st.old = 0
+		if !s.call.blind {
+			st.old = s.call.len * (jsSlot + roomSlack)
+		}
 		if s.call.blind {
 			g = max(g, l*jsBlindPeak-st.call) // what a spread was asked before its callee was known
 		}
@@ -684,8 +719,16 @@ func (s *jsIters) callHeld(st *iterState, l float64) {
 		st.each += roomSlack + s.call.props + s.call.hops*boundCopy
 	}
 	st.grow = s.call.grow + s.call.prior + (s.call.items+l)*s.call.hops*boundCopy
-	st.each += s.call.kept
 	if s.call.native && !s.call.more {
+		// A built-in makes what it keeps of the items (a bound copy,
+		// Array.of's array) once it runs, right after the last item:
+		// counted there, in one check, a rebase it makes counts it
+		// beside the live heap. Counted as each item was stepped to, a
+		// Garbage collection during the steps lowered the count to a
+		// live heap that didn't hold it yet (#959 round 11: bind of a
+		// bound spread passed at 1.13 times the budget).
+		st.atLast += l * s.call.kept
+		st.after = st.atLast
 		s.call.prior = 0
 		return
 	}
@@ -697,6 +740,21 @@ func (s *jsIters) callHeld(st *iterState, l float64) {
 		hold += argsPeak
 	}
 	st.held.n = s.call.prior + l*hold
+	// What a script's callee keeps of the items (jsArgsKept) is made as
+	// it is entered, and is in what the call holds while it runs: the
+	// count keeps that much of the hold once it returns (unheld).
+	// Counted as the spread stepped the items, before the callee made
+	// them, a Garbage collection during the steps lowered the count to
+	// a live heap that didn't hold them yet, and a spread of what was
+	// kept asked against a Room that left them out (#959 round 11:
+	// return args, closure, generator and async forwards passed at 1.35
+	// times the budget).
+	st.held.keep = min(st.held.items*s.call.kept, st.held.n)
+	// What it keeps past that hold (a bound function's copies of the
+	// items, beside what its target keeps) is made as it runs: counted
+	// at the last item, as a built-in's is.
+	st.atLast += l * max(s.call.kept-hold, 0)
+	st.after = l*hold + st.atLast
 	if s.call.more && s.call.len > 0 {
 		st.held.n += l * peakSlack // its items in the array's new copy
 	}
@@ -772,7 +830,7 @@ func (s *jsIters) unheld() {
 			(stack[h.calleeAt] == h.callee || stack[h.calleeAt-1] == h.callee) {
 			return // its callee runs, and the calls it is in
 		}
-		s.unhold(h.n, h.gen)
+		s.unhold(h.n-h.keep, h.gen)
 		s.holds = s.holds[:len(s.holds)-1]
 	}
 }
@@ -1055,12 +1113,13 @@ func (s *jsIters) callArgs(f *goja.StackFrame) bool {
 		if h.at < at {
 			break
 		}
-		s.unhold(h.n, h.gen)
 		s.holds = s.holds[:len(s.holds)-1]
 		if h.at == at && len(stack) >= h.top && h.calleeAt < len(stack) && stack[h.calleeAt] == h.callee {
+			s.unhold(h.n, h.gen) // carried in prior: its callee hasn't run
 			prior, items = h.n, h.items
 			break
 		}
+		s.unhold(h.n-h.keep, h.gen) // returned: what it made of the items is kept
 	}
 	callee := at + 2 // a call's (or eval's): the marker, this, the callee, its arguments
 	if kind == "_newVariadic" {
@@ -1158,9 +1217,12 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 		// the bound function's copy. Anything else is asked blind.
 		s.call.kept = boundCopy
 		t, _ := this.(*goja.Object)
+		hops := 0.0 // bound functions between it and t
 		for range 8 {
 			w := jsBoundTarget(t)
-			if w == nil {
+			if w != nil {
+				hops++
+			} else {
 				w = jsUntrapped(t)
 			}
 			if w == nil {
@@ -1179,7 +1241,27 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 				return
 			}
 		case jsScriptFn(t):
-			s.call.kept += jsArgsKept(t)
+			// A call of the bound function copies its items again at
+			// each bound function it reaches t through: a bound copy
+			// more a hop beside what the callee keeps (#959 round 11:
+			// bind of a bound spread, called, passed at 1.13 times the
+			// budget). A rest is asked no more: its 32 bytes an item
+			// hold its copy.
+			k := hops*boundCopy + jsArgsKept(t)
+			if jsArgsKept(t) > callHold {
+				// A t that makes an arguments object makes it, called
+				// later, as a call's spread of the items does, past any
+				// check (callPeak and argsPeak), beside a bound copy,
+				// reached directly or not: it made 295 bytes an item,
+				// 140 of them live at once, and the runtime's
+				// collections, paced to its own goal, let
+				// f.bind(null, ...a)() pass at 1.13 times the budget 7
+				// runs in 10 asked no copy, and a bind of a bound
+				// spread at 0.06 of it, asked 192 bytes an item, twice
+				// in 40 runs (#959 round 11).
+				k = max(k, callPeak+argsPeak+boundCopy)
+			}
+			s.call.kept += k
 			return
 		case slices.Contains(s.quiet, goja.Value(t)):
 			return
@@ -1204,13 +1286,17 @@ func (s *jsIters) grows(callee, this goja.Value, args []goja.Value) {
 // argsPeak), or its rest parameter's array (callHold), which a closure
 // it makes, the generator it returns or its result may hold (#959
 // review r1016i M-2: a closure over arguments, kept, passed at 3.77
-// times the budget, a generator's rest at 1.29). They are counted as
-// the spread steps the items, beside what the call holds of them while
-// it runs (callHeld): held less them, a spread of arguments inside the
-// callee asked against a Room that left the outer call's items out and
-// passed at 1.38 times the budget. A callee that keeps none of them is
-// asked no more once it returns: a rebase finds them gone. 0 where its
-// code makes neither or can't be read (callArgs holds them then).
+// times the budget, a generator's rest at 1.29). The callee makes them
+// as it is entered, so they are what the call holds of the items while
+// it runs (callHeld), and that much of the hold stays counted once it
+// returns (unheld): counted as the spread stepped the items, a
+// collection during the steps lowered the count to a heap that didn't
+// hold them yet, and kept arguments forwarded passed at 1.35 times the
+// budget (#959 round 11). What is kept past the hold (a bound
+// function's copies) is counted at the last item. A callee that keeps
+// none of them is asked no more once it returns: a rebase finds them
+// gone. 0 where its code makes neither or can't be read (callArgs holds
+// them then).
 func jsArgsKept(o *goja.Object) float64 {
 	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
 	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct {
@@ -1257,6 +1343,9 @@ const jsPropSlack = 80
 // jsScriptFn reports whether o is a script's function (not a built-in,
 // a bound function or a Proxy).
 func jsScriptFn(o *goja.Object) bool {
+	if o == nil {
+		return false // a this not known (growTarget), as Function.prototype.bind.bind(f)'s
+	}
 	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
 	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct {
 		return false
@@ -1347,6 +1436,9 @@ func jsUntrapped(o *goja.Object) *goja.Object {
 // jsBoundTarget is the function o, a bound function, calls, read with
 // reflection; nil for any other o.
 func jsBoundTarget(o *goja.Object) *goja.Object {
+	if o == nil {
+		return nil // a this not known (growTarget), as Function.prototype.bind.bind(f)'s
+	}
 	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
 	if impl.Kind() != reflect.Pointer || impl.IsNil() || impl.Elem().Kind() != reflect.Struct {
 		return nil
@@ -1360,8 +1452,9 @@ func jsBoundTarget(o *goja.Object) *goja.Object {
 }
 
 // recordBinds has Function.prototype.bind record, for each bound
-// function it makes of push, unshift or splice (growTarget), the this
-// it is given, which goja keeps where it can't be read.
+// function it makes of push, unshift, splice, bind or call
+// (growTarget), the this it is given, which goja keeps where it can't
+// be read.
 func (s *jsIters) recordBinds() {
 	if s.bindFn == nil {
 		return
@@ -1379,7 +1472,12 @@ func (s *jsIters) recordBinds() {
 		fn, ok := c.This.(*goja.Object)
 		this, ok2 := c.Argument(0).(*goja.Object)
 		b, ok3 := r.(*goja.Object)
-		if !ok || !ok2 || !ok3 || !s.grower(fn) {
+		// bind's and call's own bound functions too: the this
+		// bind.bind(f) is given is the function its call binds (#959
+		// round 11: Function.prototype.bind.bind(f)(null, ...a), its
+		// this not known, was asked blind and failed at a quarter of
+		// what it needs).
+		if !ok || !ok2 || !ok3 || !s.grower(fn) && fn != s.bindFn && fn != s.callFn {
 			return r
 		}
 		if s.bound == nil {

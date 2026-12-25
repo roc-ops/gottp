@@ -394,10 +394,19 @@ type MacroLimits struct {
 	// trap is asked as the function it wraps, and Array.of and Array
 	// count 16 bytes an item. A spread given to bind counts 48 bytes an
 	// item and, bound to a grower with an array, what that spread into
-	// it asks; bound to a script's function, what it keeps; to a callee
-	// that may keep them, at least 640. A script's function that makes
-	// an arguments object or a rest parameter of the spread counts 144
-	// or 32 bytes an item as kept, which what it returns may hold, and a
+	// it asks; bound to a script's function, 48 more for each bound
+	// function it is reached through and what it keeps (to one that
+	// makes arguments, at least 244 in all, what a later call of it
+	// makes); to a callee
+	// that may keep them, at least 640 (a bound bind or call is asked
+	// as the function it was bound to). A script's
+	// function that makes an arguments object or a rest parameter of the
+	// spread counts 144 or 32 bytes an item as kept, which what it
+	// returns may hold: part of the call's ask, it stays counted once
+	// the function returns, and what a bound function's call copies
+	// past it, or a built-in keeps, is counted at the spread's last
+	// item. A spread into a grower holds the array's old copy (20 bytes
+	// an item) beside its growth until the call returns, and a
 	// source that grows while it is spread asks 640 bytes for each item
 	// past the length it was asked at. Array(n).fill(x) counts 40 bytes an item, asked before it
 	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
