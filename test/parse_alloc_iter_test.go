@@ -529,6 +529,26 @@ func TestParseAllocIterApplyKeepWithinEighth(t *testing.T) {
 			})
 		}
 	}
+	// A function with a rest is asked the list and its stack copy alone
+	// (#959 round 13), one reached through call a copy more. A
+	// generator or async function keeps its frame past its return:
+	// asked as a rest, g.apply(null, b) of a function* g(...r) passed at
+	// 1.51 times the budget.
+	for _, tc := range []struct{ name, body string }{
+		// Through call, applied, call copies the list once more (asked
+		// none, it passed at 1.135 times).
+		{"call apply", "var b = new Array(N).fill(1.5); function f() { return arguments.length; } data.n = f.call.apply(f, [null].concat(b));"},
+		{"gen rest apply", "var b = new Array(N).fill(1.5); function* g(...r) { yield r.length; } var it = g.apply(null, b); data.n = it.next().value;"},
+		{"async rest apply", "var b = new Array(N).fill(1.5); var K; async function g(...r) { K = r; return 1; } g.apply(null, b); data.n = K.length;"},
+		{"rest keep x4", "var b = new Array(N).fill(1.5); function k(...r) { return r; } var K = []; for (var i = 0; i < 4; i++) K.push(k.apply(null, b)); data.n = K.length;"},
+		{"construct rest", "var b = new Array(N).fill(1.5); function C(...r) { this.r = r; } var c = Reflect.construct(C, b); data.n = c.r.length;"},
+	} {
+		for _, f := range []float64{0.07, 0.12, 0.25, 0.3} {
+			t.Run(fmt.Sprintf("%s/%.2f", tc.name, f), func(t *testing.T) {
+				withinEighth(t, budget, tc.body, int(f*float64(budget)/16), 2, false)
+			})
+		}
+	}
 }
 
 // An array whose index is an accessor or isn't writable holds goja's
@@ -878,6 +898,37 @@ func TestParseAllocIterUserApplyFits(t *testing.T) {
 			t.Errorf("at 130 MiB: %v", err)
 		}
 		runtime.GC()
+	}
+}
+
+// The same apply needed 88.5 MiB on a runner, so its budget was 119.4
+// MiB, and failed there, asked 228 bytes an item whatever its function
+// makes (#959 round 13, CI on 51ba8b4f). Asked what the function makes
+// of each item, as a call's spread is, it fits at 1.35 times the least
+// need it measures (86 MiB), and one with a rest parameter or neither
+// fits at 1.35 times their 29 MiB.
+func TestParseAllocIterUserApplyFitsLowNeed(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	for _, tc := range []struct {
+		name, body string
+		mib        int64
+	}{
+		{"arguments", "function f() { return arguments.length; } var b = new Array(524288).fill(1.5); data.r = f.apply(null, b);", 116},
+		{"reflect", "function f() { return arguments.length; } var b = new Array(524288).fill(1.5); data.r = Reflect.apply(f, null, b);", 116},
+		{"rest", "function f(...r) { return r.length; } var b = new Array(524288).fill(1.5); data.r = f.apply(null, b);", 40},
+		{"neither", "function f() { return 1; } var b = new Array(524288).fill(1.5); data.r = f.apply(null, b);", 40},
+		{"math max", "var b = new Array(524288).fill(1.5); data.r = Math.max.apply(null, b);", 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 3 {
+				if _, err := parsePeak(t, jsMacro(tc.body), iterOpts(tc.mib<<20)); err != nil {
+					t.Errorf("at %d MiB: %v", tc.mib, err)
+				}
+				runtime.GC()
+			}
+		})
 	}
 }
 

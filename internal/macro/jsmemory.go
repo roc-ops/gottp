@@ -1466,7 +1466,8 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 	// a.push.apply(a, [...b]) passed at 1.37 times the budget), reached
 	// through call too (#959 review r1016h M3: Reflect.apply(call,
 	// a.push, [a, ...b]) passed at 1.37 times).
-	// A call of a list peaks at applied bytes an item: the list goja
+	// A call of a list into a function that may keep it (nat.each: -1)
+	// peaks at applied bytes an item: the list goja
 	// makes of it and the copy on its stack (elem each), and an arguments
 	// object as a call's spread makes it (84 and 112: callPeak and
 	// argsPeak), at least eight ninths of the 218 to 242 a function that
@@ -1490,12 +1491,20 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 			}
 			var l = isObj(a[at]) ? len(a[at]) : 0, n = est(l * applied), keep = 0;
 			if (n >= small) {
-				var f = fn < 0 ? this : fn === 0 ? a[0] : undefined, self = fn < 0 ? a[0] : a[1], k = elem;
+				var f = fn < 0 ? this : fn === 0 ? a[0] : undefined, self = fn < 0 ? a[0] : a[1], k = elem, hop = 0;
 				if (f === call && l > 0) {
 					// call, applied: the function is its this, given the list's first item as its own
 					var d = ownDesc(a[at], 0);
 					f = self; self = d ? d.value : undefined; l -= 1;
+					hop = elem; // call's own copy of the rest
 				}
+				// What its function makes of each item (nat.each), as a
+				// call's spread asks it: an arguments object's applied
+				// for one that may keep them all (#959 round 13: asked
+				// 228 for any function, f.apply(null, b) of 524,288 items
+				// failed at a runner's 119.4 MiB budget).
+				var e = f !== undefined ? nat.each(f, self) : nat.each(a[0]);
+				n = est(l * (e < 0 ? applied : 2 * elem + e + hop));
 				if (f !== undefined && (f === arrPush || f === arrUnshift || f === arrSplice) && plainArr(self)) {
 					var g = (len(self) + l) * regrown + l * 5 * elem;
 					n = mmax(n, est(l * 2 * grown), est(g + mmin(mmax(l - len(self) / 4, 0) * 4 * elem, mmax(nat.headroom() - g, 0))));

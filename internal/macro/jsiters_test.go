@@ -132,6 +132,21 @@ func TestJSItersGojaLayout(t *testing.T) {
 	if jsTypes.prop == nil || jsTypes.bigint == nil {
 		t.Fatalf("goja's property record %v, BigInt %v; want both", jsTypes.prop, jsTypes.bigint)
 	}
+	// A generator or async function is told from another script's
+	// function (jsSuspends), so apply asks it as keeping its items.
+	for src, want := range map[string]bool{
+		"(function f() {})": false, "(() => 1)": false, "({m() {}}).m": false,
+		"(function* g() {})": true, "(async function f() {})": true, "(async () => 1)": true,
+		"({*m() {}}).m": true, "({async m() {}}).m": true,
+	} {
+		v, err := vm.RunString(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := jsSuspends(v.(*goja.Object)); got != want {
+			t.Errorf("jsSuspends(%s) = %v, want %v", src, got, want)
+		}
+	}
 }
 
 // makesArgs follows Function.prototype.call and bind to the function a

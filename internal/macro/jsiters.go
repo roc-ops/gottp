@@ -195,6 +195,48 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 		}
 		return vm.ToValue(jsArgsKept(t))
 	})
+	// each(f, self): what a call of f with this self makes an item of a
+	// list past the list goja makes and its stack copy, as a call's
+	// spread asks it (grows): what a script's function makes of them
+	// (jsArgsKept, none for a rest), none for a quiet built-in, a slot
+	// for Array; -1 for any other, which may keep them all (a generator
+	// or async function, bound, trapped or a built-in off the lists).
+	// Asked an arguments object's 196 bytes an item for any callee,
+	// f.apply(null, b) of 524,288 items failed at 1.35 times its need on
+	// a runner whose need measured 88.5 MiB, and a function with a rest
+	// or none at four times (#959 round 13).
+	_ = o.Set("each", func(c goja.FunctionCall) goja.Value {
+		t, _ := c.Argument(0).(*goja.Object)
+		for range 8 {
+			w := jsUntrapped(t)
+			if w == nil {
+				break
+			}
+			t = w
+		}
+		var this goja.Value
+		if v := c.Argument(1); !goja.IsUndefined(v) {
+			this = v
+		}
+		switch {
+		case t == nil || jsBoundTarget(t) != nil:
+		case slices.Contains(s.quiet, goja.Value(t)):
+			return vm.ToValue(0)
+		case s.slotsOnly(t, this):
+			return vm.ToValue(jsSlot)
+		case jsScriptFn(t) && !jsSuspends(t):
+			if k := jsArgsKept(t); k > callHold {
+				return vm.ToValue(k)
+			}
+			// A rest's array is what is left of the stack copy, and
+			// its callHold stays counted once it returns (kept).
+			return vm.ToValue(0)
+		}
+		// A generator or async function keeps its frame, the stack copy
+		// with it, past its return (asked a rest's none, g.apply(null,
+		// b) of a function* g(...r) passed at 1.51 times the budget).
+		return vm.ToValue(-1)
+	})
 	_ = o.Set("hold", func(c goja.FunctionCall) goja.Value {
 		if n := c.Argument(0).ToFloat(); n > 0 {
 			s.hold(n)
@@ -1404,6 +1446,17 @@ func jsScriptFn(o *goja.Object) bool {
 		return false
 	}
 	return impl.Elem().FieldByName("prg").IsValid()
+}
+
+// jsSuspends reports whether o, a script's function, is a generator or
+// an async function: one whose call keeps its frame past its return.
+func jsSuspends(o *goja.Object) bool {
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	if impl.Kind() != reflect.Pointer || impl.IsNil() {
+		return false
+	}
+	n := strings.ToLower(impl.Elem().Type().Name())
+	return strings.Contains(n, "generator") || strings.Contains(n, "async")
 }
 
 // growTarget is the function a call of callee with this and args (the

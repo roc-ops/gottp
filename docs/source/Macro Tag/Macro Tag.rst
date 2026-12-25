@@ -546,7 +546,10 @@ spread into a grower holds the array's old copy (20 bytes an item) beside its
 growth until the call returns; a bound function's call keeps its own arguments
 where gottp reads them only when ``bind`` was given none past its ``this``;
 ``Function.prototype.apply``, ``Reflect.apply`` and ``Reflect.construct`` of a
-list ask 228 bytes an item, 256 into a grower beside its growth, and what a
+list ask 32 bytes an item past what their function makes of each, as for a
+spread (144 for an ``arguments`` object, none for a rest, a function that makes
+neither or ``Math.max``, 16 for ``Array``, and 196 for a generator, an async,
+a bound or any other function, 16 more through ``call``), 256 into a grower beside its growth, and what a
 script's function they reach keeps of it stays counted, as for a spread; an item that
 is an accessor or isn't writable counts 48 bytes past its value, a BigInt 48,
 and neither is exported; a source that grows while
