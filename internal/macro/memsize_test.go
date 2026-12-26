@@ -216,10 +216,6 @@ func TestJSMemChargeNearSize(t *testing.T) {
 		}
 		return code
 	}
-	// These iterate an array, which first asks that its spread (640
-	// bytes an item, growth's garbage included) fits: more than half
-	// again their size leaves, so only the undercount is tested (#959).
-	iterated := map[string]bool{"new Map(pairs)": true, "new Set(a)": true, "Object.fromEntries(pairs)": true}
 	// A Set's spread is counted a batch at a time as its iterator makes
 	// it, so an undercount of it passes by the eighth of the budget a
 	// rebase allows, which is more than it: only the overcount is tested.
@@ -269,7 +265,7 @@ func TestJSMemChargeNearSize(t *testing.T) {
 				if f < 1 && err == nil && !batched[expr] {
 					t.Errorf("budget %.2f of its %d bytes: passed, want an undercount to fail", f, size)
 				}
-				if f > 1 && err != nil && !iterated[expr] {
+				if f > 1 && err != nil {
 					t.Errorf("budget %.2f of its %d bytes: %v, want an overcount to pass", f, size, err)
 				}
 				runtime.KeepAlive(vm)

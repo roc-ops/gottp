@@ -17,8 +17,6 @@ func TestJSMemIteratorResultsKept(t *testing.T) {
 	if raceEnabled {
 		t.Skip("millions of results; runs without -race")
 	}
-	// a is small enough that its iterator's spread fits (an array's
-	// iterator first asks that it does).
 	const setup = "var N = 400000, a = [], m = new Map(), st = new Set(), out = [];" +
 		" for (var i = 0; i < N; i++) { m.set(i, i); st.add(i); } for (var i = 0; i < 50000; i++) a.push(i);"
 	for _, it := range []string{"st.values()", "st.keys()", "st.entries()", "m.entries()", "m.keys()", "m.values()", "a.values()", "a.keys()", "a.entries()"} {
@@ -53,7 +51,8 @@ func TestJSMemIteratorResultsKept(t *testing.T) {
 // for...of, a spread and Array.from never show an iterator's results,
 // so they count only its items, whether the iterator is the
 // collection's own or one entries/keys/values made (their own
-// [Symbol.iterator] re-tags them).
+// [Symbol.iterator] re-tags them). It passes on the count before #959
+// too: a regression guard.
 func TestJSMemIteratorLoopsCountItems(t *testing.T) {
 	if raceEnabled {
 		t.Skip("millions of items; runs without -race")
@@ -61,8 +60,11 @@ func TestJSMemIteratorLoopsCountItems(t *testing.T) {
 	const setup = "var N = 300000, a = [], m = new Map(), st = new Set();" +
 		" for (var i = 0; i < N; i++) { a.push(i); m.set(i, i); st.add(i); }"
 	// unit is what an item is counted for: 640 a Map pair, 16 a key or
-	// a Set item, and for an array's iterator the part of its spread
-	// kept (16 an item, 640 a pair). A result counted too would add 544.
+	// a Set item, and for an array's iterator what its spread keeps (20
+	// an item, 36 a key, 660 an entry: #959). A result counted too would
+	// add 544. An array the setup pushed, which no check counted, is
+	// counted too the first time it is iterated, 32 an item (#959 review
+	// r1016a M2).
 	for _, tc := range []struct {
 		loop string
 		unit int64
@@ -70,10 +72,10 @@ func TestJSMemIteratorLoopsCountItems(t *testing.T) {
 		{"var n = 0; for (var e of m.entries()) n++;", 640},
 		{"var n = 0; for (var e of m.keys()) n++;", 16},
 		{"var n = 0; for (var e of st.values()) n++;", 16},
-		{"var n = 0; for (var e of a.values()) n++;", 16},
-		{"var n = 0; for (var e of a.entries()) n++;", 640},
-		{"var n = [...m.keys()].length + [...st.values()].length + [...a.values()].length;", 3 * 16},
-		{"var n = Array.from(st.values()).length + Array.from(a.keys()).length;", 2 * 16},
+		{"var n = 0; for (var e of a.values()) n++;", 20 + 32},
+		{"var n = 0; for (var e of a.entries()) n++;", 660 + 32},
+		{"var n = [...m.keys()].length + [...st.values()].length + [...a.values()].length;", 2*16 + 20 + 32},
+		{"var n = Array.from(st.values()).length + Array.from(a.keys()).length;", 16 + 36 + 32},
 		{"var it = m.entries(); it[Symbol.iterator](); var n = 0; while (!it.next().done) n++;", 640},
 	} {
 		t.Run(tc.loop, func(t *testing.T) {

@@ -75,6 +75,11 @@ func TestJSMemWithinBudgetPasses(t *testing.T) {
 	const budget = 64 << 20
 	for _, c := range []backCase{
 		{"concat sparse array-like", "var o = {length: 1000000, 0: 1, [Symbol.isConcatSpreadable]: true};", "for (var r = 0; r < 8; r++) keep.push([].concat(o, o));"},
+		// A plain array's holes aren't items either (#959): 1e6 of
+		// them were counted 122 MiB.
+		{"concat sparse array", "var a = []; a.length = 1000000; a[0] = 1;", "for (var r = 0; r < 8; r++) keep.push([].concat(a, a));"},
+		{"concat sparse array this", "var a = []; a.length = 1000000; a[999999] = 1;", "for (var r = 0; r < 8; r++) keep.push(a.concat(a));"},
+		{"concat sparse array ends", "var a = []; a.length = 1000000; a[0] = 1; a[999999] = 1;", "for (var r = 0; r < 8; r++) keep.push([].concat(a, a));"},
 		{"concat sparse array-like getter", "var o = {length: 1000000, get 0() { return 1; }, [Symbol.isConcatSpreadable]: true};", "for (var r = 0; r < 8; r++) keep.push([].concat(o, o));"},
 		// Deep, within the 1,000 arrays flat goes into (#970).
 		{"flat deep", "var d = []; for (var i = 0; i < 220; i++) { var x = [1]; for (var j = 0; j < 900; j++) x = [x, 1]; d.push(x); }", "for (var r = 0; r < 8; r++) keep.push(d.flat(Infinity));"},

@@ -477,6 +477,109 @@ Limit               Default                   With ``Sandbox``
 ``ParseTimeout``    none                      30 s
 ==================  ========================  ==========================
 
+With a memory budget (``Sandbox`` or ``ParseAlloc``), a JavaScript array's
+iteration (a ``for...of`` loop, a spread, ``Array.from``, ``new Map(pairs)``,
+``new Set(a)``, ``Object.fromEntries(pairs)``) counts each item as it steps to
+it, at what a spread keeps of it (about 20 bytes), so a loop over a long array
+goes on and a spread fails once its items are more than the budget has left.
+A spread, a rest element or ``Array.from`` (of an array, a ``Map``, a ``Set``
+or a typed array) first asks that what it holds at once as its array grows
+fit beside the live heap within the budget, so it fails rather than pass
+the budget by more than an eighth, and the garbage its steps make while it runs
+is collected within what is left beside what it holds, a spread into a call that
+grows an array until the call returns; an array's items no check counted (a
+``push`` loop's) are counted when it is iterated (an array item with its own
+items, a typed array at its bytes; at a fixed size whatever they hold, what lies
+a level deeper, a plain object's property values and a ``Map``'s or a ``Set``'s
+entries, which can pass at several times the count; the count stops past twice
+the budget), and what they grew by since each time it is iterated again with
+its length changed or the heap having allocated 64 KiB or a 16th of the count
+since; a call's spread asks 84 bytes
+an item more, and 112 more when the function it reaches makes an ``arguments``
+object of them (one that reads ``arguments``, called directly, bound, through
+``Function.prototype.call``, or with the spread given to ``bind``), or when
+gottp can't resolve the callee (a ``Proxy``, a bound ``call``, one the spread's
+own items name), held until the callee returns, and 32 bytes more for each
+item goja's stack holds already when the spread will grow it; each of a call's
+several spreads asks what the earlier ones hold beside its own, whatever the
+callee (``f``, ``Math.max``, ``Array.of``, ``push``), and a spread into
+``push``, ``unshift`` or ``splice`` of an array asks 20 bytes for each item the
+array holds already (its slot in the old copy at the last growth) and, for each
+item it adds, 20 more and 64 more if it is past a quarter of the array's length
+(the copies its growth leaves), and counts 4 more for each added item, whether
+the grower is called on the array (``a.push(...b)``), through
+``Function.prototype.call`` (``p.call(a, ...b)``, ``[].unshift.call(a, ...b)``,
+``Array.prototype.splice.call(a, i, 0, ...b)``, ``p.call(...ab)`` with the
+array the spread's first item, ``Function.prototype.call.bind(a.push)``), bound
+to it by ``bind`` (``a.push.bind(a)``: 48 bytes an item more for each bound
+function, whose call copies its arguments), given its list by
+``Function.prototype.apply`` or ``Reflect.apply`` (``a.push.apply(a, b)``,
+``Reflect.apply(Function.prototype.call, a.push, [a, ...b])``), or on a
+``Proxy`` of an array (its length read past the traps, 64 bytes for every added
+item); a call's only spread that asks more than is left collects the heap and
+then asks, of the 64, only what the runtime's next collection leaves (a call's
+several spreads ask the 64 in full); an
+array-like (``[].push.call({length: 0}, ...b)``) counts 80 bytes an item more;
+any other callee but a script's function, ``bind`` or a built-in that keeps
+none of its arguments (``Math.max``, ``Math.min``, ``Math.hypot``,
+``String.fromCharCode``, ``String.fromCodePoint``, ``Date.UTC``) may keep every
+item, as a ``Proxy`` with an ``apply`` trap may, and asks at least 640 bytes an
+item with the call's own, as a spread into ``push`` on a ``Proxy`` of an array
+or an array-like does (a ``Proxy`` with no ``apply`` trap is asked as the
+function it wraps; ``Array`` and ``Array.of`` with ``Array`` or no constructor
+as its ``this`` count 16 bytes an item, and ``Array.of`` with another
+constructor is asked as keeping every item); a spread
+given to ``bind`` counts 48 bytes an item and, bound to ``push``, ``unshift`` or
+``splice`` with an array, what that spread into the array asks, bound to a
+script's function 48 more for each bound function it is reached through
+and what it keeps (to one that makes ``arguments``, 48 and the larger of 244,
+what a later call of it makes, and 144 with 48 for each bound function: 292
+through one or two), and to a
+callee that may keep them, at least 640 (a bound ``bind`` or ``call``, as
+``Function.prototype.bind.bind(f)``, is asked as the function it was bound
+to); a script's function that makes an ``arguments`` object or a rest parameter
+of the spread counts 144 or 32 bytes an item as kept, which a closure, a
+generator or a bound function it returns may hold: part of what the call asks,
+it stays counted once the function returns, and what a bound function's call
+copies past it, or a built-in keeps, is counted at the spread's last item; a
+spread into a grower holds the array's old copy (20 bytes an item) beside its
+growth until the call returns, and an eighth of the copies its growth leaves
+is asked past any collection, which marks those made while it runs as live; a
+bound function's call keeps its own arguments
+where gottp reads them only when ``bind`` was given none past its ``this``;
+``Function.prototype.apply``, ``Reflect.apply`` and ``Reflect.construct`` of a
+list ask 32 bytes an item past what their function makes of each, as for a
+spread (144 for an ``arguments`` object, 16 for a rest, none for a function that
+makes neither or a built-in that keeps none (``Math.max``, ``Math.min``,
+``Math.hypot``, ``String.fromCharCode``, ``String.fromCodePoint``,
+``Date.UTC``), 16 for ``Array`` or ``Array.of`` with ``Array`` or no
+constructor as its ``this``, 608 for ``Array.of`` with another constructor or
+a ``this`` gottp can't know, and 196 for a generator, an async, a bound or any
+other function, 16 more through ``call``), 256 into a grower beside its
+growth, held while the function runs, and what a script's function they reach
+keeps of it (``Array.of`` with another constructor: 96 bytes an item) stays
+counted, as for a spread; a derived class with no constructor of its own
+(``class D extends B {}``) is asked as the parent it constructs with every
+argument, through each level, or as a callee that may keep every item when
+that parent is a ``Proxy`` with a ``construct`` trap (one with none is read
+as its target); an item that
+is an accessor or isn't writable counts 48 bytes past its value, a BigInt 48,
+and neither is exported; a source that grows while
+it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
+makes between its checks, measured at each check and every millisecond
+besides (a function's own loop makes no checks; the timer leaves the heap to the
+runtime while its own goal is within the budget, and acts by what the heap
+allocated, not how often it runs, reading the heap from what was live when
+the parse began), collects the heap near the budget, less often while
+each collection finds the live heap no bigger, and takes the count no lower
+than a 16th of the budget past the live heap, and while a step a check let
+through holds a reservation, at the budget. Other parses' garbage and the
+host's memory don't count against a parse, but a spread whose peak doesn't
+fit beside the count fits only if the process's live heap leaves room for
+it, so parses spreading big arrays side by side can fail each other
+(`#959 <https://github.com/roc-ops/gottp/issues/959>`_). The User Guide's
+Sandbox section lists what is counted and how, and what still passes it.
+
 ``ParseOptions.Context`` cancels a parse: once the context is done, the parse
 stops at its next record, or in the macro call running then, and fails with
 an error that matches ``gottp.ErrMacroLimit`` and the context's error

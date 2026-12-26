@@ -347,14 +347,121 @@ type MacroLimits struct {
 	// within those. An OS memory limit on the process bounds all of
 	// these; ParseMemory bounds a value built a little at a time, but
 	// not a string doubled in each step (see ParseMemory).
-	// A few charges are more than the value: iterating a JavaScript
-	// array (for...of, a spread, Array.from) asks that its spread would
-	// fit at 640 bytes an item, and an array's concat, slice and flat
-	// count about 8 times what they make, toReversed and with about 4
-	// times (a missing item takes 65 bytes in their result) (#959 tracks
-	// it; a nested array flat steps into is no item, and an array-like
-	// concat spreads counts only the items it has, though a plain
-	// array's holes count as items). A Map's, Set's or typed array's
+	// Iterating a JavaScript array (for...of, a spread, Array.from)
+	// counts each item it steps to at what a spread keeps of it
+	// (measured, #959: 20 bytes, 36 a key, 660 an entry), so a loop goes
+	// on and a spread fails once it is more than is left. A spread, a
+	// rest element or Array.from (which the script's instruction tells
+	// from a loop), of an array, a Map, a Set or a typed array, first
+	// asks that its array's peak as it grows fit beside the live heap
+	// within the budget, and its steps' garbage is collected within what
+	// is left beside that peak while it runs (a spread into a call that grows an
+	// array, until the call returns). An array's items no check counted (a push
+	// loop's) are counted when it is iterated, and what they grew by
+	// since each time it is iterated again with its length changed or
+	// the heap having allocated 64 KiB or a 16th of the count since its
+	// last walk. The walk counts a number, a string's characters, an
+	// array's slots and its own items, and a typed array's bytes; at a
+	// fixed size whatever they hold, what lies a level deeper, a plain
+	// object (80 bytes a property, not its values) and a Map or a Set
+	// (its own properties, not its entries), which can pass at several
+	// times the count. An object repeated next to itself counts once,
+	// and the count stops past twice the budget. A call's spread's ask
+	// is held until its callee returns, with 32 bytes more for each item
+	// goja's stack holds already when the spread will grow it, and the
+	// garbage measured after a runtime collection is bounded by what was
+	// allocated since. Each of a call's several spreads asks what the
+	// earlier ones hold beside its own, whatever the callee (a function,
+	// Math.max, Array.of, push). A spread into push, unshift or splice of
+	// an array asks 20 bytes for each item the array holds already and,
+	// for each item it adds, 20 more and 64 more past a quarter of the
+	// array's length (the copies its growth leaves), counting 4 more an
+	// added item: called on the array (a.push(...b)), through
+	// Function.prototype.call (p.call(a, ...b), [].unshift.call(a, ...b),
+	// Array.prototype.splice.call(a, i, 0, ...b), p.call(...ab) with the
+	// array first, Function.prototype.call.bind(a.push)), bound by bind
+	// (a.push.bind(a): 48 bytes an item more a bound function), given its
+	// list by Function.prototype.apply or Reflect.apply (through call
+	// too), or on a Proxy of an array. A call's only spread that asks
+	// more than is left collects the heap, then asks, of the 64, only
+	// what the runtime's next collection leaves; a call's several
+	// spreads ask the 64 in full. An array-like counts 80 bytes an item
+	// more. Any other callee but a script's function, bind or a
+	// built-in that keeps none (Math.max, Math.min, Math.hypot,
+	// String.fromCharCode, String.fromCodePoint, Date.UTC) asks at least
+	// 640 bytes an item with the call's own, as a spread into push on a
+	// Proxy of an array or an array-like does; a Proxy with no apply
+	// trap is asked as the function it wraps, and Array and Array.of with
+	// Array or no constructor as its this count 16 bytes an item (with
+	// another constructor, Array.of is asked as keeping every item). A spread given to bind counts 48 bytes an
+	// item and, bound to a grower with an array, what that spread into
+	// it asks; bound to a script's function, 48 more for each bound
+	// function it is reached through and what it keeps (to one that
+	// makes arguments, 48 and the larger of 244, what a later call of it
+	// makes, and 144 with 48 for each bound function: 292 through one
+	// or two); to a callee
+	// that may keep them, at least 640 (a bound bind or call is asked
+	// as the function it was bound to). A script's
+	// function that makes an arguments object or a rest parameter of the
+	// spread counts 144 or 32 bytes an item as kept, which what it
+	// returns may hold: part of the call's ask, it stays counted once
+	// the function returns, and what a bound function's call copies
+	// past it, or a built-in keeps, is counted at the spread's last
+	// item. A spread into a grower holds the array's old copy (20 bytes
+	// an item) beside its growth until the call returns, and an eighth of
+	// the copies its growth leaves is asked past any collection, which
+	// marks those made while it runs as live; a bound function's call
+	// keeps its own arguments where gottp reads them only when bind was
+	// given none past its this; apply, Reflect.apply and
+	// Reflect.construct of a list ask 32 bytes an item past what their
+	// function makes of each (144 for an arguments object, 16 for a
+	// rest, none for a function that makes neither or a built-in that
+	// keeps none: Math.max, Math.min, Math.hypot, String.fromCharCode,
+	// String.fromCodePoint, Date.UTC; 16 for Array or Array.of with
+	// Array or no constructor as its this, 608 for Array.of with another
+	// constructor or a this not known, 196 for a generator, an async, a
+	// bound or any other function, 16 more through call; 256 into a
+	// grower beside its growth), held while the function runs, and what
+	// a script's function they reach keeps of it (Array.of with another
+	// constructor: 96 bytes an item) stays counted, as for a spread; a
+	// derived class with no constructor of its own is asked as the
+	// parent it constructs with every argument, through each level, or
+	// as a callee that may keep every item when that parent is a Proxy
+	// with a construct trap; an item that is an accessor or isn't
+	// writable counts 48 bytes past its value, a BigInt 48, neither
+	// exported; and a
+	// source that grows while it is spread asks 640 bytes for each item
+	// past the length it was asked at. Array(n).fill(x) counts 40 bytes an item, asked before it
+	// makes the array dense. A call's spread asks 84 bytes an item more, and 112
+	// more when the function it reaches makes an arguments object of
+	// them: one that reads arguments, called directly, bound, through
+	// Function.prototype.call, or with the spread given to bind (its
+	// bound function makes it when called); or a callee gottp can't
+	// resolve (a Proxy, a bound call, one the spread's items name).
+	// What the heap
+	// allocates between checks past what they count (a push loop,
+	// goja's slice, concat and fill) is measured as garbage, at each
+	// check and every millisecond besides (a function's own loop makes
+	// no checks; the timer leaves the heap to the runtime while its goal
+	// is within the budget, and acts by what the heap allocated, not how
+	// often it runs, from the heap live when the parse began), which
+	// collects near the budget (at it while a step a check let through
+	// holds a reservation); the count is never raised to the live
+	// heap it finds, which other parses and the host share, and lowered
+	// no further than a 16th of the budget past it; but a spread whose
+	// peak doesn't fit beside the count (and the garbage the process
+	// allocated since the last collection) fits only if that live heap
+	// leaves room for it, so parses spreading big arrays side by side
+	// can fail each other. Near the budget a script making garbage runs
+	// up to 2.3 times as long as without Sandbox (its collections). A few charges are more
+	// than the value: an array's concat, slice and flat count about 8
+	// times what they keep, toReversed and with about 4 times (a missing
+	// item takes 65 bytes in their result; a nested array flat steps
+	// into is no item, and concat counts only the items an array or an
+	// array-like it spreads has, not a plain array's holes), and fill of
+	// a part of an array whose first or last item is missing counts 128
+	// bytes an item, about 4 times what it keeps. A Map's,
+	// Set's or typed array's
 	// iterator counts each item as it makes it, so a loop over a large
 	// Map, whose items are garbage, goes on and a spread fails; an
 	// array's counts each item past the length its array had when the
@@ -383,7 +490,7 @@ type MacroLimits struct {
 	// Reflect.apply and Reflect.construct, Object.assign (but for a
 	// Proxy source), the iterators and JSON.parse (exact) have no such
 	// count. The results of next called by hand on a [Symbol.iterator]
-	// iterator (about 547 bytes each, 16 counted; a Map's 1,171, 640
+	// iterator (about 547 bytes each, 20 counted; a Map's 1,171, 640
 	// counted), a generator's results, matchAll and exec matches and
 	// small Object.entries and split results aren't counted.
 	// With Sandbox these built-ins are functions of gottp's own:
