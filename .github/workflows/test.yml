@@ -47,9 +47,11 @@ jobs:
       # the sandbox job below: next to ./test here they took internal/macro
       # to 535-600 s of its 10 m (#952 r13b).
       # ./test itself took 440-490 s here, so the step has 20 m too (#952
-      # review r952r S1).
+      # review r952r S1). Its ParseAlloc and ParseMemory tests run in the
+      # budgets job below: with them ./test took 1087 s of the 20 m, and
+      # timed out on a runner 30-35% slower (#959 review r1016l S1).
       - name: go test
-        run: go test -count=1 -timeout 20m -skip '^TestJSMem' ./...
+        run: go test -count=1 -timeout 20m -skip '^(TestJSMem|TestParseAlloc|TestParseMemory)' ./...
 
       - name: Build WASM editor target
         run: GOOS=js GOARCH=wasm go build ./...
@@ -69,6 +71,25 @@ jobs:
       # on CI; 20 m keeps them well clear of the 10 m default (r952l S5).
       - name: go test
         run: go test -count=1 -timeout 20m -run '^TestJSMem' ./internal/macro/
+
+  budgets:
+    name: go test (ParseAlloc budgets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # ./test's ParseAlloc and ParseMemory tests: each makes values near
+      # its budget and samples the heap, so they run in a job of their
+      # own, as the Sandbox's do. -timeout 45m: they are most of ./test's
+      # 1087 s on one runner, and a runner twice as slow still has 45 m
+      # with time to spare, well short of a job's 6 h limit (#959 review
+      # r1016l S1).
+      - name: go test
+        run: go test -count=1 -timeout 45m -run '^(TestParseAlloc|TestParseMemory)' ./test/
 
   race:
     name: go test -race

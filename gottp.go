@@ -443,7 +443,8 @@ type MacroLimits struct {
 	// goja's slice, concat and fill) is measured as garbage, at each
 	// check and every millisecond besides (a function's own loop makes
 	// no checks; the timer leaves the heap to the runtime while its goal
-	// is within the budget), which
+	// is within the budget, and acts by what the heap allocated, not how
+	// often it runs, from the heap live when the parse began), which
 	// collects near the budget (at it while a step a check let through
 	// holds a reservation); the count is never raised to the live
 	// heap it finds, which other parses and the host share, and lowered

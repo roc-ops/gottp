@@ -616,6 +616,34 @@ func TestParseAllocIterDerivedWithinEighth(t *testing.T) {
 			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), 2, false)
 		})
 	}
+	// A Proxy with an apply trap and no construct trap, constructed,
+	// constructs its target: read as a Proxy whose trap counts none, a
+	// parent B that keeps its arguments passed at 1.30 to 1.39 times
+	// the budget, and sixteen Reflect.construct of it pushed at 3.6,
+	// where base failed them (#959 review r1016l M3, M4). A trap is
+	// given the list too, and may keep it: the apply-trap rows guard
+	// that. Each runs at least 10 times (the timer's collections made
+	// the singles fail in 7 of 10).
+	FB := "function B() { this.A = arguments; } "
+	Q := "new Proxy(B, {apply() { return 0; }})"
+	for _, tc := range []struct {
+		name, body string
+		f          float64
+	}{
+		{"proxy parent", F + FB + "class D extends " + Q + " {} var c = Reflect.construct(D, a); data.n = f(...c.A);", 0.06},
+		{"proxy parent new", F + FB + "class D extends " + Q + " {} var c = new D(...a); data.n = f(...c.A);", 0.06},
+		{"proxy prototype", F + FB + "class D extends Object {} Object.setPrototypeOf(D, " + Q + "); var c = Reflect.construct(D, a); data.n = f(...c.A);", 0.06},
+		{"proxy construct", F + FB + "var c = Reflect.construct(" + Q + ", a); data.n = f(...c.A);", 0.06},
+		{"proxy construct chunks", P + FB + "var Q = " + Q + "; " + L + "a.push(Reflect.construct(Q, b)); data.n = a.length;", 0.45},
+		{"proxy parent chunks", P + FB + "class D extends " + Q + " {} " + L + "a.push(Reflect.construct(D, b)); data.n = a.length;", 0.45},
+		{"construct trap", F + "var K; var c = Reflect.construct(new Proxy(function () {}, {construct(t, args) { K = args; return {}; }}), a); data.n = f(...K);", 0.06},
+		{"apply trap applied", F + "var K; var Q = new Proxy(function () {}, {apply(t, th, args) { K = args; }}); Q.apply(null, a); data.n = f(...K);", 0.06},
+		{"apply trap reflect", F + "var K; var Q = new Proxy(function () {}, {apply(t, th, args) { K = args; }}); Reflect.apply(Q, null, a); data.n = f(...K);", 0.06},
+	} {
+		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), max(iterReps(), 10), false)
+		})
+	}
 }
 
 // Array.of with a this that is a constructor other than Array, or one
@@ -674,6 +702,12 @@ func TestParseAllocIterChurnWithinEighth(t *testing.T) {
 		{"args kept", A + "function k() { return arguments; } var K = k.apply(null, a); " + G + "data.r = s + K.length;", 0.06},
 		{"rest kept", A + "function k(...r) { return r; } var K = k.apply(null, a); " + G + "data.r = s + K.length;", 0.2},
 		{"arrays", A + "var b = new Array(N).fill(2.5); var c = new Array(N).fill(3.5); " + G + "data.r = s + a.length + b.length + c.length;", 0.2},
+		// A churn in a function the kept one calls, and one recursing
+		// (#959 round 15: with a collection forced at most once an
+		// eighth of the budget allocated, these passed at 1.16 to 1.22
+		// times it).
+		{"nested outer", A + "function g() { " + G + "return s; } function h() { return g() + arguments.length; } data.r = h.apply(null, a);", 0.06},
+		{"recursion", A + "function r(n) { if (!n) return 0; var x = []; for (var i = 0; i < 5000; i++) x.push('x' + i); return x.length + r(n - 1); } function g() { var s = 0; for (var k = 0; k < 40; k++) s += r(10); return s + arguments.length; } data.r = g.apply(null, a);", 0.08},
 	} {
 		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
 			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), 2, false)

@@ -73,9 +73,9 @@ func TestJSItersBindsScale(t *testing.T) {
 	}
 }
 
-// A Proxy with no apply trap is resolved to the function it wraps; one
-// whose handler, or a prototype of it, has an apply trap or is a Proxy
-// is not, and the handler's getters aren't run (#959 review r1016i S-1).
+// A Proxy with no apply or construct trap is resolved to the function
+// it wraps; one whose handler, or a prototype of it, has either trap or
+// is a Proxy is not, and the handler's getters aren't run (#959 review r1016i S-1).
 func TestJSItersUntrapped(t *testing.T) {
 	vm := goja.New()
 	for _, tc := range []struct {
@@ -85,6 +85,8 @@ func TestJSItersUntrapped(t *testing.T) {
 		{"new Proxy(function () {}, {})", true},
 		{"new Proxy(new Proxy(function () {}, {}), {})", true},
 		{"new Proxy(function () {}, {apply() {}})", false},
+		// Constructed, it runs the construct trap (#959 review r1016l M3).
+		{"new Proxy(function () {}, {construct() { return {}; }})", false},
 		{"new Proxy(function () {}, Object.create({apply() {}}))", false},
 		{"new Proxy(function () {}, Object.create(new Proxy({}, {})))", false},
 		{"new Proxy(function () {}, Object.defineProperty({}, 'apply', {get() { throw new Error('ran'); }}))", false},

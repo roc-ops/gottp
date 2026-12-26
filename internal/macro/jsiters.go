@@ -214,6 +214,12 @@ func newJSIters(vm *goja.Runtime, call goja.FunctionCall, budget float64,
 		}
 		switch {
 		case t == nil:
+		case jsKind(t) == 2:
+			// A trapped Proxy: its trap is given the list, and may keep
+			// it (counted none, sixteen Reflect.construct of a Proxy
+			// with an apply trap pushed passed at 3.6 times the budget:
+			// #959 review r1016l M4).
+			return vm.ToValue(callHold + argsPeak)
 		case jsScriptFn(t):
 			return vm.ToValue(jsArgsKept(t))
 		case len(s.slots) > 1 && goja.Value(t) == s.slots[1] && !s.slotsOnly(t, this):
@@ -1643,14 +1649,19 @@ type jsBind struct {
 }
 
 // jsUntrapped is the target of o, a Proxy whose handler has no apply
-// trap, which a call of o calls as o was called (#959 review r1016i
-// S-1: new Proxy(f, {})(...b) was asked as a callee that may keep its
-// items). nil for any other o, or a handler whose trap can't be read
-// without running the script's code (a Proxy, or a getter).
-func jsUntrapped(o *goja.Object) *goja.Object { return jsUntrappedBy(o, "apply") }
+// trap and no construct trap, which a call or a construct of o calls
+// as o was called (#959 review r1016i S-1: new Proxy(f, {})(...b) was
+// asked as a callee that may keep its items). The walks that read it
+// don't know which of the two the call is: by the apply trap alone, a
+// Proxy with a construct trap and none for apply, constructed, was read
+// as its target, and its trap is given the list to keep (#959 review
+// r1016l M3). nil for any other o, or a handler whose traps can't be
+// read without running the script's code (a Proxy, or a getter).
+func jsUntrapped(o *goja.Object) *goja.Object { return jsUntrappedBy(o, "apply", "construct") }
 
-// jsUntrappedBy is jsUntrapped for a handler with no trap named trap.
-func jsUntrappedBy(o *goja.Object, trap string) *goja.Object {
+// jsUntrappedBy is jsUntrapped for a handler with none of the traps
+// named.
+func jsUntrappedBy(o *goja.Object, traps ...string) *goja.Object {
 	if jsKind(o) != 2 {
 		return nil
 	}
@@ -1666,8 +1677,14 @@ func jsUntrappedBy(o *goja.Object, trap string) *goja.Object {
 		if h == nil {
 			return t
 		}
-		if jsKind(h) == 2 || slices.Contains(h.GetOwnPropertyNames(), trap) {
+		if jsKind(h) == 2 {
 			return nil
+		}
+		names := h.GetOwnPropertyNames()
+		for _, trap := range traps {
+			if slices.Contains(names, trap) {
+				return nil
+			}
 		}
 		h = h.Prototype()
 	}
@@ -1682,6 +1699,11 @@ func jsUntrappedBy(o *goja.Object, trap string) *goja.Object {
 // passed at 3.88 times the budget, and one new D(...a) at 1.35).
 // derived is false for any other o; p is nil where the parent can't be
 // read: a Proxy whose handler has a construct trap, or can't be read.
+// A Proxy parent with no construct trap is read as its target, which
+// it constructs as it was constructed, an apply trap or not (#959
+// review r1016l M3: read as the Proxy, its parent B that keeps its
+// arguments was counted as keeping none, and passed at 1.30 to 1.39
+// times the budget).
 func jsSuper(o *goja.Object) (p *goja.Object, derived bool) {
 	if o == nil {
 		return nil, false
@@ -1696,10 +1718,15 @@ func jsSuper(o *goja.Object) (p *goja.Object, derived bool) {
 		return nil, false
 	}
 	p = o.Prototype()
-	if jsKind(p) == 2 && jsUntrappedBy(p, "construct") == nil {
-		return nil, true
+	for range 16 {
+		if jsKind(p) != 2 {
+			return p, true
+		}
+		if p = jsUntrappedBy(p, "construct"); p == nil {
+			return nil, true
+		}
 	}
-	return p, true
+	return nil, true
 }
 
 // jsCtor is the function o runs constructed, past derived classes with

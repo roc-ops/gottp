@@ -561,13 +561,16 @@ keeps of it (``Array.of`` with another constructor: 96 bytes an item) stays
 counted, as for a spread; a derived class with no constructor of its own
 (``class D extends B {}``) is asked as the parent it constructs with every
 argument, through each level, or as a callee that may keep every item when
-that parent is a ``Proxy`` with a ``construct`` trap; an item that
+that parent is a ``Proxy`` with a ``construct`` trap (one with none is read
+as its target); an item that
 is an accessor or isn't writable counts 48 bytes past its value, a BigInt 48,
 and neither is exported; a source that grows while
 it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
 makes between its checks, measured at each check and every millisecond
 besides (a function's own loop makes no checks; the timer leaves the heap to the
-runtime while its own goal is within the budget), collects the heap near the budget, less often while
+runtime while its own goal is within the budget, and acts by what the heap
+allocated, not how often it runs, reading the heap from what was live when
+the parse began), collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap, and while a step a check let
 through holds a reservation, at the budget. Other parses' garbage and the

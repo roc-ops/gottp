@@ -1145,3 +1145,26 @@ func TestMeterGarbageLowersCountToMargin(t *testing.T) {
 		t.Errorf("Garbage's collection left the count at %d, want at most %d (a 16th past the live heap %d)", got, hi, live)
 	}
 }
+
+// With no ParseMemory, Paced reads the heap from what the last collection
+// before Start found live, not from 0 (#959 review r1016l M2): read from
+// 0, 64 MiB another part of the program held were taken as the parse's,
+// past a ParseAlloc of 16 MiB, and a watch forced a collection that
+// marked them beside a script still running at 2 to 3 MB of its
+// garbage. With a ParseMemory the base is the heap at Start, as before.
+func TestPacedFromLiveHeap(t *testing.T) {
+	keep = make([][]byte, 64)
+	for i := range keep {
+		keep[i] = make([]byte, 1<<20)
+	}
+	defer func() { keep = nil }()
+	for _, limit := range []int64{0, 1 << 30} {
+		runtime.GC()
+		m := Start(16<<20, limit, nil)
+		if !m.Paced(1<<20 + 1) {
+			t.Errorf("limit %d: Paced false beside 64 MiB held with the parse's heap not grown", limit)
+		}
+		m.Stop()
+	}
+	runtime.KeepAlive(keep)
+}

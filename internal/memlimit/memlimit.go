@@ -191,6 +191,7 @@ type Meter struct {
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
+	start    uint64 // with no limit, the live heap the last collection before Start found; set at Start
 
 	mu       sync.Mutex
 	base     uint64        // the heap objects at the start
@@ -229,6 +230,9 @@ func Start(alloc, limit int64, onExceed func(error)) *Meter {
 	m := &Meter{alloc: alloc, limit: limit, onExceed: onExceed}
 	m.junkAllocs.Store(heapAllocs())
 	if limit == 0 {
+		// What the last collection found live, for Paced: collecting
+		// here would cost every call with a ParseAlloc budget alone.
+		_, m.start = heap()
 		return m
 	}
 	// The heap may hold garbage, which the base would let the parse take
@@ -615,12 +619,25 @@ func (m *Meter) Garbage(n, next int64) (collected bool) { return m.junkIn(n, nex
 // MiB on 64 still forced one, which found 45 MiB live and set a goal
 // of 90: the push went to 1.16 to 1.25 times the budget in 3 runs of
 // 12 (#959 round 14 M5). Nor is one of use while the heap itself, past
-// the parse's start, and next stay a 16th below that ceiling: the
+// the parse's start, and next stay within half that ceiling: the
 // count, measured from allocations, runs ahead of a heap the runtime
 // collects on its own, and a collection forced at a heap of 45 MiB on
 // 64, counted at 65, found 51 MiB live beside the push and set a goal
 // of 102, where the Sandbox off peaked at 0.82 to 0.87 times the
-// budget. False for a nil meter or none set.
+// budget. What the parse began with is the base, or with no
+// ParseMemory (no base) what the last collection before Start found
+// live (start): read from 0, the heap past it took in all other work
+// held, and a parse at 16 MiB beside 64 MiB of nodes held was
+// collected from the timer at every eighth of the budget allocated,
+// each collection marking those nodes while the script ran on, which
+// left the heap 1 to 3 MiB higher than none: past an eighth over the
+// budget in 4 of 40 runs at GOMAXPROCS 2 and 36 of 40 at 4 (#959
+// review r1016l M2). Read from start, a heap left to the runtime up to
+// a 16th below the ceiling let a function's own churn pass at 1.16
+// times the budget once in about 10 runs at GOMAXPROCS 2; half the
+// ceiling leaves it within, and still leaves the 2 to 3 MiB of a
+// parse beside held nodes alone (#959 round 15). False for a nil meter
+// or none set.
 func (m *Meter) Paced(next int64) bool {
 	if m == nil || m.alloc <= 0 {
 		return false
@@ -629,9 +646,16 @@ func (m *Meter) Paced(next int64) bool {
 	metrics.Read(s)
 	g, h := s[0].Value.Uint64(), s[1].Value.Uint64()
 	ceil := m.ceiling() - m.alloc/junkReserve
-	return g <= m.base || int64(min(g-m.base, 1<<62)) <= ceil ||
+	base := m.start
+	if m.limit > 0 {
+		// Resume moves the base under mu (a ParseStream record).
+		m.mu.Lock()
+		base = m.base
+		m.mu.Unlock()
+	}
+	return g <= base || int64(min(g-base, 1<<62)) <= ceil ||
 		h >= g || int64(min(g-h, 1<<62)) <= next ||
-		h <= m.base || int64(min(h-m.base, 1<<62)) <= ceil-m.alloc/16-next
+		h <= base || int64(min(h-base, 1<<62)) <= ceil/2-next
 }
 
 // junkIn is Junk, and Garbage when churn is false.
