@@ -1151,7 +1151,9 @@ func TestMeterGarbageLowersCountToMargin(t *testing.T) {
 // the parse's junk, not other work's heap (#959 review r1016m M1), and
 // a parse that would hold what it keeps and twice that past an eighth
 // over the budget twice running, or what it keeps and that once,
-// fails (r1016m M2). Outside a hold none fails.
+// fails (r1016m M2); while other parses with a budget run, three
+// times running (TestParseAllocIterOtherParses). Outside a hold none
+// fails.
 func TestMeterGarbageBeside(t *testing.T) {
 	const budget = 64 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
@@ -1174,14 +1176,19 @@ func TestMeterGarbageBeside(t *testing.T) {
 
 	for _, c := range []struct {
 		name       string
+		others     int64 // other Meters with a budget running
 		kept, made int64
 		fails      []bool // after each collection in a row
 	}{
-		{"room", 40 << 20, 8 << 20, []bool{false, false, false}},
-		{"past twice running", 56 << 20, 9 << 20, []bool{false, true}},
-		{"past at once", 60 << 20, 14 << 20, []bool{true}},
+		{"room", 0, 40 << 20, 8 << 20, []bool{false, false, false}},
+		{"past twice running", 0, 56 << 20, 9 << 20, []bool{false, true}},
+		{"past at once", 0, 60 << 20, 14 << 20, []bool{true}},
+		{"others: past three times running", 3, 56 << 20, 9 << 20, []bool{false, false, true}},
+		{"others: far past", 3, 60 << 20, 14 << 20, []bool{false, false, true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			defer besides.Store(besides.Load())
+			besides.Store(1 + c.others)
 			m.used.Store(c.kept)
 			m.besidePast.Store(0)
 			for i, want := range c.fails {

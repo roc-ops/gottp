@@ -230,6 +230,9 @@ func Start(alloc, limit int64, onExceed func(error)) *Meter {
 	}
 	m := &Meter{alloc: alloc, limit: limit, onExceed: onExceed}
 	m.junkAllocs.Store(heapAllocs())
+	if alloc > 0 {
+		besides.Add(1)
+	}
 	if limit == 0 {
 		return m
 	}
@@ -270,6 +273,9 @@ func (m *Meter) Stop() {
 	defer m.mu.Unlock()
 	if !m.stopped {
 		m.stopped = true
+		if m.alloc > 0 {
+			besides.Add(-1)
+		}
 		if m.done != nil {
 			close(m.done)
 		}
@@ -603,21 +609,16 @@ func (m *Meter) Junk(n, next int64) (collected bool) { return m.junkIn(n, next, 
 // budget, and a step more.
 func (m *Meter) Garbage(n, next int64) (collected bool) { return m.junkIn(n, next, false, false) }
 
-// besides counts the calls whose code a timer measures as it runs
-// (BesideStart): what the heap allocated while one of their
-// collections marked is shared among them, as the runtime counts no
-// allocation by goroutine. Charged whole to each, three or four
-// parses keeping 26 MiB at 64 MiB failed (TestParseAllocIterOtherParses).
-// A call churning beside others that make little is charged less
-// than it made: a documented limit.
+// besides counts the Meters with a budget running (Start to Stop):
+// what the heap allocated while a collection from GarbageBeside
+// marked is shared among them, as the runtime counts no allocation by
+// goroutine. Charged whole to each, three or four parses keeping 26
+// MiB at 64 MiB failed (TestParseAllocIterOtherParses), and shared
+// only among the calls whose timer ran, as other parses allocate
+// between calls and in a built-in's loop too, one in about 40 still
+// did. A parse churning beside others that make little is charged
+// less than it made: a documented limit.
 var besides atomic.Int64
-
-// BesideStart counts a call whose garbage GarbageBeside measures as it
-// runs, until BesideStop.
-func BesideStart() { besides.Add(1) }
-
-// BesideStop ends BesideStart's count of a call.
-func BesideStop() { besides.Add(-1) }
 
 // GarbageBeside is Garbage from beside the code still running
 // (jsMemChecks' timer), which keeps making garbage while the
@@ -633,7 +634,8 @@ func BesideStop() { besides.Add(-1) }
 // where base failed it loud (#959 review r1016m M2). In such a hold,
 // a parse that would hold what it keeps and twice that past an eighth
 // over the budget twice in a row, or what it keeps and that once,
-// fails: what(hold) names it in the error, which GarbageBeside
+// fails (three times in a row while other parses with a budget run,
+// besideFrom): what(hold) names it in the error, which GarbageBeside
 // returns and Err reports from then. A parse beside other work
 // making garbage fast while it holds the heap may fail so too: a
 // documented limit.
@@ -808,7 +810,11 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 // again while the next collection marks, so a parse whose kept count
 // and twice that pass an eighth over the budget twice running, or
 // whose kept count and that pass it once, would hold more at once than
-// it may (besideHold); else none.
+// it may (besideHold); else none. While other parses with a budget
+// run, it takes three times running: what they made while it marked,
+// shared, still came to 35 MiB at times, and twice running or once
+// failed one of four parses keeping 26 MiB at 64 MiB in about 40 and
+// 10 runs (TestParseAllocIterOtherParses).
 func (m *Meter) besideFrom(made int64) {
 	m.besideHold.Store(0)
 	if !m.junkNo.Load() {
@@ -816,10 +822,14 @@ func (m *Meter) besideFrom(made int64) {
 		return
 	}
 	kept, top := m.used.Load()+m.reserved.Load(), m.alloc+m.alloc/8
+	run, once := int32(2), kept+made > top
+	if besides.Load() > 1 {
+		run, once = 3, false
+	}
 	switch hold := kept + 2*made; {
 	case hold <= top:
 		m.besidePast.Store(0)
-	case m.besidePast.Add(1) >= 2 || kept+made > top:
+	case m.besidePast.Add(1) >= run || once:
 		m.besideHold.Store(hold)
 	}
 }

@@ -2289,7 +2289,7 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		return fmt.Sprintf("macro %s's code would hold %s at once, what it keeps and the garbage it makes while the heap is collected beside it", macroName, memlimit.Size(hold))
 	}
 	var wNext float64
-	var wFreed, wCounted bool
+	var wFreed bool
 	watch := func() {
 		gMu.Lock()
 		defer gMu.Unlock()
@@ -2328,10 +2328,6 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			if gAt == 0 {
 				gAt = gRead()
 			}
-			if !wCounted && !wFreed {
-				wCounted = true
-				memlimit.BesideStart()
-			}
 			watching = time.AfterFunc(jsWatchPeriod(), watch)
 			gMu.Unlock()
 		}
@@ -2358,10 +2354,6 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		wFreed = true
 		if watching != nil {
 			watching.Stop()
-		}
-		if wCounted {
-			wCounted = false
-			memlimit.BesideStop()
 		}
 		gMu.Unlock()
 		vmRef.Store(nil)
