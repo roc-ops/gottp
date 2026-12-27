@@ -460,7 +460,9 @@ type MacroLimits struct {
 	// up to 2.3 times as long as without Sandbox (its collections). With
 	// one CPU (GOMAXPROCS=1) a parse may pass its budget by up to about
 	// twice for scripts that make garbage while keeping their arguments;
-	// run with GOMAXPROCS of 2 or more. A few charges are more
+	// run with GOMAXPROCS of 2 or more. On a loaded machine that gives
+	// the timer's thread no CPU while the script runs, such a script
+	// may rarely pass it by up to about 1.4 times. A few charges are more
 	// than the value: an array's concat, slice and flat count about 8
 	// times what they keep, toReversed and with about 4 times (a missing
 	// item takes 65 bytes in their result; a nested array flat steps

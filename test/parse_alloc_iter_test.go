@@ -422,9 +422,10 @@ func iterMiB(def int64) int64 {
 // holds the old copy beside the new: those passed past the eighth in 1
 // or 2 runs of 40 to 60, as the runtime collected. Reached through
 // Reflect.apply, a push that grows its array held its ask only until the
-// call began and passed at 1.15 to 1.20 times the budget in 1 or 2 runs
-// of 20 at 256 MiB (#959 review r1016m rerun; base failed it). Each
-// passes within an eighth or fails.
+// call began, and a collection ending while the call held it left the
+// next call past the count: it passed at 1.18 to 1.30 times a 64 MiB
+// budget in 1 to 4 runs of 40 (#959 round 16; base passed it within
+// the budget). Each passes within an eighth or fails.
 func TestParseAllocIterKeptArgsWithinEighth(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")

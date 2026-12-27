@@ -574,7 +574,9 @@ parse's garbage, shared among the parses measured together; beside a host
 holding the heap a parse fails once what it keeps and that garbage would pass
 its budget by an eighth, and may fail beside other work making garbage fast;
 with one CPU, ``GOMAXPROCS=1``, a script making garbage while keeping its
-arguments may pass its budget by up to about twice, so run with two or more),
+arguments may pass its budget by up to about twice, so run with two or more,
+and on a loaded machine that gives the timer's thread no CPU while the
+script runs, rarely, by up to about 1.4 times),
 collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap, and while a step a check let
