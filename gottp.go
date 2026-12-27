@@ -442,9 +442,13 @@ type MacroLimits struct {
 	// allocates between checks past what they count (a push loop,
 	// goja's slice, concat and fill) is measured as garbage, at each
 	// check and every millisecond besides (a function's own loop makes
-	// no checks; the timer leaves the heap to the runtime while its goal
-	// is within the budget, and acts by what the heap allocated, not how
-	// often it runs, from the heap live when the parse began), which
+	// no checks; the timer acts by what the heap allocated, not how
+	// often it runs, reads no heap the parse began beside, and counts
+	// what the heap allocated while a collection it asked marked as the
+	// parse's garbage, shared among the parses measured together; beside
+	// a host holding the heap a parse fails once what it keeps and that
+	// garbage would pass its budget by an eighth, and may fail beside
+	// other work making garbage fast), which
 	// collects near the budget (at it while a step a check let through
 	// holds a reservation); the count is never raised to the live
 	// heap it finds, which other parses and the host share, and lowered
@@ -453,7 +457,10 @@ type MacroLimits struct {
 	// allocated since the last collection) fits only if that live heap
 	// leaves room for it, so parses spreading big arrays side by side
 	// can fail each other. Near the budget a script making garbage runs
-	// up to 2.3 times as long as without Sandbox (its collections). A few charges are more
+	// up to 2.3 times as long as without Sandbox (its collections). With
+	// one CPU (GOMAXPROCS=1) a parse may pass its budget by up to about
+	// twice for scripts that make garbage while keeping their arguments;
+	// run with GOMAXPROCS of 2 or more. A few charges are more
 	// than the value: an array's concat, slice and flat count about 8
 	// times what they keep, toReversed and with about 4 times (a missing
 	// item takes 65 bytes in their result; a nested array flat steps

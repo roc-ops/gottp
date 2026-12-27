@@ -2266,19 +2266,30 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 	// decaying by a quarter a collection, and never under a 16th of
 	// the budget: a collection from the timer runs beside the script,
 	// which keeps making garbage while it marks, so the watch asks
-	// early by what one may grow. While the runtime's own pacing
-	// collects within the budget, or other work holds the heap
-	// (Paced), it leaves the heap to the runtime: collections forced
-	// back to back beside a built-in's loop of garbage took the heap
-	// past what the runtime alone let it take.
+	// early by what one may grow. It doesn't leave the heap to the
+	// runtime by what the heap holds past what the parse began with
+	// (round 15's Paced): no reading of other work's heap is right in
+	// both directions. Read from the live heap the last collection
+	// before the parse found, a heap other work allocated after it was
+	// taken as the parse's, and one it let go of during the parse
+	// left the heap under it, so the watch never collected again: a
+	// join passed at 1.20 times a 16 MiB budget and a function
+	// churning beside its arguments at 1.30 times 64 MiB (#959 review
+	// r1016m M1, M3). A collection from the watch runs beside the
+	// script, so what the script makes while it marks is the parse's
+	// (GarbageBeside), and a script that would hold more at once than
+	// an eighth past the budget fails, not passes (r1016m M2).
 	//
 	// The watch stops at free: wFreed, set under gMu, keeps a watch
 	// already running from measuring or setting its timer again once
 	// the call has ended (#959 review r1016l S2: 5 of about 4,400
 	// calls fired once more after the call).
 	var watching *time.Timer
+	besideWhat := func(hold int64) string {
+		return fmt.Sprintf("macro %s's code would hold %s at once, what it keeps and the garbage it makes while the heap is collected beside it", macroName, memlimit.Size(hold))
+	}
 	var wNext float64
-	var wFreed bool
+	var wFreed, wCounted bool
 	watch := func() {
 		gMu.Lock()
 		defer gMu.Unlock()
@@ -2289,17 +2300,27 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		if !inJoin.Load() && gAt != 0 {
 			if a-gAt-gCounted >= float64(max(budget/16, jsGarbageMin)) {
 				next := int64(min(max(wNext, float64(budget/16+1)), 1<<62))
-				if !m.Paced(next) {
-					if m.Garbage(int64(min(a-gAt-gCounted, 1<<62)), next) {
-						b := gRead()
-						wNext = max(b-a, wNext*3/4)
-						a = b
+				collected, err := m.GarbageBeside(int64(min(a-gAt-gCounted, 1<<62)), next, besideWhat)
+				if collected {
+					b := gRead()
+					wNext = max(b-a, wNext*3/4)
+					a = b
+				}
+				gAt, gCounted = a, 0
+				if err != nil {
+					// Outside a join, as fail is: the call ends at once.
+					// The VM is reached through vmRef, as the backup's
+					// is: the timer, stopped, may hold this function
+					// past the call (TestParseAllocCallLetsGo).
+					wFreed = true
+					if v := vmRef.Load(); v != nil {
+						v.Interrupt(memError(err))
 					}
-					gAt, gCounted = a, 0
+					return
 				}
 			}
 		}
-		watching.Reset(jsWatchEvery)
+		watching.Reset(jsWatchPeriod())
 	}
 	return &jsStops{hit: func() error { return pending }, watch: func() {
 		if budget != math.MaxInt64 {
@@ -2307,7 +2328,11 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 			if gAt == 0 {
 				gAt = gRead()
 			}
-			watching = time.AfterFunc(jsWatchEvery, watch)
+			if !wCounted && !wFreed {
+				wCounted = true
+				memlimit.BesideStart()
+			}
+			watching = time.AfterFunc(jsWatchPeriod(), watch)
 			gMu.Unlock()
 		}
 	}, stop: func(err error) {
@@ -2333,6 +2358,10 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		wFreed = true
 		if watching != nil {
 			watching.Stop()
+		}
+		if wCounted {
+			wCounted = false
+			memlimit.BesideStop()
 		}
 		gMu.Unlock()
 		vmRef.Store(nil)
@@ -2360,8 +2389,22 @@ type jsStops struct {
 // (watch in jsMemChecks): a loop of goja's own making about 1 GB/s
 // makes a MiB in it, a 64th of a 64 MiB budget. What a watch does is
 // set by what the heap allocated, so tests run it at other periods
-// (a slow runner's) to check that it stays so.
-var jsWatchEvery = time.Millisecond
+// (a slow runner's) to check that it stays so: they set it with
+// setJSWatchEvery, which a call reads as its timer is set, so a test
+// that sets it races with no call running (#959 review r1016m N1); a
+// call already running keeps the period it read, so tests that set
+// it don't run in parallel with others that count its collections.
+var jsWatchEvery atomic.Int64
+
+func init() { jsWatchEvery.Store(int64(time.Millisecond)) }
+
+// jsWatchPeriod is jsWatchEvery as a time.Duration.
+func jsWatchPeriod() time.Duration { return time.Duration(jsWatchEvery.Load()) }
+
+// setJSWatchEvery sets jsWatchEvery to d and returns what it was.
+func setJSWatchEvery(d time.Duration) time.Duration {
+	return time.Duration(jsWatchEvery.Swap(int64(d)))
+}
 
 // start starts measuring the call's garbage as it runs, until done;
 // nothing for a nil s.

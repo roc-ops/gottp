@@ -567,10 +567,15 @@ is an accessor or isn't writable counts 48 bytes past its value, a BigInt 48,
 and neither is exported; a source that grows while
 it is spread asks 640 bytes for each item past the length it was asked at; and the garbage a macro
 makes between its checks, measured at each check and every millisecond
-besides (a function's own loop makes no checks; the timer leaves the heap to the
-runtime while its own goal is within the budget, and acts by what the heap
-allocated, not how often it runs, reading the heap from what was live when
-the parse began), collects the heap near the budget, less often while
+besides (a function's own loop makes no checks; the timer acts by what the
+heap allocated, not how often it runs, reads no heap the parse began beside,
+and counts what the heap allocated while a collection it asked marked as the
+parse's garbage, shared among the parses measured together; beside a host
+holding the heap a parse fails once what it keeps and that garbage would pass
+its budget by an eighth, and may fail beside other work making garbage fast;
+with one CPU, ``GOMAXPROCS=1``, a script making garbage while keeping its
+arguments may pass its budget by up to about twice, so run with two or more),
+collects the heap near the budget, less often while
 each collection finds the live heap no bigger, and takes the count no lower
 than a 16th of the budget past the live heap, and while a step a check let
 through holds a reservation, at the budget. Other parses' garbage and the

@@ -186,12 +186,13 @@ type Meter struct {
 	reserved   atomic.Int64  // what a step Peak let through holds past the count (Reserve)
 	// gen counts the times the count was set from the live heap (a
 	// rebase, Junk), which takes in what Hold added (Unhold).
-	gen      atomic.Int64
-	junkLive atomic.Int64 // the live heap Garbage's last collection found
+	gen        atomic.Int64
+	junkLive   atomic.Int64 // the live heap Garbage's last collection found
+	besidePast atomic.Int32 // GarbageBeside's collections in a row in a hold that left no room
+	besideHold atomic.Int64 // what the last of them found the parse would hold at once; 0 for none
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
-	start    uint64 // with no limit, the live heap the last collection before Start found; set at Start
 
 	mu       sync.Mutex
 	base     uint64        // the heap objects at the start
@@ -230,9 +231,6 @@ func Start(alloc, limit int64, onExceed func(error)) *Meter {
 	m := &Meter{alloc: alloc, limit: limit, onExceed: onExceed}
 	m.junkAllocs.Store(heapAllocs())
 	if limit == 0 {
-		// What the last collection found live, for Paced: collecting
-		// here would cost every call with a ParseAlloc budget alone.
-		_, m.start = heap()
 		return m
 	}
 	// The heap may hold garbage, which the base would let the parse take
@@ -592,7 +590,7 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 // ceiling by as much as it passes the estimate (a documented limit),
 // and a call whose garbage alone passes the budget still takes the
 // heap past it, by as much as that call does by itself.
-func (m *Meter) Junk(n, next int64) (collected bool) { return m.junkIn(n, next, true) }
+func (m *Meter) Junk(n, next int64) (collected bool) { return m.junkIn(n, next, true, false) }
 
 // Garbage is Junk for what the heap allocated between a script's
 // checks past what they counted (#959): a script's own loop of pushes,
@@ -603,63 +601,58 @@ func (m *Meter) Junk(n, next int64) (collected bool) { return m.junkIn(n, next, 
 // live heap within a 16th of the last, or set the floor at it, let a
 // loop keeping a spread of 64 KiB a step go to an eighth past the
 // budget, and a step more.
-func (m *Meter) Garbage(n, next int64) (collected bool) { return m.junkIn(n, next, false) }
+func (m *Meter) Garbage(n, next int64) (collected bool) { return m.junkIn(n, next, false, false) }
 
-// Paced reports whether a collection forced now, from beside a script
-// still running (jsMemChecks' timer), is no use: the runtime's own
-// heap goal, past what the parse began with, is within the meter's
-// ceiling, a 32nd lower as Junk's, or the heap now and next (what the
-// heap may grow while one marks) reach the goal anyway. A forced
-// collection ends at about the heap it started at and what was made
-// while it marked, all of which it finds live, and the runtime sets
-// its next goal from that: a subclass's push(...b), making its array's
-// copies with no check between, collected from the timer went to 1.29
-// times a 64 MiB budget, where the runtime alone kept it under the
-// budget (#959 round 14). With next added to the goal, a goal of 59
-// MiB on 64 still forced one, which found 45 MiB live and set a goal
-// of 90: the push went to 1.16 to 1.25 times the budget in 3 runs of
-// 12 (#959 round 14 M5). Nor is one of use while the heap itself, past
-// the parse's start, and next stay within half that ceiling: the
-// count, measured from allocations, runs ahead of a heap the runtime
-// collects on its own, and a collection forced at a heap of 45 MiB on
-// 64, counted at 65, found 51 MiB live beside the push and set a goal
-// of 102, where the Sandbox off peaked at 0.82 to 0.87 times the
-// budget. What the parse began with is the base, or with no
-// ParseMemory (no base) what the last collection before Start found
-// live (start): read from 0, the heap past it took in all other work
-// held, and a parse at 16 MiB beside 64 MiB of nodes held was
-// collected from the timer at every eighth of the budget allocated,
-// each collection marking those nodes while the script ran on, which
-// left the heap 1 to 3 MiB higher than none: past an eighth over the
-// budget in 4 of 40 runs at GOMAXPROCS 2 and 36 of 40 at 4 (#959
-// review r1016l M2). Read from start, a heap left to the runtime up to
-// a 16th below the ceiling let a function's own churn pass at 1.16
-// times the budget once in about 10 runs at GOMAXPROCS 2; half the
-// ceiling leaves it within, and still leaves the 2 to 3 MiB of a
-// parse beside held nodes alone (#959 round 15). False for a nil meter
-// or none set.
-func (m *Meter) Paced(next int64) bool {
-	if m == nil || m.alloc <= 0 {
-		return false
+// besides counts the calls whose code a timer measures as it runs
+// (BesideStart): what the heap allocated while one of their
+// collections marked is shared among them, as the runtime counts no
+// allocation by goroutine. Charged whole to each, three or four
+// parses keeping 26 MiB at 64 MiB failed (TestParseAllocIterOtherParses).
+// A call churning beside others that make little is charged less
+// than it made: a documented limit.
+var besides atomic.Int64
+
+// BesideStart counts a call whose garbage GarbageBeside measures as it
+// runs, until BesideStop.
+func BesideStart() { besides.Add(1) }
+
+// BesideStop ends BesideStart's count of a call.
+func BesideStop() { besides.Add(-1) }
+
+// GarbageBeside is Garbage from beside the code still running
+// (jsMemChecks' timer), which keeps making garbage while the
+// collection marks: the runtime finds all of that live, so its
+// collection lowers the heap by less than one from a check would.
+// What was made while it marked (shared among the calls measured so,
+// besides) is the parse's garbage, not other work's heap. Beside a
+// heap other work holds, which makes each collection long, that is
+// much: beside 64 MiB of nodes each took about 45 ms, in which a
+// function churning while it kept 57 MiB of its arguments made about
+// 15 MiB, so collections back to back still left the heap at 1.21 to
+// 1.34 times a 64 MiB budget, and 2.4 to 2.6 times it beside 256 MiB,
+// where base failed it loud (#959 review r1016m M2). In such a hold,
+// a parse that would hold what it keeps and twice that past an eighth
+// over the budget twice in a row, or what it keeps and that once,
+// fails: what(hold) names it in the error, which GarbageBeside
+// returns and Err reports from then. A parse beside other work
+// making garbage fast while it holds the heap may fail so too: a
+// documented limit.
+func (m *Meter) GarbageBeside(n, next int64, what func(hold int64) string) (collected bool, err error) {
+	if !m.junkIn(n, next, false, true) {
+		return false, nil
 	}
-	s := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: sampleNames[0]}}
-	metrics.Read(s)
-	g, h := s[0].Value.Uint64(), s[1].Value.Uint64()
-	ceil := m.ceiling() - m.alloc/junkReserve
-	base := m.start
-	if m.limit > 0 {
-		// Resume moves the base under mu (a ParseStream record).
-		m.mu.Lock()
-		base = m.base
-		m.mu.Unlock()
+	if h := m.besideHold.Load(); h > 0 {
+		e := &Error{Limit: m.alloc, Alloc: true, What: what(h)}
+		if m.err.CompareAndSwap(nil, e) {
+			return true, e
+		}
+		return true, m.err.Load()
 	}
-	return g <= base || int64(min(g-base, 1<<62)) <= ceil ||
-		h >= g || int64(min(g-h, 1<<62)) <= next ||
-		h <= base || int64(min(h-base, 1<<62)) <= ceil/2-next
+	return true, nil
 }
 
 // junkIn is Junk, and Garbage when churn is false.
-func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
+func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
 		return false
 	}
@@ -794,9 +787,41 @@ func (m *Meter) junkIn(n, next int64, churn bool) (collected bool) {
 		}
 	}
 	m.junkAllocs.Store(heapAllocs())
-	m.junkFrom(live, true, 0)
+	var made int64
+	if beside && c.lower > 0 && c.live > c.lower {
+		made = int64(min(c.live-c.lower, 1<<62)) / max(besides.Load(), 1)
+	}
+	m.junkFrom(live, true, made)
+	if beside {
+		m.besideFrom(made)
+	} else {
+		// A collection from a check: the next beside isn't in a row.
+		m.besidePast.Store(0)
+		m.besideHold.Store(0)
+	}
 	m.junkSet.Store(all)
 	return true
+}
+
+// besideFrom sets what GarbageBeside fails for after its collection,
+// in which the script made made: in a hold, the script makes as much
+// again while the next collection marks, so a parse whose kept count
+// and twice that pass an eighth over the budget twice running, or
+// whose kept count and that pass it once, would hold more at once than
+// it may (besideHold); else none.
+func (m *Meter) besideFrom(made int64) {
+	m.besideHold.Store(0)
+	if !m.junkNo.Load() {
+		m.besidePast.Store(0)
+		return
+	}
+	kept, top := m.used.Load()+m.reserved.Load(), m.alloc+m.alloc/8
+	switch hold := kept + 2*made; {
+	case hold <= top:
+		m.besidePast.Store(0)
+	case m.besidePast.Add(1) >= 2 || kept+made > top:
+		m.besideHold.Store(hold)
+	}
 }
 
 // junkReserve: Junk counts toward a ceiling a junkReserve-th of the
@@ -839,7 +864,9 @@ func (m *Meter) junkWait() time.Duration {
 // a hold measured from 0 after it let a join reach 1.16 times the
 // budget beside 48 MiB of nodes (#952 review r952u M1). since is what
 // was allocated after the collection, at most: what the heap holds past
-// what it marked, outside a hold.
+// what it marked, outside a hold. For a forced one it is what the parse
+// made while it marked (GarbageBeside; 0 from a check), which live
+// takes in: in a hold, junk, not other work's.
 func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 	d := live - m.used.Load()
 	if d > m.alloc/8 && live+m.alloc/8 > m.ceiling() {
@@ -848,8 +875,12 @@ func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 		case forced:
 			// The caller waited for this collection, so what it marked
 			// was live as it began: other work's, to measure from.
-			m.junkBy.Store(d)
-			m.junk.Store(0)
+			// What was made beside it (since, from GarbageBeside) is
+			// the parse's junk, not other work's: measured from 0, the
+			// next collection came that much late (#959 review r1016m
+			// M1: a join at 1.18 times a 16 MiB budget).
+			m.junkBy.Store(max(d-since, 0))
+			m.junk.Store(since)
 		case m.junkNo.Load() && by >= 0:
 			// The runtime's own collection marked what was made while
 			// it marked too; past what other work held, that is junk.
@@ -868,6 +899,9 @@ func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 	}
 	m.junkBy.Store(-1)
 	m.junkNo.Store(false)
+	if forced {
+		since = 0 // in what it found live
+	}
 	m.junk.Store(d + since)
 }
 

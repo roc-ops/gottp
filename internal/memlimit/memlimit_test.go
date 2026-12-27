@@ -1146,25 +1146,57 @@ func TestMeterGarbageLowersCountToMargin(t *testing.T) {
 	}
 }
 
-// With no ParseMemory, Paced reads the heap from what the last collection
-// before Start found live, not from 0 (#959 review r1016l M2): read from
-// 0, 64 MiB another part of the program held were taken as the parse's,
-// past a ParseAlloc of 16 MiB, and a watch forced a collection that
-// marked them beside a script still running at 2 to 3 MB of its
-// garbage. With a ParseMemory the base is the heap at Start, as before.
-func TestPacedFromLiveHeap(t *testing.T) {
-	keep = make([][]byte, 64)
-	for i := range keep {
-		keep[i] = make([]byte, 1<<20)
+// A collection from beside a script still running (GarbageBeside)
+// finds live what the script made while it marked: in a hold, that is
+// the parse's junk, not other work's heap (#959 review r1016m M1), and
+// a parse that would hold what it keeps and twice that past an eighth
+// over the budget twice running, or what it keeps and that once,
+// fails (r1016m M2). Outside a hold none fails.
+func TestMeterGarbageBeside(t *testing.T) {
+	const budget = 64 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+
+	// Held beside 96 MiB of other work's heap, of which 6 MiB was made
+	// beside the collection.
+	m.used.Store(40 << 20)
+	m.junkFrom(m.used.Load()+96<<20, true, 6<<20)
+	if !m.junkNo.Load() || m.junk.Load() != 6<<20 || m.junkBy.Load() != 90<<20 {
+		t.Fatalf("held %v with junk %d MiB beside %d MiB, want held with 6 beside 90", m.junkNo.Load(), m.junk.Load()>>20, m.junkBy.Load()>>20)
 	}
-	defer func() { keep = nil }()
-	for _, limit := range []int64{0, 1 << 30} {
-		runtime.GC()
-		m := Start(16<<20, limit, nil)
-		if !m.Paced(1<<20 + 1) {
-			t.Errorf("limit %d: Paced false beside 64 MiB held with the parse's heap not grown", limit)
-		}
-		m.Stop()
+	// Outside a hold what it found live is the count's: since is in it.
+	m.junkFrom(m.used.Load()+4<<20, true, 3<<20)
+	if m.junkNo.Load() || m.junk.Load() != 4<<20 {
+		t.Fatalf("held %v with junk %d MiB, want no hold with 4", m.junkNo.Load(), m.junk.Load()>>20)
 	}
-	runtime.KeepAlive(keep)
+
+	for _, c := range []struct {
+		name       string
+		kept, made int64
+		fails      []bool // after each collection in a row
+	}{
+		{"room", 40 << 20, 8 << 20, []bool{false, false, false}},
+		{"past twice running", 56 << 20, 9 << 20, []bool{false, true}},
+		{"past at once", 60 << 20, 14 << 20, []bool{true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m.used.Store(c.kept)
+			m.besidePast.Store(0)
+			for i, want := range c.fails {
+				m.junkFrom(c.kept+96<<20, true, c.made)
+				m.besideFrom(c.made)
+				if got := m.besideHold.Load() > 0; got != want {
+					t.Errorf("collection %d: fails %v (hold %d MiB), want %v", i+1, got, m.besideHold.Load()>>20, want)
+				}
+			}
+			// Out of the hold, none fails however much was made.
+			m.junkFrom(c.kept, true, 0)
+			m.besideFrom(c.made)
+			if m.besideHold.Load() != 0 || m.besidePast.Load() != 0 {
+				t.Errorf("outside a hold: hold %d, in a row %d, want none", m.besideHold.Load(), m.besidePast.Load())
+			}
+		})
+	}
 }

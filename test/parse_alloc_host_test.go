@@ -1,0 +1,173 @@
+package test
+
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/roc-ops/gottp"
+)
+
+// hostHolder is the heap other work holds beside a parse.
+type hostHolder struct {
+	mu sync.Mutex
+	v  any
+}
+
+// hostBytes is what holding mib MiB of nodes (holdHeap) adds to the
+// live heap.
+func hostBytes(mib int) int64 {
+	runtime.GC()
+	a := int64(heapObjects())
+	v := holdHeap("nodes", mib)
+	runtime.GC()
+	b := int64(heapObjects())
+	runtime.KeepAlive(v)
+	return b - a
+}
+
+// parseBesideHost parses tmpl with other work holding mib MiB of nodes
+// (holdHeap), as mode:
+//
+//	held: held, then collected, as the other tests do.
+//	after: collected, then held: the last collection before the parse
+//	  found less live than the heap holds as it begins.
+//	dropmid: held and collected; dropped 20 ms into the parse, and
+//	  collected by the other work.
+//
+// It returns the heap's peak growth past what other work held at the
+// time (hb, what holding it adds, taken off once a collection after
+// the drop has run).
+func parseBesideHost(t *testing.T, tmpl string, opts *gottp.CompileOptions, mode string, mib int, hb int64) (int64, error) {
+	t.Helper()
+	ct := compileT(t, tmpl+"\n<group name=\"i\" macro=\"m\">\ninterface {{ intf }}\n</group>", opts)
+	h := &hostHolder{}
+	switch mode {
+	case "held", "dropmid":
+		h.v = holdHeap("nodes", mib)
+		runtime.GC()
+	case "after":
+		runtime.GC()
+		h.v = holdHeap("nodes", mib)
+	default:
+		t.Fatalf("mode %q", mode)
+	}
+	var dropped atomic.Bool
+	base := int64(heapObjects())
+	var peak atomic.Int64
+	peak.Store(-1 << 62)
+	sample := func() {
+		v := int64(heapObjects()) - base
+		if dropped.Load() {
+			v += hb
+		}
+		if v > peak.Load() {
+			peak.Store(v)
+		}
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			sample()
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+	if mode == "dropmid" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			h.mu.Lock()
+			h.v = nil
+			h.mu.Unlock()
+			runtime.GC() // swept before it returns
+			dropped.Store(true)
+		}()
+	}
+	_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+	close(done)
+	wg.Wait()
+	sample()
+	h.mu.Lock()
+	runtime.KeepAlive(h.v)
+	h.v = nil
+	h.mu.Unlock()
+	runtime.GC()
+	return peak.Load(), err
+}
+
+// A script beside other work's heap stays within an eighth past its
+// budget or fails for it, whether that heap was held before the parse,
+// allocated after the last collection before it, or let go during it
+// (#959 review r1016m M1-M3). The Meter read how much of the heap was
+// other work's from the live heap the last collection found, and
+// trusted it: allocated after it (after), a join's garbage passed at
+// 1.20 times a 16 MiB budget, 38 parses of 40; let go mid-parse
+// (dropmid), the heap stood under it, the watch never collected again,
+// and a function churning beside the arguments it keeps passed at 1.30
+// times 64 MiB. Beside a held heap the timer's collections take long
+// enough to mark that the script, churning while they run, made a 16th
+// of the budget or more beside each: those passed at 1.21 to 1.34
+// times 64 MiB beside 64 MiB held and 2.4 to 2.6 times it beside 256,
+// where base failed them loud. Each passes within an eighth or fails.
+func TestParseAllocBesideHostHeap(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	G := "var s = 0; for (var k = 0; k < 400; k++) { var x = []; for (var i = 0; i < 5000; i++) x.push('x' + i); s += x.length; } "
+	// 0.06 of a 64 MiB budget in 16-byte items, as the review's rows.
+	A := fmt.Sprintf("var a = new Array(%d).fill(1.5); ", 251658)
+	lit := "[" + strings.Repeat("0, ", 9999) + "0]"
+	three := fmt.Sprintf("var seq = [3]; function mk(r) { return {toString: function () { for (var k = 0; k < r; k++) { var t = %s; } return ''; }}; } var a = []; for (var i = 0; i < 200; i++) a.push(mk(seq[i %% seq.length])); data.n = a.join('').length;", lit)
+	type row struct {
+		name, body string
+		budget     int64
+		modes      []string
+	}
+	all := []string{"held", "after", "dropmid"}
+	rows := []row{
+		{"three lits", three, 16 << 20, []string{"held", "after"}},
+		{"args apply", A + "function g() { " + G + "return s + arguments.length; } data.r = g.apply(null, a);", 64 << 20, all},
+		{"nested outer", A + "function g() { " + G + "return s; } function h() { return g() + arguments.length; } data.r = h.apply(null, a);", 64 << 20, all},
+		{"recursion", A + "function r(n) { if (!n) return 0; var x = []; for (var i = 0; i < 5000; i++) x.push('x' + i); return x.length + r(n - 1); } function g() { var s = 0; for (var k = 0; k < 40; k++) s += r(10); return s + arguments.length; } data.r = g.apply(null, a);", 64 << 20, all},
+		{"kept then churn", A + "function k() { return arguments; } var K = k.apply(null, a); " + G + "data.r = s + K.length;", 64 << 20, all},
+	}
+	for _, mib := range []int{64, 256} {
+		hb := hostBytes(mib)
+		for _, r := range rows {
+			if r.budget < 64<<20 && mib > 64 {
+				continue
+			}
+			for _, mode := range r.modes {
+				t.Run(fmt.Sprintf("%d MiB/%s/%s", mib, r.name, mode), func(t *testing.T) {
+					opts := iterOpts(r.budget)
+					for range iterReps() {
+						peak, err := parseBesideHost(t, jsMacro(r.body), opts, mode, mib, hb)
+						t.Logf("peak %.3f of the budget, failed %v", float64(peak)/float64(r.budget), err != nil)
+						if err != nil && !strings.Contains(err.Error(), "ParseAlloc") {
+							t.Errorf("err %v, want ParseAlloc", err)
+						} else if err == nil && peak > r.budget+r.budget/8 {
+							t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/float64(r.budget))
+						}
+					}
+				})
+			}
+		}
+	}
+}
