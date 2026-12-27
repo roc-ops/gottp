@@ -38,6 +38,10 @@ func hostBytes(mib int) int64 {
 //	  found less live than the heap holds as it begins.
 //	dropmid: held and collected; dropped 20 ms into the parse, and
 //	  collected by the other work.
+//	dropped: hb bytes in one slice held, collected, and dropped as the
+//	  parse begins, left to the runtime's next collection: the last
+//	  collection found more live than the heap holds. One slice, not
+//	  nodes, so the heap shows it freed at once when it is swept.
 //
 // It returns the heap's peak growth past what other work held at the
 // time (hb, what holding it adds, taken off once a collection after
@@ -53,15 +57,35 @@ func parseBesideHost(t *testing.T, tmpl string, opts *gottp.CompileOptions, mode
 	case "after":
 		runtime.GC()
 		h.v = holdHeap("nodes", mib)
+	case "dropped":
+		b := make([]byte, hb)
+		for i := range b {
+			b[i] = 1
+		}
+		h.v = b
+		runtime.GC()
 	default:
 		t.Fatalf("mode %q", mode)
 	}
 	var dropped atomic.Bool
+	if mode == "dropped" {
+		h.v = nil
+	}
 	base := int64(heapObjects())
 	var peak atomic.Int64
 	peak.Store(-1 << 62)
+	var last atomic.Int64
 	sample := func() {
-		v := int64(heapObjects()) - base
+		ho := int64(heapObjects())
+		v := ho - base
+		if mode == "dropped" && !dropped.Load() {
+			// Until it is swept the slice is in the heap and in base.
+			if ho > last.Load()-hb/2 {
+				last.Store(ho)
+			} else {
+				dropped.Store(true)
+			}
+		}
 		if dropped.Load() {
 			v += hb
 		}
@@ -125,7 +149,8 @@ func parseBesideHost(t *testing.T, tmpl string, opts *gottp.CompileOptions, mode
 // enough to mark that the script, churning while they run, made a 16th
 // of the budget or more beside each: those passed at 1.21 to 1.34
 // times 64 MiB beside 64 MiB held and 2.4 to 2.6 times it beside 256,
-// where base failed them loud. Each passes within an eighth or fails.
+// where base failed them loud; let go just before the parse (dropped),
+// at 1.10 to 1.29 times. Each passes within an eighth or fails.
 func TestParseAllocBesideHostHeap(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -140,7 +165,7 @@ func TestParseAllocBesideHostHeap(t *testing.T) {
 		budget     int64
 		modes      []string
 	}
-	all := []string{"held", "after", "dropmid"}
+	all := []string{"held", "after", "dropmid", "dropped"}
 	rows := []row{
 		{"three lits", three, 16 << 20, []string{"held", "after"}},
 		{"args apply", A + "function g() { " + G + "return s + arguments.length; } data.r = g.apply(null, a);", 64 << 20, all},
