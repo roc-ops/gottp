@@ -446,8 +446,9 @@ type MacroLimits struct {
 	// often it runs, reads no heap the parse began beside, and counts
 	// what the heap allocated while a collection it asked marked as the
 	// parse's garbage, shared among the parses measured together; beside
-	// a host holding the heap or not, a parse fails once what it keeps and
-	// that garbage would pass its budget by an eighth, and may fail beside
+	// a host holding the heap or not, a parse fails once what it keeps
+	// and that garbage would pass its budget by an eighth, unless other
+	// parses with a budget run, and may fail beside
 	// other work making garbage fast), which
 	// collects near the budget (at it while a step a check let through
 	// holds a reservation); the count is never raised to the live

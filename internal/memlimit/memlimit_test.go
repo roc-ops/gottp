@@ -1181,12 +1181,13 @@ func TestMeterGarbageLowersCountToMargin(t *testing.T) {
 }
 
 // Outside a hold, a collection from beside a script still running
-// fails the parse once the heap came to an eighth past the budget while
-// it marked: what the parse keeps (its count, or the live heap from
-// before the collection when less) and the garbage and what was made
-// beside it, shared among the parses with a budget running; while
-// others run, three times running (#959 round 16: rest parameters
-// down a chain of calls passed at 1.18 to 1.30 times 256 MiB).
+// fails the parse once what it held at once passes the budget by an
+// eighth: the heap the collection found as it marked, less what it
+// found live past what the parse keeps (its count, or that live heap
+// when less), and no more than what the meter measured before it (t)
+// and what was made while it marked; beside other parses with a budget running, none
+// fails for it (#959 round 16: rest parameters down a chain of calls
+// passed at 1.18 to 1.30 times 256 MiB).
 func TestMeterGarbageBesideOutsideHold(t *testing.T) {
 	const budget = 64 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
@@ -1194,35 +1195,34 @@ func TestMeterGarbageBesideOutsideHold(t *testing.T) {
 	m := Start(budget, 0, nil)
 	defer m.Stop()
 	for _, c := range []struct {
-		name              string
-		others            int64
-		used, lower, peak int64
-		fails             []bool // after each collection in a row
+		name                       string
+		others                     bool
+		used, t, lower, peak, made int64 // MiB
+		fails                      bool
 	}{
-		{"room", 0, 30 << 20, 30 << 20, 70 << 20, []bool{false, false}},
-		{"past", 0, 30 << 20, 32 << 20, 104 << 20, []bool{true}},
+		{"room", false, 30, 50, 30, 60, 10, false},
+		{"past", false, 30, 70, 30, 80, 10, true},
+		// Garbage past what the meter measured is other work's:
+		// parses that ended left it.
+		{"heap past what was measured", false, 30, 40, 30, 100, 10, false},
+		// What the meter measured past the heap was freed.
+		{"measured past the heap", false, 30, 100, 30, 60, 10, false},
 		// What it keeps is its count, not other work's live heap.
-		{"count below the live heap", 0, 20 << 20, 40 << 20, 90 << 20, []bool{false}},
+		{"count below the live heap", false, 20, 70, 40, 90, 10, false},
 		// Nor more than the live heap when the count is past it.
-		{"live heap below the count", 0, 50 << 20, 20 << 20, 70 << 20, []bool{false}},
-		{"no lower", 0, 30 << 20, 0, 200 << 20, []bool{false}},
-		{"others: shared", 1, 30 << 20, 30 << 20, 104 << 20, []bool{false, false}},
-		{"others: three times running", 1, 30 << 20, 30 << 20, 150 << 20, []bool{false, false, true}},
+		{"live heap below the count", false, 50, 80, 20, 60, 10, false},
+		{"no lower", false, 30, 70, 0, 200, 10, false},
+		{"others", true, 30, 70, 30, 80, 10, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			defer besides.Store(besides.Load())
-			besides.Store(1 + c.others)
-			m.used.Store(c.used)
-			m.besidePast.Store(0)
-			m.junkFrom(c.used, true, 0)
+			m.used.Store(c.used << 20)
+			m.junkFrom(c.used<<20, true, 0)
 			if m.junkNo.Load() {
 				t.Fatal("held")
 			}
-			for i, want := range c.fails {
-				m.besideFrom(0, collection{lower: uint64(c.lower), peak: uint64(c.peak)})
-				if got := m.besideHold.Load() > 0; got != want {
-					t.Errorf("collection %d: fails %v (hold %d MiB), want %v", i+1, got, m.besideHold.Load()>>20, want)
-				}
+			m.besideFrom(c.made<<20, c.t<<20, collection{lower: uint64(c.lower) << 20, peak: uint64(c.peak) << 20}, c.others)
+			if got := m.besideHold.Load() > 0; got != c.fails {
+				t.Errorf("fails %v (hold %d MiB), want %v", got, m.besideHold.Load()>>20, c.fails)
 			}
 		})
 	}
@@ -1233,9 +1233,9 @@ func TestMeterGarbageBesideOutsideHold(t *testing.T) {
 // the parse's junk, not other work's heap (#959 review r1016m M1), and
 // a parse that would hold what it keeps and twice that past an eighth
 // over the budget twice running, or what it keeps and that once,
-// fails (r1016m M2); while other parses with a budget run, three
-// times running (TestParseAllocIterOtherParses). Outside a hold none
-// fails for what it was made (TestMeterGarbageBesideOutsideHold).
+// fails (r1016m M2); while other parses with a budget run, none fails
+// for it (TestParseAllocIterOtherParses). Outside a hold, the heap the
+// collection found counts (TestMeterGarbageBesideOutsideHold).
 func TestMeterGarbageBeside(t *testing.T) {
 	const budget = 64 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
@@ -1265,8 +1265,8 @@ func TestMeterGarbageBeside(t *testing.T) {
 		{"room", 0, 40 << 20, 8 << 20, []bool{false, false, false}},
 		{"past twice running", 0, 56 << 20, 9 << 20, []bool{false, true}},
 		{"past at once", 0, 60 << 20, 14 << 20, []bool{true}},
-		{"others: past three times running", 3, 56 << 20, 9 << 20, []bool{false, false, true}},
-		{"others: far past", 3, 60 << 20, 14 << 20, []bool{false, false, true}},
+		{"others: past", 3, 56 << 20, 9 << 20, []bool{false, false, false, false}},
+		{"others: far past", 3, 60 << 20, 14 << 20, []bool{false, false, false, false}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			defer besides.Store(besides.Load())
@@ -1275,14 +1275,14 @@ func TestMeterGarbageBeside(t *testing.T) {
 			m.besidePast.Store(0)
 			for i, want := range c.fails {
 				m.junkFrom(c.kept+96<<20, true, c.made)
-				m.besideFrom(c.made, collection{})
+				m.besideFrom(c.made, 0, collection{}, c.others > 0)
 				if got := m.besideHold.Load() > 0; got != want {
 					t.Errorf("collection %d: fails %v (hold %d MiB), want %v", i+1, got, m.besideHold.Load()>>20, want)
 				}
 			}
-			// Out of the hold, none fails however much was made.
+			// Out of the hold, none fails for what was made alone.
 			m.junkFrom(c.kept, true, 0)
-			m.besideFrom(c.made, collection{})
+			m.besideFrom(c.made, 0, collection{}, c.others > 0)
 			if m.besideHold.Load() != 0 || m.besidePast.Load() != 0 {
 				t.Errorf("outside a hold: hold %d, in a row %d, want none", m.besideHold.Load(), m.besidePast.Load())
 			}

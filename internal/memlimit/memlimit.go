@@ -736,7 +736,11 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 		return false
 	}
 	start := time.Now()
+	// The parses with a budget running when the collection began and
+	// when it ended: one that ended while it marked made some of it.
+	shared := besides.Load()
 	c := collect()
+	shared = max(shared, besides.Load(), 1)
 	if held {
 		took := time.Since(start)
 		m.junkAt.Store(start.Add(5 * took).UnixNano())
@@ -794,11 +798,11 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 	m.junkAllocs.Store(heapAllocs())
 	var made int64
 	if beside && c.lower > 0 && c.live > c.lower {
-		made = int64(min(c.live-c.lower, 1<<62)) / max(besides.Load(), 1)
+		made = int64(min(c.live-c.lower, 1<<62)) / shared
 	}
 	m.junkFrom(live, true, made)
 	if beside {
-		m.besideFrom(made, c)
+		m.besideFrom(made, t, c, shared > 1)
 	} else {
 		// A collection from a check: the next beside isn't in a row.
 		m.besidePast.Store(0)
@@ -813,53 +817,48 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 // again while the next collection marks, so a parse whose kept count
 // and twice that pass an eighth over the budget twice running, or
 // whose kept count and that pass it once, would hold more at once than
-// it may (besideHold); else none. While other parses with a budget
-// run, it takes three times running: what they made while it marked,
-// shared, still came to 35 MiB at times, and twice running or once
-// failed one of four parses keeping 26 MiB at 64 MiB in about 40 and
-// 10 runs (TestParseAllocIterOtherParses).
+// it may (besideHold). Outside a hold, the parse held at once the heap
+// the collection found as it marked (c's peak), less what it found live
+// past what the parse keeps (its count, or that live heap when less),
+// and no more than what the meter measured before it (t: the count,
+// the junk and what was reserved) and what was made while it marked.
+// A parse that so held more than an eighth over the budget fails: rest
+// parameters passed down a chain of calls, keeping about 100 MiB of a
+// 256 MiB budget, made 36 to 110 MiB while each collection marked and
+// passed at 1.18 to 1.30 times it (#959 round 16). The meter's
+// measures alone failed a valid chain whose heap came to 0.79 of the
+// budget, and the heap alone counted the garbage parses that had just
+// ended left (TestParseAllocIterOtherParses).
 //
-// Outside a hold the heap is the parse's, and c's peak is what it came
-// to while c marked: what the parse keeps (its count, or the live heap
-// c found from before it began when that is less), the garbage from
-// before c, and what was made while c marked (both shared among the
-// parses with a budget running). A parse whose heap so passed an eighth
-// over the budget fails at once, three times running while others run.
-// Rest parameters passed down a chain of calls, keeping about 100 MiB
-// of a 256 MiB budget, made 36 to 110 MiB while each collection marked
-// and passed at 1.18 to 1.30 times it (#959 round 16).
-func (m *Meter) besideFrom(made int64, c collection) {
+// While other parses with a budget run (others), when the collection
+// began or ended, what was made while it marked is the runtime's
+// pacing of them all, and none fails for it: in a hold, their share of
+// it failed one of four parses keeping 26 MiB at 64 MiB even three
+// times running, and the last of them still running found 150 MiB the
+// others made as they ended (TestParseAllocIterOtherParses).
+func (m *Meter) besideFrom(made, t int64, c collection, others bool) {
 	m.besideHold.Store(0)
 	top := m.alloc + m.alloc/8
-	if !m.junkNo.Load() {
+	switch {
+	case others:
+		m.besidePast.Store(0)
+	case !m.junkNo.Load():
+		m.besidePast.Store(0)
 		if c.lower == 0 || c.peak <= c.lower {
-			m.besidePast.Store(0)
 			return
 		}
-		share := int64(min(c.peak-c.lower, 1<<62)) / max(besides.Load(), 1)
-		peak := min(int64(min(c.lower, 1<<62)), m.used.Load()+m.reserved.Load()) + share
-		run := int32(1)
-		if besides.Load() > 1 {
-			run = 3
+		kept := min(int64(min(c.lower, 1<<62)), m.used.Load()+m.reserved.Load())
+		if held := min(kept+int64(min(c.peak-c.lower, 1<<62)), t+made); held > top {
+			m.besideHold.Store(held)
 		}
-		switch {
-		case peak <= top:
+	default:
+		kept := m.used.Load() + m.reserved.Load()
+		switch hold := kept + 2*made; {
+		case hold <= top:
 			m.besidePast.Store(0)
-		case m.besidePast.Add(1) >= run:
-			m.besideHold.Store(peak)
+		case m.besidePast.Add(1) >= 2 || kept+made > top:
+			m.besideHold.Store(hold)
 		}
-		return
-	}
-	kept := m.used.Load() + m.reserved.Load()
-	run, once := int32(2), kept+made > top
-	if besides.Load() > 1 {
-		run, once = 3, false
-	}
-	switch hold := kept + 2*made; {
-	case hold <= top:
-		m.besidePast.Store(0)
-	case m.besidePast.Add(1) >= run || once:
-		m.besideHold.Store(hold)
 	}
 }
 

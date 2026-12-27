@@ -571,8 +571,9 @@ besides (a function's own loop makes no checks; the timer acts by what the
 heap allocated, not how often it runs, reads no heap the parse began beside,
 and counts what the heap allocated while a collection it asked marked as the
 parse's garbage, shared among the parses measured together; beside a host
-holding the heap or not, a parse fails once what it keeps and that garbage would
-pass its budget by an eighth, and may fail beside other work making garbage fast;
+holding the heap or not, a parse fails once what it keeps and that garbage
+would pass its budget by an eighth, unless other parses with a budget run,
+and may fail beside other work making garbage fast;
 with one CPU, ``GOMAXPROCS=1``, a script making garbage while keeping its
 arguments may pass its budget by up to about twice, so run with two or more,
 and on a loaded machine that gives the timer's thread no CPU while the
