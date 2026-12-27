@@ -1509,6 +1509,7 @@ const jsMemPrelude = `(function (count, fits, record, width, marks, encoded, nor
 					var g = (len(self) + l) * regrown + l * 5 * elem;
 					n = mmax(n, est(l * 2 * grown), est(g + mmin(mmax(l - len(self) / 4, 0) * 4 * elem, mmax(nat.headroom() - g, 0))));
 					k += elem / 4; // the room its growth leaves
+					during = n;
 				}
 				fits(n, what);
 				if (est(l * k) >= small) check(est(l * k), what);
@@ -2070,10 +2071,18 @@ func jsMemChecks(vm *goja.Runtime, m *memlimit.Meter, macroName string, sandbox 
 		a := gRead()
 		u := a - gAt - gCounted
 		switch {
-		case gAt == 0 || u < 0:
+		case gAt == 0 || u < 0 && next < float64(budget/16):
 			// The first read, or the checks counted more than was made.
 			gAt, gCounted, gRatio = a, 0, 0
 			return
+		case u < 0:
+			// The checks counted more than was made, and a call's hold
+			// (next) comes: it is still asked ahead. Returning here, a
+			// push through Reflect.apply, its growth's check just
+			// counted, held 27 MiB with count and junk at 48 of a 64
+			// MiB budget, uncollected, and passed at 1.25 times it in 1
+			// run of 40 (#959 round 16).
+			gAt, gCounted, gRatio, u = a, 0, 0, 0
 		case u < jsGarbageMin && next < float64(budget/16):
 			// Too little to tell yet: it adds up until the next.
 			return

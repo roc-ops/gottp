@@ -1088,6 +1088,40 @@ func TestMeterHold(t *testing.T) {
 	}
 }
 
+// A collection that ends while a call holds what it makes (Hold) marks
+// only what the call has made of it: the junk is the heap past the
+// count without the hold, so that once the call lets it go, count and
+// junk still come to the heap. From the count with it, a push through
+// Reflect.apply started 10 MiB past both and passed at 1.22 to 1.30
+// times a 64 MiB budget (#959 round 16). A rebase takes the hold in.
+func TestMeterJunkBesideHold(t *testing.T) {
+	const budget = 64 << 20
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	m.used.Store(20 << 20)
+	gen := m.Hold(24 << 20)
+	// The call has made 10 MiB of its 24 as the collection marks 30.
+	m.junkFrom(30<<20, false, 0)
+	if got := m.junk.Load(); got != 10<<20 {
+		t.Errorf("junk with 24 MiB held = %d MiB, want 10", got>>20)
+	}
+	m.Unhold(24<<20, gen)
+	if got := m.used.Load() + m.junk.Load(); got != 30<<20 {
+		t.Errorf("count and junk once the hold is let go = %d MiB, want the 30 marked", got>>20)
+	}
+	if got := m.holds.Load(); got != 0 {
+		t.Errorf("holds once let go = %d, want 0", got)
+	}
+	// A rebase sets the count from the live heap, the hold in it.
+	m.Hold(24 << 20)
+	if !m.rebase(budget, 0, true) {
+		t.Fatal("rebase failed")
+	}
+	if got := m.holds.Load(); got != 0 {
+		t.Errorf("holds after a rebase = %d, want 0", got)
+	}
+}
+
 // A collection the runtime ran, not the Meter, marks what the heap held
 // then; what the parse made after it, counted as kept or not, is on the
 // heap past what it marked. Garbage's next call starts its junk from

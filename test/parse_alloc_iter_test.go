@@ -420,8 +420,11 @@ func iterMiB(def int64) int64 {
 // (#959 round 11). A bound function's later call makes its arguments
 // object past any check, and a call into push that grows its array
 // holds the old copy beside the new: those passed past the eighth in 1
-// or 2 runs of 40 to 60, as the runtime collected. Each passes within an
-// eighth or fails.
+// or 2 runs of 40 to 60, as the runtime collected. Reached through
+// Reflect.apply, a push that grows its array held its ask only until the
+// call began and passed at 1.15 to 1.20 times the budget in 1 or 2 runs
+// of 20 at 256 MiB (#959 review r1016m rerun; base failed it). Each
+// passes within an eighth or fails.
 func TestParseAllocIterKeptArgsWithinEighth(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -440,6 +443,7 @@ func TestParseAllocIterKeptArgsWithinEighth(t *testing.T) {
 		{"gen fwd2", F + "function* g() { yield 0; yield f(...arguments); } function* g1() { yield 0; yield* g(...arguments); } var it = g1(...a); it.next(); it.next(); data.n = it.next().value;", 0.03},
 		{"bind of bound spread", F + "var g = f.bind(null, 1).bind(null, ...a); data.n = g();", 0.06},
 		{"this in the spread", "var b = new Array(N >> 4).fill(1.5); var a = []; var p = a.push; var ab = [a].concat(b); for (var k = 0; k < 16; k++) p.call(...ab); data.n = a.length;", 0.3},
+		{"push through Reflect.apply", "var b = new Array(N >> 4).fill(1.5); var a = []; for (var k = 0; k < 16; k++) Reflect.apply(Function.prototype.call, a.push, [a, ...b]); data.n = a.length;", 0.3},
 	} {
 		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
 			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), reps, false)

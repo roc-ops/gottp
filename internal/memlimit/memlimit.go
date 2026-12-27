@@ -187,6 +187,7 @@ type Meter struct {
 	// gen counts the times the count was set from the live heap (a
 	// rebase, Junk), which takes in what Hold added (Unhold).
 	gen        atomic.Int64
+	holds      atomic.Int64 // what Hold added that is still in the count (0 after a rebase)
 	junkLive   atomic.Int64 // the live heap Garbage's last collection found
 	besidePast atomic.Int32 // GarbageBeside's collections in a row in a hold that left no room
 	besideHold atomic.Int64 // what the last of them found the parse would hold at once; 0 for none
@@ -509,6 +510,7 @@ func (m *Meter) rebase(n, extra int64, count bool) bool {
 		}
 		m.gen.Add(1) // before the swap: an Unhold that sees the old gen subtracts from the old count
 		if m.used.CompareAndSwap(old, live+extra) {
+			m.holds.Store(0)
 			m.floor.Store(live + extra)
 			return true
 		}
@@ -774,6 +776,7 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 			}
 			m.gen.Add(1)
 			if m.used.CompareAndSwap(old, to) {
+				m.holds.Store(0)
 				if churn {
 					m.floor.Store(live)
 				}
@@ -912,7 +915,14 @@ func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 	if forced {
 		since = 0 // in what it found live
 	}
-	m.junk.Store(d + since)
+	// What calls hold (Hold) is in the count but not yet all made: the
+	// junk is the heap past the count without it, or once they let go
+	// of it, the count and the junk fell short of the heap by what they
+	// had made of it. A runtime collection ending while a push through
+	// Reflect.apply held its growth left the next push's start 10 MiB
+	// past count and junk, uncollected, and it passed at 1.22 to 1.30
+	// times a 64 MiB budget in 1 to 4 runs of 40 (#959 round 16).
+	m.junk.Store(d + max(m.holds.Load(), 0) + since)
 }
 
 // ceiling is how far the count may go before a rebase: the budget, or
@@ -1024,6 +1034,7 @@ func (m *Meter) Hold(n int64) int64 {
 	}
 	gen := m.gen.Load()
 	m.used.Add(n)
+	m.holds.Add(n)
 	return gen
 }
 
@@ -1038,7 +1049,11 @@ func (m *Meter) Unhold(n, gen int64) {
 	}
 	for {
 		old := m.used.Load()
-		if m.gen.Load() != gen || m.used.CompareAndSwap(old, max(old-n, 0)) {
+		if m.gen.Load() != gen {
+			return
+		}
+		if m.used.CompareAndSwap(old, max(old-n, 0)) {
+			m.holds.Add(-n)
 			return
 		}
 	}
