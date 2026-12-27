@@ -423,7 +423,18 @@
     //    empty, alone in its table, stays in doubt; a line of values
     //    joined under their runs that also matches a line its group was
     //    not made from (another sample's row) leaves its rows in doubt.
-    const GENERATOR_VERSION = 'generate-core/66';
+    // 67: a rule line of "=" runs under a header marks its columns as one
+    //    of "-" or "~" runs does (headerSpans), when every run of the rule
+    //    is of "=" (#692): "Time Stamp" over "==========" is one column.
+    //    A rule mixing "=" and "-" runs is still no column rule, nor is
+    //    one over rows that end before their block does (a row pushed out
+    //    of the table, eqClosed), nor one whose runs don't pair with the
+    //    header's words (eqPaired, review r1008a), nor one with a row
+    //    value under no run, nor one built across padding or of more
+    //    than one word that starts outside every run (reviews r1008c,
+    //    r1008d and r1008e). Tables under one header over
+    //    "=" rules take the reading together (poolEqRules).
+    const GENERATOR_VERSION = 'generate-core/67';
 
     // ------------------------------------------------------------ samples
 
@@ -1706,6 +1717,20 @@
                         items.push({ kind: 'table', header: L, rows: own(more), rule, more: true });
                         i += 1 + more.length;
                     }
+                    // (A rule of "=" runs marks columns only where the
+                    // table's rows run to the end of their block, eqClosed:
+                    // a row pushed out of the table, read as a line or
+                    // section of its own, keeps the reading of a rule that
+                    // marks none, #692. A separator closes the table, but
+                    // a line of two runs or more is the next table's rule,
+                    // its header read as a row here: that is no close,
+                    // #692 review r1008b.)
+                    if (rule) rule.eqClosed = i >= lines.length || lines[i].kind === 'blank' || (lines[i].kind === 'sep' && lines[i].tokens.length < 2);
+                    // (And its rows are all the table's, those after a
+                    // sentence among them too: an "=" rule pairs with its
+                    // header over all of them or none, so no part of a
+                    // table takes the "=" reading the rest refuses, #692.)
+                    if (rule) rule.eqRows = items.filter(it => it.kind === 'table' && it.rule === rule).flatMap(it => it.rows);
                     // (Rows ended by the header again over its rule again,
                     // line for line, indented more than the last row, a
                     // rule of "-" or "~" runs (tableRowsBy's repeated
@@ -3087,12 +3112,206 @@
         return inRun.length >= 2 && ws.some((w, k) => k > 0 && w.start - ws[k - 1].end === 1 && inRun.every(r => r.tokens.some(t => t.end === ws[k - 1].end && t.start >= run.start) && r.tokens.some(t => t.start === w.start)) &&
             new Set(inRun.map(r => r.tokens.find(t => t.end === ws[k - 1].end).start)).size >= 2);
     }
+    /**
+     * eqPaired tells whether the runs of an "=" rule pair with the header's
+     * words and the rows agree (#692 review r1008a). By positions alone:
+     * - each header word lies inside exactly one run, and each run is
+     *   over at least one word;
+     * - the words under one run are one space apart ("Time Stamp"), and
+     *   no row has a gap of two spaces or more, between two values
+     *   under that run, over the space between two of them ("eth96
+     *   eth52" under "Last Change Tx Bytes" is two columns; a count
+     *   right-aligned under "Rx Pkts" is one value);
+     * - two words one space apart under two runs ("Index Unit" over
+     *   "===== ====") are two columns only where every row has a value
+     *   under each run, none over the gap between the runs and none one
+     *   space after a value under the first ("full duplex" under "Port
+     *   List" over "==== ======" is one value);
+     * - every row value lies under a run, and one built across padding
+     *   or of more than one word starts inside one (r1008c, r1008d and
+     *   r1008e, header and rule right of the rows); a one-word value
+     *   not so built need only overlap its run (r1008f, a count
+     *   right-aligned under "Count");
+     * - no row value lies under two runs, and none, two spaces or more
+     *   after the value before it, starts past the last run and the
+     *   last word, runs past the last run's end after a value under it,
+     *   or lies under the same run as the value before it, where no row
+     *   runs one value of words across that gap, a space between two of
+     *   its words inside it.
+     */
+    function eqPaired(words, runs, rows) {
+        const inside = (w, t) => w.start >= t.start && w.end <= t.end;
+        const of = words.map(w => runs.findIndex(t => inside(w, t)));
+        if (of.some(k => k < 0)) return false;
+        if (runs.some((t, k) => !of.includes(k))) return false;
+        const toks = rows.map(r => tokensOf(r.raw));
+        if (toks.some(ts => ts.some(x => runs.filter(t => overlap(x, t) > 0).length > 1))) return false;
+        // (Nor where a row has a value two spaces or more after the value
+        // before it that starts past the last run and the last word, runs
+        // past the last run's end after a value under it, or lies under
+        // the same run as the value before it: read as a "-" rule's
+        // columns, that run's column would take both, as in "498849048
+        // 755", "full duplex   508", "82  admin down" and "no link  21",
+        // where the header's cells read a column of their own. #692 round
+        // 5, fuzz cases s1001-465, s1002-52, s1006-683 and s1018-972.)
+        const last = runs[runs.length - 1], past = Math.max(last.end, words[words.length - 1].end);
+        const valueEnd = (ts, m) => {
+            while (m + 1 < ts.length && ts[m + 1].start - ts[m].end === 1) m++;
+            return ts[m].end;
+        };
+        const values = toks.map(ts => ts.reduce((vs, x, m) => {
+            if (m > 0 && x.start - ts[m - 1].end === 1) {
+                const v = vs[vs.length - 1];
+                v.end = x.end;
+                v.spaces.push(x.start - 1);
+            } else vs.push({ start: x.start, end: x.end, spaces: [] });
+            return vs;
+        }, []));
+        // (A gap another row runs one value of words across, one space
+        // between its words inside the gap, is padding inside one value:
+        // "Tue Jun  7 14:42:19 2016" under "Time Stamp" beside "Wed May
+        // 25 13:43:18 2016". One word across it is not: "198.51.100.154/25"
+        // over the gap of "192.0.2.90/28  full duplex".)
+        const crossed = (a, b) => values.some(vs => vs.some(v => v.start < a && v.end > b && v.spaces.some(c => c >= a && c < b)));
+        // (Nor where a row value, padding inside it as above taken in,
+        // lies under no run: the rule's runs then don't mark the rows'
+        // columns, as where the header and rule sit right of the rows.
+        // #692 round 6, review r1008c, p/b.txt and fuzz case s1105-241.
+        // A value built across padding, or whose first piece has more
+        // than one word, must start inside a run as well: "Jun" under no
+        // run took in "1 04:35" beside "Sep 10 07:34" and so reached the
+        // run the header moved over, review r1008d, p/m3.txt and fuzz
+        // case s115-467; "18 days" starts two columns before the "Owner"
+        // run, overlapping it, and "a b c d e" one before "Hop", where the
+        // "=" reading cuts at the run's start, review r1008e, p/m1.txt and
+        // fuzz cases s5012-31 and s5028-206. "Sat Jun  7 14:42" under "Up
+        // Since" starts inside its run and runs past it.)
+        const under = v => runs.some(t => overlap(v, t) > 0);
+        const starts = v => runs.some(t => v.start >= t.start && v.start < t.end);
+        const whole = vs => vs.reduce((ws, v) => {
+            const p = ws[ws.length - 1];
+            if (p && crossed(p.end, v.start)) p.end = v.end;
+            else ws.push({ start: v.start, end: v.end, first: v });
+            return ws;
+        }, []);
+        if (values.some(vs => whole(vs).some(v => !under(v) || ((v.end > v.first.end || v.first.spaces.length > 0) ? !starts(v.first) : !under(v.first))))) return false;
+        if (toks.some(ts => ts.some((x, m) => m > 0 && x.start - ts[m - 1].end >= 2 && (x.start >= past || (valueEnd(ts, m) > last.end && overlap(ts[m - 1], last) > 0) || runs.some(t => overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0)) && !crossed(ts[m - 1].end, x.start)))) return false;
+        for (let k = 1; k < words.length; k++) {
+            const gap = words[k].start - words[k - 1].end;
+            if (of[k] === of[k - 1]) {
+                if (gap !== 1) return false;
+                const c = words[k - 1].end, t = runs[of[k]];
+                const wide = toks.some(ts => ts.some((x, m) => m > 0 && overlap(ts[m - 1], t) > 0 && overlap(x, t) > 0 && ts[m - 1].end <= c && x.start > c && x.start - ts[m - 1].end >= 2));
+                if (wide) return false;
+                // (Nor where fewer rows run a value across the space
+                // between the words than start one under the second: the
+                // header's own cut may be right, so the "=" rule keeps it,
+                // as generate-core/66 does ("Role Owner" over "813563102
+                // access", "Name Peer" over "596024227 Gi0/15", "Vlan" over
+                // "8701"). "Slot Port" over "Gi0/ up 3 days" and "IKE Peer"
+                // over "Sun Nov 24 18:48:35 2025" share their positions, so
+                // the dates under "IKE Peer" are cut too, silent as on /66: positions
+                // can't tell one column of several words from two columns,
+                // #973. #692 reviews r1015a and r1008b.)
+                const w = words[k], p = words[k - 1];
+                const crossed = toks.filter(ts => ts.some(x => x.start < w.start && x.end > p.end)).length;
+                const under = toks.filter(ts => ts.some(x => x.start >= w.start && x.start < w.end)).length;
+                if (crossed < under) return false;
+            } else if (gap === 1) {
+                const a = runs[of[k - 1]], b = runs[of[k]];
+                const hole = { start: a.end, end: b.start };
+                const two = toks.every(ts => {
+                    if (ts.some(x => overlap(x, hole) > 0)) return false;
+                    const xa = ts.filter(x => overlap(x, a) > 0), xb = ts.filter(x => overlap(x, b) > 0);
+                    return xa.length > 0 && xb.length > 0 && xb[0].start - xa[xa.length - 1].end >= 2;
+                });
+                if (!two) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * poolEqRules makes the tables under one header over "=" rules (the
+     * header's words at the same places in any sample, whatever its
+     * indent and whatever the rule) take the "=" reading together or not
+     * at all. Each table's rule is judged, by eqPaired, over all those
+     * tables' rows, shifted by the difference of indents; where every
+     * table's rule pairs, each rule's rows (eqRows) are all of them and it
+     * stays closed (eqClosed) only where every one is; where any refuses,
+     * none is closed and each table reads as generate-core/66 does.
+     * Judged one table at a time, a table of short rows that end before
+     * the header's last word could take the "=" reading where a table of
+     * full rows under the same header refused it; read in one group, the
+     * short rows' line then read a full row, its later values run into
+     * one field, gate 1 passing (#692 round 4, fuzz case s911-140); or a
+     * second table of one short row read the header's cells while the
+     * first took the "=" reading, a date cut in two (round 5, fuzz case
+     * s1013-806). One header over two rules of other run lengths
+     * (s1101-567) or at two indents (s1111-172) is one group too (round 6,
+     * review r1008c). A header indented with tabs groups only with the
+     * same line.
+     */
+    function poolEqRules(perSample) {
+        const byKey = new Map();
+        const walk = items => items.forEach(it => {
+            if (it.kind === 'section') walk(it.body);
+            if (it.kind !== 'table' || !it.rule || !/^[ \t]*=+(?:[ \t]+=+)+[ \t]*$/.test(it.rule.raw)) return;
+            const lead = /^[ \t]*/.exec(it.header.raw)[0];
+            const tabbed = lead.includes('\t');
+            const key = tabbed ? '\0' + it.header.raw : it.header.raw.slice(lead.length);
+            if (!byKey.has(key)) byKey.set(key, []);
+            byKey.get(key).push({ it, indent: tabbed ? 0 : lead.length });
+        });
+        perSample.forEach(walk);
+        byKey.forEach(tables => {
+            const rules = [...new Set(tables.map(t => t.it.rule))];
+            if (rules.length < 2) return;
+            const own = tables.map(t => [...new Set(t.it.rule.eqRows || t.it.rows)]);
+            // Every row of the group in table i's frame, or null where a
+            // row can't be moved there (too few leading spaces).
+            const frame = i => {
+                const out = new Set(own[i]);
+                for (let j = 0; j < tables.length; j++) {
+                    if (j === i) continue;
+                    const d = tables[i].indent - tables[j].indent;
+                    for (const r of own[j]) {
+                        if (out.has(r)) continue;
+                        if (d === 0) out.add(r);
+                        else if (d > 0) out.add({ raw: ' '.repeat(d) + r.raw });
+                        else if (/^ */.exec(r.raw)[0].length >= -d) out.add({ raw: r.raw.slice(-d) });
+                        else return null;
+                    }
+                }
+                return [...out];
+            };
+            const unions = tables.map((t, i) => frame(i));
+            const pairs = tables.every((t, i) => {
+                const ruleToks = tokensOf(t.it.rule.raw);
+                return unions[i] && t.it.rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(x => /^=+$/.test(x.text)) &&
+                    eqPaired(tokensOf(t.it.header.raw), ruleToks, unions[i]);
+            });
+            tables.forEach((t, i) => {
+                if (pairs) t.it.rule.eqRows = unions[i];
+                t.it.rule.eqClosed = pairs;
+            });
+        });
+    }
 
     function headerSpans(H, rows, rule, split) {
         const words = tokensOf(H.raw);
         // (A run of "~", xr's rule, marks a column as one of "-" does:
-        // "~~~~~~~~~~" under "Time Stamp" is one column, #692.)
-        const runs = rule ? tokensOf(rule.raw).filter(t => /^(?:-+|~+)$/.test(t.text)) : [];
+        // "~~~~~~~~~~" under "Time Stamp" is one column, #692. So does a
+        // run of "=", when every run of the rule is one: "==========" under
+        // "Time Stamp" too. A rule that mixes "=" runs with "-" runs is no
+        // column rule, as in ruleDoubts (#1002), #692. Nor is one over
+        // rows that end before their block does, eqClosed: a row pushed
+        // out of the table, #692. Nor is one whose runs don't pair with
+        // the header's words, or whose rows disagree with the pairing
+        // (eqPaired), #692 review r1008a.)
+        const ruleToks = rule ? tokensOf(rule.raw) : [];
+        const eqRule = rule && rule.eqClosed === true && ruleToks.length >= 2 && ruleToks.every(t => /^=+$/.test(t.text)) && eqPaired(words, ruleToks, rule.eqRows ? [...new Set(rows.concat(rule.eqRows))] : rows);
+        const runs = ruleToks.filter(t => /^(?:-+|~+)$/.test(t.text) || (eqRule && /^=+$/.test(t.text)));
         if (runs.length >= 2 && runs.length === rule.tokens.length) {
             // Each run is a column of its own, two runs one space apart
             // under two header words one space apart included: "Port Vlan"
@@ -5505,6 +5724,7 @@
         const toRead = rest.map(lines => (coded ? lines.filter(L => !coded.taken.has(L)) : lines));
         markGoesOn(toRead);
         const perSample = toRead.map(lines => structure(lines, 0));
+        poolEqRules(perSample);
         const top = buildLevel(ctx, perSample.map(items => [items]), 1);
         if (coded) [{ group: coded.group, first: coded.first }].concat(coded.extra).forEach(x => placeGroup(top, x.group, x.first, all));
         return { ctx, groups: top, all };
