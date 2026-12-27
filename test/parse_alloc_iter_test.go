@@ -452,6 +452,34 @@ func TestParseAllocIterKeptArgsWithinEighth(t *testing.T) {
 	}
 }
 
+// Rest parameters passed down a chain of calls keep a copy of the
+// items in each, and each call makes another while the watch's
+// collection marks them: beside a parse keeping about 100 MiB of a 256
+// MiB budget, a collection let it make 36 to 110 MiB more, and outside
+// a hold nothing failed it for that, so it passed at 1.18 to 1.30
+// times the budget in 3 or 4 runs of 4, where base failed it and
+// 632ab6e3 passed within (#959 round 16). Each passes within an eighth
+// or fails.
+func TestParseAllocIterRestChainWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(256)
+	F := "var a = new Array(N).fill(1.5); function f() { return arguments.length; } "
+	reps := iterReps()
+	for _, tc := range []struct {
+		name, body string
+		f          float64
+	}{
+		{"mutual rest", F + "function p(d, ...x) { return d ? q(d - 1, ...x) : x; } function q(d, ...x) { return p(d, ...x); } var X = p(2, ...a); data.n = f(...X);", 0.03},
+		{"recur rest", F + "function r(d, ...x) { return d ? r(d - 1, ...x) : x; } var X = r(3, ...a); data.n = f(...X);", 0.03},
+	} {
+		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), reps, false)
+		})
+	}
+}
+
 // A push(...b) whose growth copies the ask credited all as collected
 // passed at 1.21 times the budget in about 1 run of 30, into a
 // subclass's array, one under another prototype or a plain one: the

@@ -1180,6 +1180,54 @@ func TestMeterGarbageLowersCountToMargin(t *testing.T) {
 	}
 }
 
+// Outside a hold, a collection from beside a script still running
+// fails the parse once the heap came to an eighth past the budget while
+// it marked: what the parse keeps (its count, or the live heap from
+// before the collection when less) and the garbage and what was made
+// beside it, shared among the parses with a budget running; while
+// others run, three times running (#959 round 16: rest parameters
+// down a chain of calls passed at 1.18 to 1.30 times 256 MiB).
+func TestMeterGarbageBesideOutsideHold(t *testing.T) {
+	const budget = 64 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	for _, c := range []struct {
+		name              string
+		others            int64
+		used, lower, peak int64
+		fails             []bool // after each collection in a row
+	}{
+		{"room", 0, 30 << 20, 30 << 20, 70 << 20, []bool{false, false}},
+		{"past", 0, 30 << 20, 32 << 20, 104 << 20, []bool{true}},
+		// What it keeps is its count, not other work's live heap.
+		{"count below the live heap", 0, 20 << 20, 40 << 20, 90 << 20, []bool{false}},
+		// Nor more than the live heap when the count is past it.
+		{"live heap below the count", 0, 50 << 20, 20 << 20, 70 << 20, []bool{false}},
+		{"no lower", 0, 30 << 20, 0, 200 << 20, []bool{false}},
+		{"others: shared", 1, 30 << 20, 30 << 20, 104 << 20, []bool{false, false}},
+		{"others: three times running", 1, 30 << 20, 30 << 20, 150 << 20, []bool{false, false, true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			defer besides.Store(besides.Load())
+			besides.Store(1 + c.others)
+			m.used.Store(c.used)
+			m.besidePast.Store(0)
+			m.junkFrom(c.used, true, 0)
+			if m.junkNo.Load() {
+				t.Fatal("held")
+			}
+			for i, want := range c.fails {
+				m.besideFrom(0, collection{lower: uint64(c.lower), peak: uint64(c.peak)})
+				if got := m.besideHold.Load() > 0; got != want {
+					t.Errorf("collection %d: fails %v (hold %d MiB), want %v", i+1, got, m.besideHold.Load()>>20, want)
+				}
+			}
+		})
+	}
+}
+
 // A collection from beside a script still running (GarbageBeside)
 // finds live what the script made while it marked: in a hold, that is
 // the parse's junk, not other work's heap (#959 review r1016m M1), and
@@ -1187,7 +1235,7 @@ func TestMeterGarbageLowersCountToMargin(t *testing.T) {
 // over the budget twice running, or what it keeps and that once,
 // fails (r1016m M2); while other parses with a budget run, three
 // times running (TestParseAllocIterOtherParses). Outside a hold none
-// fails.
+// fails for what it was made (TestMeterGarbageBesideOutsideHold).
 func TestMeterGarbageBeside(t *testing.T) {
 	const budget = 64 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
@@ -1227,14 +1275,14 @@ func TestMeterGarbageBeside(t *testing.T) {
 			m.besidePast.Store(0)
 			for i, want := range c.fails {
 				m.junkFrom(c.kept+96<<20, true, c.made)
-				m.besideFrom(c.made)
+				m.besideFrom(c.made, collection{})
 				if got := m.besideHold.Load() > 0; got != want {
 					t.Errorf("collection %d: fails %v (hold %d MiB), want %v", i+1, got, m.besideHold.Load()>>20, want)
 				}
 			}
 			// Out of the hold, none fails however much was made.
 			m.junkFrom(c.kept, true, 0)
-			m.besideFrom(c.made)
+			m.besideFrom(c.made, collection{})
 			if m.besideHold.Load() != 0 || m.besidePast.Load() != 0 {
 				t.Errorf("outside a hold: hold %d, in a row %d, want none", m.besideHold.Load(), m.besidePast.Load())
 			}

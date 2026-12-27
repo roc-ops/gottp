@@ -798,7 +798,7 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 	}
 	m.junkFrom(live, true, made)
 	if beside {
-		m.besideFrom(made)
+		m.besideFrom(made, c)
 	} else {
 		// A collection from a check: the next beside isn't in a row.
 		m.besidePast.Store(0)
@@ -818,13 +818,39 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 // shared, still came to 35 MiB at times, and twice running or once
 // failed one of four parses keeping 26 MiB at 64 MiB in about 40 and
 // 10 runs (TestParseAllocIterOtherParses).
-func (m *Meter) besideFrom(made int64) {
+//
+// Outside a hold the heap is the parse's, and c's peak is what it came
+// to while c marked: what the parse keeps (its count, or the live heap
+// c found from before it began when that is less), the garbage from
+// before c, and what was made while c marked (both shared among the
+// parses with a budget running). A parse whose heap so passed an eighth
+// over the budget fails at once, three times running while others run.
+// Rest parameters passed down a chain of calls, keeping about 100 MiB
+// of a 256 MiB budget, made 36 to 110 MiB while each collection marked
+// and passed at 1.18 to 1.30 times it (#959 round 16).
+func (m *Meter) besideFrom(made int64, c collection) {
 	m.besideHold.Store(0)
+	top := m.alloc + m.alloc/8
 	if !m.junkNo.Load() {
-		m.besidePast.Store(0)
+		if c.lower == 0 || c.peak <= c.lower {
+			m.besidePast.Store(0)
+			return
+		}
+		share := int64(min(c.peak-c.lower, 1<<62)) / max(besides.Load(), 1)
+		peak := min(int64(min(c.lower, 1<<62)), m.used.Load()+m.reserved.Load()) + share
+		run := int32(1)
+		if besides.Load() > 1 {
+			run = 3
+		}
+		switch {
+		case peak <= top:
+			m.besidePast.Store(0)
+		case m.besidePast.Add(1) >= run:
+			m.besideHold.Store(peak)
+		}
 		return
 	}
-	kept, top := m.used.Load()+m.reserved.Load(), m.alloc+m.alloc/8
+	kept := m.used.Load() + m.reserved.Load()
 	run, once := int32(2), kept+made > top
 	if besides.Load() > 1 {
 		run, once = 3, false
@@ -1172,6 +1198,7 @@ type collection struct {
 	at      time.Time // when it ended
 	live    uint64    // the live heap it marked
 	lower   uint64    // at least what was live when it began
+	peak    uint64    // the most heap objects read while it ran
 	objects uint64    // the heap objects when it ended
 	cycles  uint64    // the runtime's count of collections when it ended
 }
@@ -1250,11 +1277,13 @@ const runGCPoll = 50 * time.Microsecond
 // collection to the end of its marking, which a goroutine reads as the
 // count of cycles ticks over: it is at most what was live when the
 // collection began, and what a parse keeps of what it allocated meanwhile
-// counts in the next.
+// counts in the next. Its peak is the most heap objects read as it
+// polled: what the heap came to while it marked, before its sweep freed
+// any garbage.
 func runGC() collection {
-	s := []metrics.Sample{{Name: cyclesName}, {Name: allocsName}}
+	s := []metrics.Sample{{Name: cyclesName}, {Name: allocsName}, {Name: sampleNames[0]}}
 	metrics.Read(s)
-	cycles, before := s[0].Value.Uint64(), s[1].Value.Uint64()
+	cycles, before, peak := s[0].Value.Uint64(), s[1].Value.Uint64(), s[2].Value.Uint64()
 	marked := uint64(0)
 	done := make(chan struct{})
 	go func() {
@@ -1276,6 +1305,7 @@ func runGC() collection {
 		case <-poll.C:
 		}
 		metrics.Read(s)
+		peak = max(peak, s[2].Value.Uint64())
 		if c := s[0].Value.Uint64(); c > cycles {
 			cycles, marked = c, s[1].Value.Uint64()
 		}
@@ -1287,7 +1317,7 @@ func runGC() collection {
 	// differ, and room collects again.
 	count := gcCycles()
 	objects, live := heap()
-	c := collection{at: time.Now(), live: live, objects: objects, cycles: count}
+	c := collection{at: time.Now(), live: live, objects: objects, cycles: count, peak: max(peak, objects)}
 	if during := marked - before; marked >= before && during < live {
 		c.lower = live - during
 	}
