@@ -796,6 +796,25 @@ func TestParseAllocIterWrapSpreadWithinEighth(t *testing.T) {
 	}
 }
 
+// A Set of the numbers a map made, spread: the map's array, the Set and
+// the spread are kept at once. With a collection's junk raised to the
+// heap it left, the spread's ask fitted where the heap held more, and it
+// passed at 1.66 times a 64 MiB budget every run, where base and round
+// 15 failed it (#959 round 16, review r1016a OVER). Each passes within
+// an eighth or fails.
+func TestParseAllocIterSetSpreadWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	const budget = 64 << 20
+	body := "var a = [...Array(N)].map(function (_, i) { return i; }); var s = new Set(a); var k = [...s]; data.n = k.length;"
+	for _, f := range []float64{0.50, 0.75, 0.90} {
+		t.Run(fmt.Sprintf("Set spread/%.2f", f), func(t *testing.T) {
+			withinEighth(t, budget, body, int(f*budget/100), 2, false)
+		})
+	}
+}
+
 // An array whose index is an accessor or isn't writable holds goja's
 // own record of it where its values are, which the Sandbox counted and
 // goja panicked at: a spread of such a source of 12,000 items or more

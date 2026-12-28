@@ -795,7 +795,13 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 	if !churn {
 		to += m.alloc / 16
 	}
-	if live <= m.alloc && !held {
+	// One junkAhead forced leaves the count as it is too: taken down to
+	// the live heap there, the Check after it fitted below the ceiling
+	// a value the rebase it would have made fails (live heap and value
+	// past the budget), and a Set of a map's numbers, spread, passed at
+	// 1.66 times a 64 MiB budget where round 15 failed it (#959 round
+	// 16, TestParseAllocIterSetSpreadWithinEighth).
+	if live <= m.alloc && !held && !force {
 		if churn {
 			last := m.live.Swap(live)
 			m.churn.Store(last > 0 && live <= last+m.alloc/16)
