@@ -1086,6 +1086,16 @@ func (m *Meter) PeakAfter(n int64, after func() int64, what func() string) error
 	if m.limit > 0 && !m.room(held()) {
 		return &Error{Limit: m.limit, What: what()}
 	}
+	if m.alloc > 0 && n > m.Room() && m.junkNo.Load() && besides.Load() > 1 && m.junk.Load() > 0 {
+		// While other parses with a budget run beside a hold, what the
+		// parse measured since the hold is their garbage too: collect
+		// it before taking Room as short. The rebase below fails by the
+		// process's live heap, theirs included, and one of four parses
+		// keeping 26 MiB at 64 MiB, its junk taken to 39 MiB by the
+		// others' garbage, failed a spread's 2.5 MiB in about 1 run of
+		// 15 (TestParseAllocIterOtherParses, #959 round 16).
+		m.junkRun(0, n, false, false, true)
+	}
 	if m.alloc > 0 && n > m.Room() {
 		// One past the budget even before the collection fails without
 		// it, as rebase's does (#959 review r1016a S3).
