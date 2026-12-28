@@ -778,6 +778,24 @@ func TestParseAllocIterKeptChurnWithinEighth(t *testing.T) {
 	}
 }
 
+// A script's own Math.max that pushes its arguments onto one array,
+// called with a spread sixteen times, keeps each call's arguments as
+// the array grows: it passed at 1.19 times a 256 MiB budget in one run
+// of four where base failed it (#959 round 16). It passes within an
+// eighth or fails.
+func TestParseAllocIterWrapSpreadWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(256)
+	body := "var b = new Array(N).fill(1.5); var a = []; var mx = Math.max; Math.max = function () { a.push.apply(a, arguments); return mx.apply(null, arguments); }; for (var k = 0; k < 16; k++) Math.max(...b); data.n = a.length;"
+	for _, f := range []float64{0.30} {
+		t.Run(fmt.Sprintf("wrap max/%.2f", f), func(t *testing.T) {
+			withinEighth(t, budget, body, int(f*float64(budget)/256), max(iterReps(), 6), false)
+		})
+	}
+}
+
 // An array whose index is an accessor or isn't writable holds goja's
 // own record of it where its values are, which the Sandbox counted and
 // goja panicked at: a spread of such a source of 12,000 items or more

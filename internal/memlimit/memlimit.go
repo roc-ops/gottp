@@ -416,6 +416,7 @@ func (m *Meter) Check(n int64, what func() string) error {
 		return &Error{Limit: m.limit, What: what()}
 	}
 	if m.alloc > 0 {
+		m.junkAhead(n)
 		if used := m.used.Add(n); used > m.ceiling() || used < 0 {
 			m.used.Add(-n)
 			if !m.rebase(n, n, true) {
@@ -657,7 +658,33 @@ func (m *Meter) GarbageBeside(n, next int64, what func(hold int64) string) (coll
 
 // junkIn is Junk, and Garbage when churn is false.
 func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
-	if m == nil || m.alloc <= 0 || n <= 0 || m.err.Load() != nil {
+	return m.junkRun(n, next, churn, beside, false)
+}
+
+// junkAhead collects the heap before a Check of n bytes, a 16th of the
+// budget or more, would take the count, the garbage measured past it
+// and n a 16th past the budget, outside a hold: the count alone is
+// below the ceiling there, so nothing else collects before n is made.
+// A script's Math.max that pushed its arguments onto one array, called
+// with a spread, made a 38 MiB arguments list just after each push,
+// with the push's old copy and what was allocated while the watch's
+// collection marked (junk, from the heap that collection left) still
+// on the heap: counted against the count alone, it took the heap to
+// 1.19 times a 256 MiB budget before the watch collected again, in
+// about one parse in three (#959 round 16). A value of a 16th or more
+// makes the collection's cost a small part of the call's.
+func (m *Meter) junkAhead(n int64) {
+	if n < m.alloc/16 || m.junkNo.Load() || m.err.Load() != nil {
+		return
+	}
+	if j := m.junk.Load(); j > 0 && m.used.Load()+j+m.reserved.Load()+n > m.alloc+m.alloc/16 {
+		m.junkRun(0, n, false, false, true)
+	}
+}
+
+// junkRun is junkIn, which with force collects whatever was measured.
+func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected bool) {
+	if m == nil || m.alloc <= 0 || (n <= 0 && !force) || n < 0 || m.err.Load() != nil {
 		return false
 	}
 	if cyc, marked, allocs := heapMarked(); m.junkGC.Swap(cyc) != cyc {
@@ -697,7 +724,7 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 	// more than a 16th has been measured since the last collection
 	// (#952 reviews r952w M1, r952x M1, r952y M1).
 	ahead := next > m.alloc/16 && t+next > ceil-m.alloc/16 && all-m.junkSet.Load() > m.alloc/16
-	if t <= ceil-m.alloc/16 && !ahead {
+	if t <= ceil-m.alloc/16 && !ahead && !force {
 		return false
 	}
 	// A script's checks come every few KiB, and at a count near the
@@ -729,10 +756,10 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 	}
 	gap := max(m.junkGap.Load(), m.alloc/junkReserve)
 	since := all - m.junkSet.Load()
-	if !churn && !ahead && since <= gap && (t <= top || since <= m.alloc/64) {
+	if !churn && !ahead && !force && since <= gap && (t <= top || since <= m.alloc/64) {
 		return false
 	}
-	if now := time.Now().UnixNano(); held && !ahead && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
+	if now := time.Now().UnixNano(); held && !ahead && !force && now < m.junkAt.Load() && (t <= ceil || now < m.junkTo.Load()) {
 		return false
 	}
 	start := time.Now()
@@ -813,6 +840,24 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 		made = int64(min(c.live-c.lower, 1<<62)) / shared
 	}
 	m.junkFrom(live, true, made)
+	if !m.junkNo.Load() && shared == 1 {
+		// The heap it left is junk too, past what the count holds made
+		// (the count less what calls hold): what was allocated after it
+		// marked, and what it found live that a call let go of as it
+		// ended. Not while other parses with a budget run: the heap
+		// holds what they make too, and junk that took it in left no
+		// Room, so a PeakAfter rebased and failed by their live heap
+		// (one of four parses keeping 26 MiB at 64 MiB,
+		// TestParseAllocIterOtherParses). A collection from the watch in a push that grew its
+		// array found 172 MiB live, with the push's old copy, and left
+		// 249 MiB of heap; the junk from what it found live was 45 MiB,
+		// so once the push let go the meter read 215 MiB where the
+		// heap held 250, and the next 38 MiB copy took it to 1.19
+		// times a 256 MiB budget (#959 round 16).
+		if o := int64(min(c.objects, 1<<62)) - m.used.Load() + max(m.holds.Load(), 0); o > m.junk.Load() {
+			m.junk.Store(o)
+		}
+	}
 	if beside {
 		m.besideFrom(made, t, c, shared > 1)
 	} else {
