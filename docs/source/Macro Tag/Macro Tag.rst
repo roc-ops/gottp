@@ -572,7 +572,9 @@ heap allocated, not how often it runs, reads no heap the parse began beside,
 and counts what the heap allocated while a collection it asked marked as the
 parse's garbage, shared among the parses measured together; beside a host
 holding the heap or not, a parse fails once what it keeps and that garbage
-would pass its budget by an eighth, unless other parses with a budget run,
+would pass its budget by an eighth (by none, read without what the host let
+go of, when a collection began in its hold and ended it), unless other
+parses with a budget run,
 and may fail beside other work making garbage fast;
 with one CPU, ``GOMAXPROCS=1``, a script making garbage while keeping its
 arguments may pass its budget by up to about twice, so run with two or more,
