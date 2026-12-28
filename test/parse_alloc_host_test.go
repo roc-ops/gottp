@@ -144,17 +144,27 @@ func parseBesideHost(t *testing.T, tmpl string, opts *gottp.CompileOptions, mode
 // read as if no hold had run, the heap it found as it marked (the
 // slice let go, not yet swept) taken as the parse's, and the parse
 // failed at 0.08 to 0.25 of a 64 MiB budget where base, r9 and round
-// 15 passed it (#959 round 16).
+// 15 passed it (#959 round 16). One keeping 0.40 of it beside its
+// churn passes within the eighth or fails: read as a hold, the heap
+// came to 90 MiB past the slice before the watch's first collection,
+// and it passed at 1.13 to 1.19 times the budget where base failed it.
 func TestParseAllocChurnBesideDroppedHeap(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
 	}
 	G := "var s = 0; for (var k = 0; k < 400; k++) { var x = []; for (var i = 0; i < 5000; i++) x.push('x' + i); s += x.length; } "
-	A := fmt.Sprintf("var a = new Array(%d).fill(1.5); ", 251658)
-	rows := []struct{ name, body string }{
-		{"plain churn", G + "data.r = s;"},
-		{"fn churn", "function g() { " + G + "return s; } data.r = g();"},
-		{"plain churn beside a list", A + G + "data.r = s + a.length;"},
+	A := func(f float64) string {
+		return fmt.Sprintf("var a = new Array(%d).fill(1.5); ", int(f*float64(64<<20))/16)
+	}
+	rows := []struct {
+		name, body string
+		pass       bool
+	}{
+		{"plain churn", G + "data.r = s;", true},
+		{"fn churn", "function g() { " + G + "return s; } data.r = g();", true},
+		{"plain churn beside a list", A(0.06) + G + "data.r = s + a.length;", true},
+		{"plain churn beside 0.40", A(0.40) + G + "data.r = s + a.length;", false},
+		{"fn churn beside 0.40", A(0.40) + "function g() { " + G + "return s; } data.r = g() + a.length;", false},
 	}
 	const budget = 64 << 20
 	for _, mib := range []int{64, 256} {
@@ -165,9 +175,9 @@ func TestParseAllocChurnBesideDroppedHeap(t *testing.T) {
 					for range iterReps() {
 						peak, err := parseBesideHost(t, jsMacro(r.body), iterOpts(budget), mode, mib, hb)
 						t.Logf("peak %.3f of the budget, failed %v", float64(peak)/budget, err != nil)
-						if err != nil {
+						if err != nil && (r.pass || !strings.Contains(err.Error(), "ParseAlloc")) {
 							t.Errorf("err %v at a peak of %.2f times the budget, want none", err, float64(peak)/budget)
-						} else if peak > budget+budget/8 {
+						} else if err == nil && peak > budget+budget/8 {
 							t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
 						}
 					}

@@ -191,6 +191,7 @@ type Meter struct {
 	junkLive   atomic.Int64 // the live heap Garbage's last collection found
 	besidePast atomic.Int32 // GarbageBeside's collections in a row in a hold that left no room
 	besideHold atomic.Int64 // what the last of them found the parse would hold at once; 0 for none
+	holdPast   atomic.Int64 // in a hold, the least live heap past the count its readings found
 
 	limit    int64 // ParseMemory; 0 for none, and no watcher
 	onExceed func(error)
@@ -714,6 +715,10 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 	// collection took has passed. Past the ceiling it waits junkWait
 	// at most (#952 reviews r952u M1, r952v M1).
 	held := m.junkNo.Load()
+	began := holdAt{on: held}
+	if held {
+		began.past, began.by = m.holdPast.Load(), m.junkBy.Load()
+	}
 	t, ceil := m.used.Load()+m.junk.Add(n)+m.reserved.Load(), m.ceiling()
 	// The ceiling here is a 32nd lower than the meter's (junkReserve).
 	ceil -= m.alloc / junkReserve
@@ -865,7 +870,7 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 		m.junk.Add(x)
 	}
 	if beside {
-		m.besideFrom(made, t, c, shared > 1, held)
+		m.besideFrom(made, t, c, shared > 1, began)
 	} else {
 		// A collection from a check: the next beside isn't in a row.
 		m.besidePast.Store(0)
@@ -900,27 +905,43 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 // times running, and the last of them still running found 150 MiB the
 // others made as they ended (TestParseAllocIterOtherParses).
 //
-// A collection that began in a hold (began) is read as one in a hold,
-// though it ended it: the heap it found as it marked held what other
-// work let go of and not yet swept, and the meter measured, as junk,
-// the script's churn while the hold ran. Read outside a hold, a script
-// that kept nothing, churning beside a 64 MiB slice other work let go
-// of as the parse began, came to 85 MiB measured before the watch's
-// first collection and failed with the heap at 0.08 of its 64 MiB
-// budget (TestParseAllocChurnBesideDroppedHeap).
-func (m *Meter) besideFrom(made, t int64, c collection, others, began bool) {
+// A collection that began in a hold (began) and ended it found gone
+// the least heap past the count the hold read, less what it found past
+// the count now (freed): other work's, let go of. Until swept, that is
+// in the heap the collection found as it marked, and in what the meter
+// measured when the hold's junk took it in (by unknown), so it is taken
+// off both. Taken as the parse's, a script that kept nothing, churning
+// beside a 64 MiB slice other work let go of as the parse began, failed
+// with the heap at 0.08 of its 64 MiB budget, 85 MiB measured, 88 found
+// (TestParseAllocChurnBesideDroppedHeap); read as a hold, one keeping
+// 26 MiB beside it, the heap at 90 MiB past the slice before the
+// watch's first collection, passed at 1.19 times it. There the top is
+// the budget: what was freed is read from the hold's readings, and the
+// parse's heap, read as 72 MiB with that taken off, came to 1.12 to
+// 1.16 times the budget as the test sampled it (the slice, there since
+// before the parse, kept the runtime from collecting the garbage the
+// script made until the watch's first collection did).
+func (m *Meter) besideFrom(made, t int64, c collection, others bool, began holdAt) {
 	m.besideHold.Store(0)
 	top := m.alloc + m.alloc/8
 	switch {
 	case others:
 		m.besidePast.Store(0)
-	case !began && !m.junkNo.Load():
+	case !m.junkNo.Load():
 		m.besidePast.Store(0)
-		if c.lower == 0 || c.peak <= c.lower {
+		peak := int64(min(c.peak, 1<<62))
+		if began.on {
+			freed := max(began.past-max(int64(min(c.live, 1<<62))-m.used.Load(), 0), 0)
+			peak -= freed
+			t -= max(freed-max(began.by, 0), 0)
+			top = m.alloc
+		}
+		lower := int64(min(c.lower, 1<<62))
+		if lower == 0 || peak <= lower {
 			return
 		}
-		kept := min(int64(min(c.lower, 1<<62)), m.used.Load()+m.reserved.Load())
-		if held := min(kept+int64(min(c.peak-c.lower, 1<<62)), t+made); held > top {
+		kept := min(lower, m.used.Load()+m.reserved.Load())
+		if held := min(kept+peak-lower, t+made); held > top {
 			m.besideHold.Store(held)
 		}
 	default:
@@ -1004,6 +1025,13 @@ func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 			m.junkBy.Store(-1)
 			m.junk.Store(d)
 		}
+		// Other work's heap is no more than the least the hold has
+		// read past the count: a reading takes in what the parse
+		// allocated while the collection marked (81 MiB read beside a
+		// 64 MiB slice, TestParseAllocChurnBesideDroppedHeap).
+		if !m.junkNo.Load() || d < m.holdPast.Load() {
+			m.holdPast.Store(d)
+		}
 		m.junkNo.Store(true)
 		return
 	}
@@ -1020,6 +1048,15 @@ func (m *Meter) junkFrom(live int64, forced bool, since int64) {
 	// past count and junk, uncollected, and it passed at 1.22 to 1.30
 	// times a 64 MiB budget in 1 to 4 runs of 40 (#959 round 16).
 	m.junk.Store(d + max(m.holds.Load(), 0) + since)
+}
+
+// holdAt is what a collection found of a hold as it began: whether one
+// was on, the live heap past the count its last reading found
+// (holdPast, the least of its readings), and other work's heap it
+// measured (junkBy, -1 unknown).
+type holdAt struct {
+	on       bool
+	past, by int64
 }
 
 // ceiling is how far the count may go before a rebase: the budget, or
