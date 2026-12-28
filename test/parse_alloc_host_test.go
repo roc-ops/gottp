@@ -136,6 +136,47 @@ func parseBesideHost(t *testing.T, tmpl string, opts *gottp.CompileOptions, mode
 	return peak.Load(), err
 }
 
+// A script that keeps little and churns beside a heap other work lets
+// go, just before the parse (dropped) or during it (dropmid), passes
+// within an eighth of its budget. The script's churn, measured while
+// the meter read the heap as other work's, came to 85 MiB before the
+// watch's first collection ended the hold; that collection was then
+// read as if no hold had run, the heap it found as it marked (the
+// slice let go, not yet swept) taken as the parse's, and the parse
+// failed at 0.08 to 0.25 of a 64 MiB budget where base, r9 and round
+// 15 passed it (#959 round 16).
+func TestParseAllocChurnBesideDroppedHeap(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	G := "var s = 0; for (var k = 0; k < 400; k++) { var x = []; for (var i = 0; i < 5000; i++) x.push('x' + i); s += x.length; } "
+	A := fmt.Sprintf("var a = new Array(%d).fill(1.5); ", 251658)
+	rows := []struct{ name, body string }{
+		{"plain churn", G + "data.r = s;"},
+		{"fn churn", "function g() { " + G + "return s; } data.r = g();"},
+		{"plain churn beside a list", A + G + "data.r = s + a.length;"},
+	}
+	const budget = 64 << 20
+	for _, mib := range []int{64, 256} {
+		hb := hostBytes(mib)
+		for _, r := range rows {
+			for _, mode := range []string{"dropped", "dropmid"} {
+				t.Run(fmt.Sprintf("%d MiB/%s/%s", mib, r.name, mode), func(t *testing.T) {
+					for range iterReps() {
+						peak, err := parseBesideHost(t, jsMacro(r.body), iterOpts(budget), mode, mib, hb)
+						t.Logf("peak %.3f of the budget, failed %v", float64(peak)/budget, err != nil)
+						if err != nil {
+							t.Errorf("err %v at a peak of %.2f times the budget, want none", err, float64(peak)/budget)
+						} else if peak > budget+budget/8 {
+							t.Errorf("passed with the heap grown by %.2f times the budget", float64(peak)/budget)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // A script beside other work's heap stays within an eighth past its
 // budget or fails for it, whether that heap was held before the parse,
 // allocated after the last collection before it, or let go during it

@@ -1199,20 +1199,25 @@ func TestMeterGarbageBesideOutsideHold(t *testing.T) {
 		others                     bool
 		used, t, lower, peak, made int64 // MiB
 		fails                      bool
+		began                      bool // in a hold
 	}{
-		{"room", false, 30, 50, 30, 60, 10, false},
-		{"past", false, 30, 70, 30, 80, 10, true},
+		{"room", false, 30, 50, 30, 60, 10, false, false},
+		{"past", false, 30, 70, 30, 80, 10, true, false},
 		// Garbage past what the meter measured is other work's:
 		// parses that ended left it.
-		{"heap past what was measured", false, 30, 40, 30, 100, 10, false},
+		{"heap past what was measured", false, 30, 40, 30, 100, 10, false, false},
 		// What the meter measured past the heap was freed.
-		{"measured past the heap", false, 30, 100, 30, 60, 10, false},
+		{"measured past the heap", false, 30, 100, 30, 60, 10, false, false},
 		// What it keeps is its count, not other work's live heap.
-		{"count below the live heap", false, 20, 70, 40, 90, 10, false},
+		{"count below the live heap", false, 20, 70, 40, 90, 10, false, false},
 		// Nor more than the live heap when the count is past it.
-		{"live heap below the count", false, 50, 80, 20, 60, 10, false},
-		{"no lower", false, 30, 70, 0, 200, 10, false},
-		{"others", true, 30, 70, 30, 80, 10, false},
+		{"live heap below the count", false, 50, 80, 20, 60, 10, false, false},
+		{"no lower", false, 30, 70, 0, 200, 10, false, false},
+		{"others", true, 30, 70, 30, 80, 10, false, false},
+		// Begun in a hold that it ended: the heap it found held what
+		// other work let go of, and what was measured was the hold's
+		// churn (TestParseAllocChurnBesideDroppedHeap: t 85, peak 88).
+		{"begun in a hold", false, 0, 85, 1, 88, 0, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m.used.Store(c.used << 20)
@@ -1220,7 +1225,7 @@ func TestMeterGarbageBesideOutsideHold(t *testing.T) {
 			if m.junkNo.Load() {
 				t.Fatal("held")
 			}
-			m.besideFrom(c.made<<20, c.t<<20, collection{lower: uint64(c.lower) << 20, peak: uint64(c.peak) << 20}, c.others)
+			m.besideFrom(c.made<<20, c.t<<20, collection{lower: uint64(c.lower) << 20, peak: uint64(c.peak) << 20}, c.others, c.began)
 			if got := m.besideHold.Load() > 0; got != c.fails {
 				t.Errorf("fails %v (hold %d MiB), want %v", got, m.besideHold.Load()>>20, c.fails)
 			}
@@ -1275,14 +1280,14 @@ func TestMeterGarbageBeside(t *testing.T) {
 			m.besidePast.Store(0)
 			for i, want := range c.fails {
 				m.junkFrom(c.kept+96<<20, true, c.made)
-				m.besideFrom(c.made, 0, collection{}, c.others > 0)
+				m.besideFrom(c.made, 0, collection{}, c.others > 0, false)
 				if got := m.besideHold.Load() > 0; got != want {
 					t.Errorf("collection %d: fails %v (hold %d MiB), want %v", i+1, got, m.besideHold.Load()>>20, want)
 				}
 			}
 			// Out of the hold, none fails for what was made alone.
 			m.junkFrom(c.kept, true, 0)
-			m.besideFrom(c.made, 0, collection{}, c.others > 0)
+			m.besideFrom(c.made, 0, collection{}, c.others > 0, false)
 			if m.besideHold.Load() != 0 || m.besidePast.Load() != 0 {
 				t.Errorf("outside a hold: hold %d, in a row %d, want none", m.besideHold.Load(), m.besidePast.Load())
 			}

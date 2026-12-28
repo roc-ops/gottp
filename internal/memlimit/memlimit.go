@@ -865,7 +865,7 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 		m.junk.Add(x)
 	}
 	if beside {
-		m.besideFrom(made, t, c, shared > 1)
+		m.besideFrom(made, t, c, shared > 1, held)
 	} else {
 		// A collection from a check: the next beside isn't in a row.
 		m.besidePast.Store(0)
@@ -899,13 +899,22 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 // it failed one of four parses keeping 26 MiB at 64 MiB even three
 // times running, and the last of them still running found 150 MiB the
 // others made as they ended (TestParseAllocIterOtherParses).
-func (m *Meter) besideFrom(made, t int64, c collection, others bool) {
+//
+// A collection that began in a hold (began) is read as one in a hold,
+// though it ended it: the heap it found as it marked held what other
+// work let go of and not yet swept, and the meter measured, as junk,
+// the script's churn while the hold ran. Read outside a hold, a script
+// that kept nothing, churning beside a 64 MiB slice other work let go
+// of as the parse began, came to 85 MiB measured before the watch's
+// first collection and failed with the heap at 0.08 of its 64 MiB
+// budget (TestParseAllocChurnBesideDroppedHeap).
+func (m *Meter) besideFrom(made, t int64, c collection, others, began bool) {
 	m.besideHold.Store(0)
 	top := m.alloc + m.alloc/8
 	switch {
 	case others:
 		m.besidePast.Store(0)
-	case !m.junkNo.Load():
+	case !began && !m.junkNo.Load():
 		m.besidePast.Store(0)
 		if c.lower == 0 || c.peak <= c.lower {
 			return
