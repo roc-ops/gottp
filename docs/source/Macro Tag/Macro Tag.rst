@@ -573,7 +573,8 @@ and counts what the heap allocated while a collection it asked marked as the
 parse's garbage, shared among the parses measured together; beside a host
 holding the heap or not, a parse fails once what it keeps and that garbage
 would pass its budget by an eighth (by none, read without what the host let
-go of, when a collection began in its hold and ended it), unless other
+go of, when a collection began in its hold and ended it, and no other
+parses with a budget ran in the hold), unless other
 parses with a budget run,
 and may fail beside other work making garbage fast;
 with one CPU, ``GOMAXPROCS=1``, a script making garbage while keeping its
