@@ -773,14 +773,26 @@ func (m *Meter) junkIn(n, next int64, churn, beside bool) (collected bool) {
 			last := m.live.Swap(live)
 			m.churn.Store(last > 0 && live <= last+m.alloc/16)
 		}
+		// What calls hold (Hold) stays in the count, and their holds as
+		// they were: the live heap holds what a call has made of it so
+		// far, not what it will make. Taken down to the live heap with
+		// the holds let go, the arguments object a call went on making
+		// after a collection from the watch went uncounted: two kept
+		// beside a loop's garbage passed at 1.12 to 1.24 times a 256
+		// MiB budget, the second apply asked against a count of 75 MiB
+		// with 200 MiB live (#959 round 16). What the count so takes
+		// in twice, a call's part made before the collection, is
+		// over-counted, which costs a rebase, not a fail: a rebase
+		// fails only by the live heap.
 		for {
-			old := m.used.Load()
-			if old <= to {
+			old, h := m.used.Load(), max(m.holds.Load(), 0)
+			if old <= to+h {
 				break
 			}
-			m.gen.Add(1)
-			if m.used.CompareAndSwap(old, to) {
-				m.holds.Store(0)
+			if h == 0 {
+				m.gen.Add(1)
+			}
+			if m.used.CompareAndSwap(old, to+h) {
 				if churn {
 					m.floor.Store(live)
 				}

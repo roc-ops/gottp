@@ -748,6 +748,36 @@ func TestParseAllocIterChurnWithinEighth(t *testing.T) {
 	}
 }
 
+// A collection from the watch during a call, finding the live heap
+// under the count, takes the count down to it: done while the call held
+// the arguments object it was making, it took the hold off with it, and
+// what the call made after the collection went uncounted. Two arguments
+// objects kept beside a loop's garbage passed at 1.12 to 1.21 times a
+// 256 MiB budget, the second apply asked against a count of 75 MiB with
+// 200 MiB live (#959 round 16; round 15 failed it at that ask). Each
+// passes within an eighth or fails.
+func TestParseAllocIterKeptChurnWithinEighth(t *testing.T) {
+	if raceEnabled {
+		t.Skip("large values; runs without -race")
+	}
+	budget := iterMiB(256)
+	G := "var s = 0; for (var k = 0; k < 400; k++) { var x = []; for (var i = 0; i < 5000; i++) x.push('x' + i); s += x.length; } "
+	A := "var a = new Array(N).fill(1.5); function k() { return arguments; } "
+	for _, tc := range []struct {
+		name, body string
+		f          float64
+	}{
+		{"kept twice", A + "var K = k.apply(null, a), K2 = k.apply(null, a); " + G + "data.r = s + K.length + K2.length;", 0.06},
+		{"kept twice", A + "var K = k.apply(null, a), K2 = k.apply(null, a); " + G + "data.r = s + K.length + K2.length;", 0.08},
+		{"reflect twice", A + "var K = Reflect.apply(k, null, a), K2 = Reflect.apply(k, null, a); " + G + "data.r = s + K.length + K2.length;", 0.06},
+		{"kept then churn", A + "var K = k.apply(null, a); " + G + "data.r = s + K.length;", 0.06},
+	} {
+		t.Run(fmt.Sprintf("%s/%.2f", tc.name, tc.f), func(t *testing.T) {
+			withinEighth(t, budget, tc.body, int(tc.f*float64(budget)/16), max(iterReps(), 3), false)
+		})
+	}
+}
+
 // An array whose index is an accessor or isn't writable holds goja's
 // own record of it where its values are, which the Sandbox counted and
 // goja panicked at: a spread of such a source of 12,000 items or more
