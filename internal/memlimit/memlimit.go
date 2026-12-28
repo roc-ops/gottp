@@ -840,23 +840,23 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 		made = int64(min(c.live-c.lower, 1<<62)) / shared
 	}
 	m.junkFrom(live, true, made)
-	if !m.junkNo.Load() && shared == 1 {
-		// The heap it left is junk too, past what the count holds made
-		// (the count less what calls hold): what was allocated after it
-		// marked, and what it found live that a call let go of as it
-		// ended. Not while other parses with a budget run: the heap
-		// holds what they make too, and junk that took it in left no
-		// Room, so a PeakAfter rebased and failed by their live heap
-		// (one of four parses keeping 26 MiB at 64 MiB,
-		// TestParseAllocIterOtherParses). A collection from the watch in a push that grew its
-		// array found 172 MiB live, with the push's old copy, and left
-		// 249 MiB of heap; the junk from what it found live was 45 MiB,
-		// so once the push let go the meter read 215 MiB where the
-		// heap held 250, and the next 38 MiB copy took it to 1.19
-		// times a 256 MiB budget (#959 round 16).
-		if o := int64(min(c.objects, 1<<62)) - m.used.Load() + max(m.holds.Load(), 0); o > m.junk.Load() {
-			m.junk.Store(o)
-		}
+	if x := int64(min(c.objects, 1<<62)) - live; x > 0 && shared == 1 {
+		// The heap it left past what it found live is junk too, held
+		// or not: what was allocated after it marked, and what it found
+		// live that a call let go of as it ended. A collection from the
+		// watch in a push that grew its array found 172 MiB live, with
+		// the push's old copy, and left 249 MiB of heap; the junk from
+		// what it found live was 45 MiB, so once the push let go the
+		// meter read 215 MiB where the heap held 250, and the next 38
+		// MiB copy took it to 1.19 times a 256 MiB budget. In a hold,
+		// the 1 MiB a collection from the watch left past its live heap
+		// as a join began took the join to 1.14 times a 16 MiB budget
+		// beside 64 MiB of nodes, about one parse in 40 (#959 round
+		// 16). Not while other parses with a budget run: the heap holds
+		// what they make too, and junk that took it in left no Room, so
+		// a PeakAfter rebased and failed by their live heap (one of four
+		// parses keeping 26 MiB at 64 MiB, TestParseAllocIterOtherParses).
+		m.junk.Add(x)
 	}
 	if beside {
 		m.besideFrom(made, t, c, shared > 1)
