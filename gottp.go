@@ -463,8 +463,11 @@ type MacroLimits struct {
 	// can fail each other. Near the budget a script making garbage runs
 	// up to 2.3 times as long as without Sandbox (its collections). With
 	// one CPU (GOMAXPROCS=1) a parse may pass its budget by up to about
-	// twice for scripts that make garbage while keeping their arguments;
-	// run with GOMAXPROCS of 2 or more. On a loaded machine that gives
+	// twice for scripts that make garbage while keeping their arguments,
+	// and beside memory the host holds by several times (up to about 7
+	// times beside 256 MiB held), as none fails there for the garbage
+	// made while a collection marks the host's heap; run with GOMAXPROCS
+	// of 2 or more. On a loaded machine that gives
 	// the timer's thread no CPU while the script runs, such a script
 	// may rarely pass it by up to about 1.4 times. A few charges are more
 	// than the value: an array's concat, slice and flat count about 8

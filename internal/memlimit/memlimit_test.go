@@ -1302,3 +1302,41 @@ func TestMeterGarbageBeside(t *testing.T) {
 		})
 	}
 }
+
+// With one CPU a collection the watch asks for in a hold marks the
+// heap other work holds on the CPU the script runs on, so what the
+// script makes while it marks is how long that took, not what the
+// script holds: beside 256 MiB of heap other work let go of mid-parse,
+// a script that kept nothing failed for it where base, r9 and round 15
+// passed it (TestParseAllocChurnBesideDroppedHeap at GOMAXPROCS=1).
+// None fails for it in a hold or begun in one; outside a hold the heap
+// the collection found still counts.
+func TestMeterGarbageBesideOneCPU(t *testing.T) {
+	const budget = 64 << 20
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	runtime.GC()
+	m := Start(budget, 0, nil)
+	defer m.Stop()
+	defer besides.Store(besides.Load())
+	besides.Store(1)
+
+	m.used.Store(60 << 20)
+	for i := range 3 {
+		m.junkFrom(m.used.Load()+96<<20, true, 14<<20)
+		m.besideFrom(14<<20, 0, collection{}, false, holdAt{})
+		if h := m.besideHold.Load(); h > 0 {
+			t.Fatalf("in a hold, collection %d: fails for %d MiB, want none", i+1, h>>20)
+		}
+	}
+	m.used.Store(36 << 20)
+	m.junkFrom(m.used.Load(), true, 0)
+	m.besideFrom(4<<20, 150<<20, collection{lower: 27 << 20, peak: 156 << 20, live: 27 << 20}, false, holdAt{on: true, past: 66 << 20, by: -1})
+	if h := m.besideHold.Load(); h > 0 {
+		t.Fatalf("begun in a hold: fails for %d MiB, want none", h>>20)
+	}
+	m.besideFrom(10<<20, 70<<20, collection{lower: 30 << 20, peak: 80 << 20, live: 30 << 20}, false, holdAt{})
+	if m.besideHold.Load() == 0 {
+		t.Fatal("outside a hold: fails for none, want the heap it found")
+	}
+}

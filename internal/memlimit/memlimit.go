@@ -907,7 +907,17 @@ func (m *Meter) junkRun(n, next int64, churn, beside, force bool) (collected boo
 // others made as they ended (TestParseAllocIterOtherParses). So it is
 // for a collection that began in a hold read while they ran
 // (began.others): the hold may be their values, which the collection
-// found let go of once they stopped.
+// found let go of once they stopped. So it is with one CPU
+// (GOMAXPROCS=1) for a collection in a hold or begun in one: it marks
+// the heap other work holds on the CPU the script runs on, so what the
+// script made while it marked is how long that took, not what the
+// script holds. Read so, a script that kept nothing, churning beside
+// 64 MiB of heap the host held, or 256 MiB it let go of mid-parse,
+// failed with the heap at 2.5 to 3.7 times its budget where base, r9
+// and round 15 passed it (TestParseAllocChurnBesideDroppedHeap and
+// review r1016m's probe rows at GOMAXPROCS=1); what the parse keeps
+// still fails at its checks, and the garbage it makes there may pass
+// the budget by several times (a documented limit).
 //
 // A collection that began in a hold (began) and ended it found gone
 // the least heap past the count the hold read, less what it found past
@@ -930,6 +940,8 @@ func (m *Meter) besideFrom(made, t int64, c collection, others bool, began holdA
 	top := m.alloc + m.alloc/8
 	switch {
 	case others || began.others:
+		m.besidePast.Store(0)
+	case (m.junkNo.Load() || began.on) && runtime.GOMAXPROCS(0) < 2:
 		m.besidePast.Store(0)
 	case !m.junkNo.Load():
 		m.besidePast.Store(0)

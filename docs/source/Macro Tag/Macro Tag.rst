@@ -578,7 +578,10 @@ parses with a budget ran in the hold), unless other
 parses with a budget run,
 and may fail beside other work making garbage fast;
 with one CPU, ``GOMAXPROCS=1``, a script making garbage while keeping its
-arguments may pass its budget by up to about twice, so run with two or more,
+arguments may pass its budget by up to about twice, and beside memory the
+host holds by several times (up to about 7 times beside 256 MiB held), as
+none fails there for the garbage made while a collection marks the host's
+heap, so run with two or more,
 and on a loaded machine that gives the timer's thread no CPU while the
 script runs, rarely, by up to about 1.4 times),
 collects the heap near the budget, less often while
