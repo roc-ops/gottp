@@ -622,6 +622,9 @@ func (r *Runtime) ParseInputs(inputs []Input, vars map[string]interface{}, optio
 // parseDatums runs the parse pipeline on the datums datumsOf returns for
 // the parse's private copy of the Runtime.
 func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), vars map[string]interface{}, options *ParseOptions, sourceMap *SourceMap) (interface{}, error) {
+	if r.blockErr != nil {
+		return nil, r.blockErr
+	}
 	// Per-parse state lives on a private copy of the Runtime, so repeated and
 	// concurrent calls on one Runtime never share it (#83).
 	run := r.beginParse()
@@ -816,6 +819,11 @@ func (r *Runtime) parseDatums(datumsOf func(*Runtime) ([]inputDatum, error), var
 	r.checkYANGCounts(nil)
 	r.checkAfterSave(nil)
 	r.checkNullKeys()
+	// A parse that went over its ParseMemory between the Meter's last tick
+	// and now fails here, not with its results (#929).
+	if err := r.parseBudget.CheckMemory(); err != nil {
+		return nil, err
+	}
 	if obs != nil {
 		obs.build(sourceMap, getResultsMap)
 		r.smObs = nil
@@ -1221,6 +1229,9 @@ func (p *PendingOutputs) Discard() {
 // Python TTP's result(**kwargs), whose outputter runs on a template's
 // results with the template's macros.
 func (r *Runtime) RunOutputs(outputs []*compiler.CompiledOutput, results interface{}, vars map[string]interface{}, options *ParseOptions) (interface{}, error) {
+	if r.blockErr != nil {
+		return nil, r.blockErr
+	}
 	run := r.beginParse()
 	vars = run.applyParseOptions(vars, options)
 	if run.releaseParse != nil {

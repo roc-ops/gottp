@@ -869,6 +869,7 @@ func (t *treeRun) saveRecord(tg *treeGroup, m map[string]interface{}, smr *smRec
 	}
 	if noteYANG {
 		t.pathVals.note(yrec, taken)
+		t.r.noteFormed(yrec, taken, parts)
 	}
 	if t.r.yangValidator != nil {
 		key := t.yangKey(tg)

@@ -208,9 +208,12 @@ func boolOperands(a, b starlark.Value) bool {
 // pyBinBuiltin is the helper of the operator op: helper(a, b) is
 // Python's a op b.
 func pyBinBuiltin(op syntax.Token) func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
-	return func(_ *starlark.Thread, bi *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+	return func(thread *starlark.Thread, bi *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("%s: want 2 arguments", bi.Name())
+		}
+		if err := setOpCheck(thread, op, args[0], args[1]); err != nil {
+			return nil, err
 		}
 		return pyBinary(op, args[0], args[1])
 	}
@@ -248,7 +251,7 @@ func pyBinary(op syntax.Token, a, b starlark.Value) (starlark.Value, error) {
 // pyInplaceBuiltin is pyInplaceName(op, x, y), the value x op= y assigns
 // to x: Python changes a set, and a dict with |, in place, and returns
 // it.
-func pyInplaceBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+func pyInplaceBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 3 {
 		return nil, fmt.Errorf("%s: want 3 arguments", pyInplaceName)
 	}
@@ -257,6 +260,9 @@ func pyInplaceBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tup
 	x, y := args[1], args[2]
 	if v, ok, err := boolArith(op, x, y); ok {
 		return v, err
+	}
+	if err := setOpCheck(thread, op, x, y); err != nil {
+		return nil, err // the new set, or dict, x becomes
 	}
 	switch t := x.(type) {
 	case *starlark.Set:

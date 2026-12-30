@@ -623,7 +623,7 @@ func pyDivmod(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 }
 
 // pow(base, exp, mod=None), as Python 3's.
-func pyPow(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func pyPow(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var base, exp, mod starlark.Value = nil, nil, starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "base", &base, "exp", &exp, "mod?", &mod); err != nil {
 		return nil, err
@@ -660,6 +660,9 @@ func pyPow(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs 
 		return starlark.MakeBigInt(r), nil
 	}
 	if xInt && yInt && yi.Sign() >= 0 {
+		if err := powCheck(thread, xi, yi); err != nil {
+			return nil, err
+		}
 		return starlark.MakeBigInt(new(big.Int).Exp(xi.BigInt(), yi.BigInt(), nil)), nil
 	}
 	fx, _ := starlark.AsFloat(x)

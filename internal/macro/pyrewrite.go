@@ -33,8 +33,8 @@ import (
 // An assignment's target (x[i] = v, x[i] += 1) stays as it is. A name the
 // block binds itself (a function or variable called type or str) isn't a
 // built-in, so its comparisons stay as they are.
-func rewritePython(f *syntax.File, marks pyMarks) error {
-	rw := &pyRewriter{bound: boundNames(f), marks: marks, deleted: deletedNames(f)}
+func rewritePython(f *syntax.File, marks pyMarks, mem bool) error {
+	rw := &pyRewriter{bound: boundNames(f), marks: marks, deleted: deletedNames(f), mem: mem}
 	for _, stmt := range f.Stmts {
 		rw.stmt(stmt)
 	}
@@ -49,6 +49,11 @@ type pyRewriter struct {
 	deleted map[string]bool
 	depth   int   // the defs and lambdas the rewrite is in
 	err     error // the first UnsupportedSyntaxError
+	// mem, under the Sandbox option, sends x * y, x *= y, x + y, x += y
+	// and the list and string methods memMethods names through helpers
+	// that check the parse's memory limit before they make a value
+	// (#929).
+	mem bool
 }
 
 // typeBuiltins are the built-ins type() == compares with.
@@ -162,6 +167,19 @@ func (rw *pyRewriter) augmented(s *syntax.AssignStmt) bool {
 		name, op = pyPercentName, "%="
 	case s.Op == syntax.STAR_EQ && rw.mark(s.OpPos) == markPowAssign:
 		name, op = pyPowName, "**="
+	case rw.mem && s.Op == syntax.STAR_EQ:
+		// Starlark's x *= y is x = x * y, a new value, for a list too.
+		// A target with a call in it stays Starlark's (#929).
+		if _, ok := cloneRead(s.LHS); !ok {
+			return false
+		}
+		name, op = pyMemMulName, "*="
+	case rw.mem && s.Op == syntax.PLUS_EQ && !isNumberOrNeg(s.RHS):
+		// x += y, with a list's += in place, as Starlark's (#929).
+		if _, ok := cloneRead(s.LHS); !ok {
+			return false
+		}
+		name, op = pyMemIaddName, "+="
 	default:
 		return false
 	}
@@ -455,6 +473,13 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		case binHelperNames[x.Op] != "" && boolNumberOperands(x.X, x.Y):
 			// {1} | {True} is {1} (#416).
 			out = helperCall(x, binHelperNames[x.Op], x.X, x.Y)
+		case rw.mem && x.Op == syntax.STAR && !(isNumberOrNeg(x.X) && isNumberOrNeg(x.Y)):
+			// "a" * n, [0] * n: the size is checked first (#929).
+			out = helperCall(x, pyMemMulName, x.X, x.Y)
+		case rw.mem && x.Op == syntax.PLUS && !isNumberOrNeg(x.X) && !isNumberOrNeg(x.Y):
+			// s + s, which doubles a string in one step (#929); n + 1
+			// stays Starlark's.
+			out = helperCall(x, pyMemAddName, x.X, x.Y)
 		case x.Op == syntax.PERCENT && !isNumberOrNeg(x.X):
 			// A number literal's remainder (7 % n) stays Starlark's; any
 			// other left side may be a format string ("%s" % 1.0 or
@@ -485,7 +510,7 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 				return helperCall(x, pyBoolMethName, append([]syntax.Expr{recv, lit}, x.Args...)...)
 			case name == "format":
 				return helperCall(x, pyFormatName, append([]syntax.Expr{recv}, x.Args...)...)
-			case pyStrMethods[name]:
+			case pyStrMethods[name] || rw.mem && memMethods[name]:
 				lit := &syntax.Literal{Token: syntax.STRING, TokenPos: dot.Name.NamePos, Raw: `"` + name + `"`, Value: name}
 				return helperCall(x, pyStrMethodName, append([]syntax.Expr{recv, lit}, x.Args...)...)
 			}
@@ -500,6 +525,11 @@ func (rw *pyRewriter) expr(e syntax.Expr) syntax.Expr {
 		return x
 	case *syntax.DotExpr:
 		x.X = rw.expr(x.X)
+		if rw.mem && memMethods[x.Name.Name] {
+			// j = "".join: the method with its size check (#929).
+			lit := &syntax.Literal{Token: syntax.STRING, TokenPos: x.Name.NamePos, Raw: `"` + x.Name.Name + `"`, Value: x.Name.Name}
+			return helperCall(x, pyMemAttrName, x.X, lit)
+		}
 		return x
 	case *syntax.IndexExpr:
 		x.X = rw.expr(x.X)

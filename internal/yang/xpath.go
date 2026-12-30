@@ -32,8 +32,13 @@ import (
 //     members rather than in document order. Those are unknown, as is a
 //     node-set larger than maxWhenNodes, which keeps a when that reaches
 //     a long list of sibling entries from making validation quadratic.
-//     Over a record that is a whole document (the yang package), absent
-//     nodes and absolute paths are decided (xdoc.go). Whatever stays
+//     In a must over a record that holds all its data (not incomplete,
+//     and no other group or input writes into its node), an optional
+//     leaf it doesn't hold, or a non-presence container of only such
+//     leaves, is absent, an empty node-set (must_absent.go, #931); a when
+//     still takes it as unknown. Over a record that is a whole document
+//     (the yang package), absent nodes and absolute paths are decided
+//     (xdoc.go). Whatever stays
 //     unknown in a when or must is reported, never passed (#652).
 //   - Over a whole instance (validate_yangson's port, xpath_ys.go): the
 //     evaluation is yangson's, with its Python semantics and the defaults
@@ -167,6 +172,12 @@ type xctx struct {
 	dummy     *xnode
 	dummyName string
 	dummyData uintptr
+	// hide, over a record, names the fields of the record's data (by its
+	// identity, hideData) that the output doesn't hold: path values put
+	// back into the record (notePathValues, #956). They are read as not
+	// there.
+	hide     map[string]bool
+	hideData uintptr
 	// nodes counts the nodes the evaluation has made, against
 	// maxWhenNodes (maxYsNodes over an instance).
 	nodes *int
@@ -186,6 +197,10 @@ type xctx struct {
 	free *[]*xctx
 	// doc is set over a record that is a whole document (xdoc.go).
 	doc *xdoc
+	// held is set when a must is evaluated over a record that holds all
+	// its data: an optional leaf it doesn't hold is absent
+	// (must_absent.go).
+	held *xheld
 }
 
 // getCtx is a context for a predicate's evaluations, from c.free if it

@@ -18,6 +18,7 @@ import (
 	"github.com/roc-ops/gottp/internal/parser"
 	"github.com/roc-ops/gottp/internal/pattern"
 	"github.com/roc-ops/gottp/internal/tmpllayout"
+	"github.com/roc-ops/gottp/internal/variable"
 )
 
 // What a TTPExportWarning removed.
@@ -49,25 +50,32 @@ const (
 // TTPExportWarning is one gottp-only feature a Python TTP export removed.
 type TTPExportWarning struct {
 	// Line is the 1-based template line: the variable's line, the line
-	// of the group's <group> tag, or the <extend> tag's line (0 when the
+	// of the group's <group> tag, or the tag's line (<extend>, and the tag
+	// a TTPExportHostKinds warning names) (0 when the
 	// export can't tell which tag it is).
 	Line int `json:"line"`
 	// Kind is what was removed: TTPExportColumn, TTPExportColumnInvalid
 	// or TTPExportYANG; TTPExportColumnGroups, what a removed column()
 	// leaves same-named groups to do; or what was kept: TTPExportExtend, an extended
 	// template the export didn't read, or TTPExportColumnInVars, a
-	// column() in a <vars> value.
+	// column() in a <vars> value; or a part kept that Python TTP runs
+	// as code or that touches the host (TTPExportHostKinds, #930).
 	Kind string `json:"kind"`
 	// Name is the match variable's name as gottp reads it (column), the
 	// group's name attribute (yang, and column-groups' first such group;
 	// "" for a group without one), the
 	// extended template's path (extend), or the template variable's name
-	// (column-in-vars).
+	// (column-in-vars); for a TTPExportHostKinds warning, the tag's
+	// name as written in lowercase ("macro", "vars", "output", "group",
+	// ...), or the match variable's name (dns).
 	Name string `json:"name"`
 	// Values are the header texts the variable's column() calls named, in
 	// template order (a call gottp reads no header from, such as column
 	// with no argument, as written), the group's yang= value, or the
-	// names of the same-named groups (column-groups).
+	// names of the same-named groups (column-groups); for a
+	// TTPExportHostKinds warning, what was found: the statement
+	// (python-code), the returner, the path or setting read
+	// (reads-file), dns or rdns.
 	Values []string `json:"values"`
 	// Message says what Python TTP won't do.
 	Message string `json:"message"`
@@ -103,6 +111,12 @@ func (w TTPExportWarning) String() string {
 // as written, with a TTPExportExtend warning: what it brings in is not
 // looked at (export that template too).
 //
+// It also warns, without changing anything, about each part it keeps
+// that Python TTP, which has no sandbox, runs as code or that touches the
+// host (#930): a <macro>, a python body gottp doesn't read as name =
+// value lines with literal values, a file, syslog or terminal returner,
+// a file read and dns or rdns (TTPExportHostKinds; hostAccess).
+//
 // Where they are is read from gottp's own compile of the template: a
 // column() is removed only from a template line gottp compiles as a
 // group's line, and only where it is a function of one of its {{ ... }}
@@ -111,7 +125,8 @@ func (w TTPExportWarning) String() string {
 // column (macro("column")), literal text, a comment and a regex holding
 // "column(" are kept as written.
 //
-// It fails when the template doesn't compile, when a line with a column()
+// It fails when the template doesn't compile (its error then also says
+// what of the above the template text holds), when a line with a column()
 // or a group with yang= can't be placed in the template text, when a
 // column() comes from somewhere the export can't rewrite (a chain() of a
 // template variable), when a chain() names a variable the export can't
@@ -121,6 +136,17 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 	text := string(template)
 	cc, skipped, err := compileForExport(text)
 	if err != nil {
+		// What Python TTP runs as code or that touches the host is read
+		// from the text, so it is still said, in the error (#952 review
+		// r952c: a jinja2 format set in a YAML body is no output gottp
+		// compiles).
+		var host []string
+		for _, w := range hostAccess(text, nil, nil) {
+			host = append(host, w.String())
+		}
+		if len(host) > 0 {
+			return nil, nil, fmt.Errorf("gottp can't compile the template, and the export finds what to remove in gottp's compiled template: %v; in Python TTP, which has no sandbox, the template also holds: %s", err, strings.Join(host, "; "))
+		}
 		return nil, nil, fmt.Errorf("gottp can't compile the template, and the export finds what to remove in gottp's compiled template: %v", err)
 	}
 	// The layout reads an <extend> as lines it can't see; the compile
@@ -136,6 +162,8 @@ func ExportTTP(template []byte) ([]byte, []TTPExportWarning, error) {
 		return nil, nil, err
 	}
 	warnings = append(warnings, unread...)
+	warnings = append(warnings, hostAccess(text, cc, layout)...)
+	sort.SliceStable(warnings, func(i, j int) bool { return warnings[i].Line < warnings[j].Line })
 
 	// The template lines whose column() calls go, and the groups whose
 	// yang= goes.
@@ -969,9 +997,18 @@ func (e varsElem) defLine(text, blank, name string, value any) int {
 // that, with the name of every other such line renamed, still gives the
 // name value in the element (matched), read in place; else, with matched
 // false, the last such line (#888).
+//
+// Before those, a python body gottp runs gives the line of the statement
+// that last sets the name, when that gives it value (pySetLine): the
+// live definition, though it doesn't read like one (k += ..., if c:
+// k = ..., a = 1; k = ...) or its value reads the name's earlier one
+// (k = k + ...), with matched true and n at least 1 (#907).
 func defIn(text, blank string, start, from, end int, name string, value any) (line, n int, matched bool) {
 	defs := varsDefRe(name).FindAllStringIndex(blank[from:end], -1)
 	lineOf := func(d []int) int { return strings.Count(blank[:from+d[0]], "\n") + 1 }
+	if line, ok := pySetLine(blank, start, from, end, name, value); ok {
+		return line, max(len(defs), 1), true
+	}
 	switch len(defs) {
 	case 0:
 		return 0, 0, false
@@ -1009,6 +1046,63 @@ func defIn(text, blank string, start, from, end int, name string, value any) (li
 		}
 	}
 	return lineOf(defs[len(defs)-1]), len(defs), false
+}
+
+// varsLoadRe finds a start tag's load attribute: its value is the
+// second or third submatch.
+var varsLoadRe = regexp.MustCompile(`(?i)\sload\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+
+// varsIncludeRe finds a start tag's include attribute.
+var varsIncludeRe = regexp.MustCompile(`(?i)\sinclude\s*=`)
+
+// pySetLine returns the line, in the template text (blank: with its
+// comments blanked), of the statement that last sets template variable
+// name in the <vars> element from start to end, whose start tag's ">" is
+// at from, when the element's body is python (no load, or load="python",
+// and no include) that gottp runs, setting name to value
+// (variable.PythonSetLine; a CDATA section's markers are blanked, so its
+// lines keep their places). It is false otherwise: the caller places the
+// definition by the lines that read like one (#907).
+func pySetLine(blank string, start, from, end int, name string, value any) (int, bool) {
+	tag := blank[start : from+1]
+	if m := varsLoadRe.FindStringSubmatch(tag); m != nil && !strings.EqualFold(strings.TrimSpace(m[1]+m[2]), "python") {
+		return 0, false
+	}
+	if varsIncludeRe.MatchString(tag) {
+		return 0, false
+	}
+	closeAt := strings.LastIndex(blank[from+1:end], "</")
+	if closeAt < 0 {
+		return 0, false
+	}
+	body := blank[from+1 : from+1+closeAt]
+	body = strings.NewReplacer("<![CDATA[", "         ", "]]>", "   ").Replace(body)
+	line, v, ok := variable.PythonSetLine(body, name)
+	if !ok || !reflect.DeepEqual(v, value) {
+		return 0, false
+	}
+	// The statement's line in the body counts "\r" as a line break
+	// (variable.PythonSetLine reads it as Python does); the template's
+	// lines count "\n" only, as the export's other warnings do (#953).
+	return strings.Count(blank[:from+1+pyLineStart(body, line)], "\n") + 1, true
+}
+
+// pyLineStart is the offset in body of the start of its line'th line
+// (from 1), with lines broken as Python reads them: at "\r\n", "\r"
+// or "\n".
+func pyLineStart(body string, line int) int {
+	off := 0
+	for ; line > 1; line-- {
+		i := strings.IndexAny(body[off:], "\r\n")
+		if i < 0 {
+			break
+		}
+		off += i + 1
+		if body[off-1] == '\r' && off < len(body) && body[off] == '\n' {
+			off++
+		}
+	}
+	return off
 }
 
 // readVarsScopes reads the template text's <vars> elements as Python TTP

@@ -223,6 +223,7 @@
 
     /** The sample-set helpers (js/samples.js): window.EditorSamples, or required under Node. */
     const Samples = (typeof module !== 'undefined' && module.exports) ? require('./samples.js') : root.EditorSamples;
+    const Problems = (typeof module !== 'undefined' && module.exports) ? require('./problems.js') : root.EditorProblems;
 
     /**
      * InputTabs draws the Input pane's tabs and switches the input editor
@@ -530,11 +531,29 @@
         /**
          * setCounts shows each tab's unmatched-line count (0 hides it):
          * counts is {input: n} for the shown samples; sampleCounts, {input:
-         * {sample: n}}, each sample's own, on the sample strip.
+         * {sample: n}}, each sample's own, on the sample strip;
+         * inProblems, {input: k}, how many of an input's counted lines
+         * Problems lists as gate 1 failures, not Notes, which its tooltip
+         * says (#906).
          */
-        setCounts(counts, sampleCounts) {
+        setCounts(counts, sampleCounts, inProblems) {
             this.counts = counts || {};
             this.sampleCounts = sampleCounts || {};
+            this.countsInProblems = inProblems || {};
+            this.render();
+        }
+
+        /**
+         * setCountsInProblems updates only how many of each count Problems
+         * lists (setCounts's inProblems), as a newer library verdict
+         * says; the same numbers render nothing.
+         */
+        setCountsInProblems(inProblems) {
+            const next = inProblems || {};
+            if (JSON.stringify(next) === JSON.stringify(this.countsInProblems || {})) {
+                return;
+            }
+            this.countsInProblems = next;
             this.render();
         }
 
@@ -1044,7 +1063,8 @@
                 const n = document.createElement('span');
                 n.className = 'tab-count';
                 n.textContent = String(count);
-                n.title = `${count} unmatched line${count === 1 ? '' : 's'}`;
+                // Another sample's lines are its own parse's notes (#585).
+                n.title = Problems.unmatchedTitle(count, 0);
                 b.append(n);
             }
             b.addEventListener('click', () => (this.sampleMode ? this.select(name) : this.selectSample(name)));
@@ -1094,7 +1114,7 @@
                 const count = document.createElement('span');
                 count.className = 'tab-count';
                 count.textContent = String(n);
-                count.title = `${n} unmatched line${n === 1 ? '' : 's'}`;
+                count.title = Problems.unmatchedTitle(n, (this.countsInProblems || {})[name] || 0);
                 b.append(count);
             }
             if (!extra.inert) {

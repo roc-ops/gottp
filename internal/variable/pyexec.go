@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/roc-ops/gottp/internal/memlimit"
 )
 
 // A python <vars> body is run by Python TTP's load_python_exec with exec.
@@ -75,6 +77,61 @@ type pyInterp struct {
 	// so += and a skipped statement find them in time linear in them.
 	pos              map[string]int
 	holders, sharers map[int]map[string]bool
+	// memErr is set when a + or += would take the compile past its
+	// memory limit (Loader.Mem, #929); the run stops with it.
+	memErr error
+	// cur is the statement running, which a memory error names; lines,
+	// the line of the statement that last set each name (#907).
+	cur   *pyStmt
+	lines map[string]int
+}
+
+// memCheck reports whether the + or += of statement st may make a and b's
+// sum, a value of their sizes together, under the compile's memory
+// limit; when it may not, it sets in.memErr. For a list a extended in
+// place (inplace), b's items and the arrays the list grows out of count
+// (memlimit.Meter.Grow); else all of the sum counts, as it may be kept
+// beside a and b. In s = s + t, where it isn't, the budget, once spent,
+// is re-based on the live heap (memlimit.Meter.Check), so that a value
+// grown a little at a time doesn't run out of it.
+func (in *pyInterp) memCheck(a, b pyVal, st *pyStmt, inplace bool) bool {
+	if in.l == nil || in.l.Mem == nil || in.memErr != nil {
+		return in.memErr == nil
+	}
+	sa, sb := pySize(a.v), pySize(b.v)
+	what := "a + or +="
+	if st == nil {
+		st = in.cur
+	}
+	if st != nil {
+		what = fmt.Sprintf("line %q", shorten(in.text(st), 60))
+	}
+	desc := func(n int64) string { return fmt.Sprintf("%s would make %s", what, memlimit.Size(n)) }
+	var err error
+	if inplace {
+		err = in.l.Mem.Grow(3*sb, sa+sb, desc)
+	} else {
+		err = in.l.Mem.Check(sa+sb, func() string { return desc(sa + sb) })
+	}
+	if err != nil {
+		in.memErr = err
+		return false
+	}
+	return true
+}
+
+// pySize is the bytes a string's or list's sum takes: a string's
+// length, 16 for each item of a list or tuple; 0 for anything else.
+func pySize(v interface{}) int64 {
+	switch x := v.(type) {
+	case string:
+		return int64(len(x))
+	case []interface{}:
+		return int64(len(x)) * 16
+	case pyTuple:
+		return int64(len(x)) * 16
+	}
+	return 0
 }
 
 func (in *pyInterp) set(name string, v pyVal) {
@@ -95,6 +152,11 @@ func (in *pyInterp) set(name string, v pyVal) {
 	in.kind[name] = v.kind
 	in.id[name] = v.id
 	in.shares[name] = v.shares
+	if in.cur != nil {
+		in.lines[name] = in.cur.line
+	} else {
+		delete(in.lines, name)
+	}
 	if len(v.unsure) > 0 {
 		in.unsure[name] = true
 	} else {
@@ -132,8 +194,10 @@ func (in *pyInterp) skip(st *pyStmt) {
 func (in *pyInterp) skipText(text string, roots []string, any bool) {
 	names := in.touched(roots)
 	if any {
-		// It may set any name, the ones it names (def f) among them.
+		// It may set any name, the ones it names (def f) among them,
+		// so no earlier statement is sure to have set one last.
 		in.anyUnsure = true
+		clear(in.lines)
 	}
 	in.l.Skipped = append(in.l.Skipped, text)
 	in.l.skippedNames = append(in.l.skippedNames, names)
@@ -219,6 +283,9 @@ func (in *pyInterp) block(stmts []*pyStmt) error {
 		if err := in.stmt(st); err != nil {
 			return err
 		}
+		if in.memErr != nil {
+			return in.memErr
+		}
 	}
 	return nil
 }
@@ -227,6 +294,7 @@ func (in *pyInterp) stmt(st *pyStmt) error {
 	if testHookLine != nil {
 		testHookLine()
 	}
+	in.cur = st
 	if st.deep {
 		in.skip(st)
 		return nil
@@ -344,6 +412,9 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 	if a.kind == pyList && (v.kind == pyList || v.kind == pyTupleKind) {
 		// list += iterable extends the list in place: every name holding
 		// it sees it.
+		if !in.memCheck(a, v, st, true) {
+			return nil
+		}
 		// Every name holding the list holds its items: appending to them
 		// in place (amortized, as Python's list does) changes no other
 		// value.
@@ -365,6 +436,9 @@ func (in *pyInterp) augmented(st *pyStmt) error {
 				in.warnUnsure(other, text, unsure)
 			}
 		}
+		return nil
+	}
+	if !in.memCheck(a, v, st, false) {
 		return nil
 	}
 	sum, err := pyAdd(a, v)
@@ -716,6 +790,9 @@ func (in *pyInterp) evalRes(n *pyNode) (pyRes, error) {
 		if b.err != nil {
 			return b, nil
 		}
+		if !in.memCheck(a.pyVal, b.pyVal, nil, false) {
+			return pyRes{err: errPyEval}, nil
+		}
 		s, err := pyAdd(a.pyVal, b.pyVal)
 		if err != nil {
 			return pyRes{err: err}, nil
@@ -980,6 +1057,7 @@ func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
 		pos:     map[string]int{},
 		holders: map[int]map[string]bool{},
 		sharers: map[int]map[string]bool{},
+		lines:   map[string]int{},
 	}
 	if pyHasAnnotations(stmts) {
 		in.nextID++
@@ -1001,6 +1079,31 @@ func (l *Loader) runPython(src string, stmts []*pyStmt) (*pyInterp, error) {
 		stmts = stmts[1:]
 	}
 	return in, in.block(stmts)
+}
+
+// PythonSetLine runs data, a python <vars> body, as LoadPython does,
+// and returns the 1-based line, in data, of the statement that last set
+// name, and the value it gave name: the definition the value comes from,
+// though the line doesn't read like one (k += ..., if c: k = ..., a = 1;
+// k = ...) or the value reads name's earlier one (k = k + ...). ok is
+// false when gottp can't tell: the body doesn't load, doesn't set name,
+// or a statement gottp doesn't run may set it (#907).
+func PythonSetLine(data, name string) (line int, value interface{}, ok bool) {
+	src := pyNormalize(data)
+	stmts, _, err := pyParse(src)
+	if err != nil {
+		return 0, nil, false
+	}
+	in, err := NewLoader().runPython(src, stmts)
+	if err != nil || in.unsure[name] {
+		return 0, nil, false
+	}
+	v, set := in.vals[name]
+	line = in.lines[name]
+	if !set || line == 0 {
+		return 0, nil, false
+	}
+	return line, v, true
 }
 
 // SkippedNames are the names each statement in Skipped may set, in the

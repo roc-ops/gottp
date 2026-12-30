@@ -39,7 +39,7 @@ func TestExtendMacroFromAPI(t *testing.T) {
 	}
 	found := false
 	for _, w := range ct.GetWarnings() {
-		found = found || strings.Contains(w, `<extend macro="ren">: no <macro> of the template defines "ren"`)
+		found = found || strings.Contains(w, `<extend macro="ren">: no <macro> of the template that loads defines "ren"`)
 	}
 	if !found {
 		t.Errorf("warnings %q", ct.GetWarnings())

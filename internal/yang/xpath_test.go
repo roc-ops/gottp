@@ -366,6 +366,12 @@ func runYangsonFeatures(t *testing.T, py, dir, module, features string, docs []i
 	if len(lines) != len(docs) {
 		t.Fatalf("yangson gave %d verdicts for %d documents:\n%s", len(lines), len(docs), out)
 	}
+	for i, l := range lines {
+		if yangsonTimedOut(l) {
+			// No verdict, never an agreement.
+			t.Errorf("document %d: no yangson verdict: %s", i, l)
+		}
+	}
 	return lines
 }
 

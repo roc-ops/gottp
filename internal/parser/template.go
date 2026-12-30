@@ -14,6 +14,7 @@ import (
 
 	"github.com/roc-ops/gottp/internal/call"
 	"github.com/roc-ops/gottp/internal/macro"
+	"github.com/roc-ops/gottp/internal/memlimit"
 	"github.com/roc-ops/gottp/internal/pyjson"
 	"github.com/roc-ops/gottp/internal/sandbox"
 	"github.com/roc-ops/gottp/internal/variable"
@@ -40,6 +41,8 @@ type Template struct {
 	goMacro func(name string) bool
 	// skipFiles is Options.SkipFiles.
 	skipFiles func(what string)
+	// mem is Options.Mem.
+	mem       *memlimit.Meter
 	Macros    []*Macro
 	Templates []*Template // child templates
 
@@ -77,6 +80,9 @@ type Options struct {
 	// (sandbox.Policy.Skip): the template is read as if they added
 	// nothing.
 	SkipFiles func(what string)
+	// Mem, when set, bounds the memory the template's <vars> and
+	// <lookup> bodies may take as they load (#929).
+	Mem *memlimit.Meter
 }
 
 // policy is the template's side-effect policy.
@@ -1122,6 +1128,7 @@ func ParseTemplateWithOptions(templateText string, opts Options) (*Template, err
 	tmpl := &Template{
 		goMacro:       opts.GoMacro,
 		skipFiles:     opts.SkipFiles,
+		mem:           opts.Mem,
 		Name:          "_root_template_",
 		ResultsMethod: "per_input",
 		PathChar:      ".",
@@ -1453,7 +1460,7 @@ func (t *Template) parseElements(elements []xmlElement) error {
 
 		switch tagName {
 		case "template":
-			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.policy(), t.goMacro)
+			childTmpl, err := parseChildTemplate(elem, len(t.Templates), t.BasePath, t.policy(), t.goMacro, t.mem)
 			if err != nil {
 				return err
 			}
@@ -2334,7 +2341,11 @@ func (t *Template) parseVars(elem xmlElement) error {
 	var top []string
 	if strings.TrimSpace(elem.Content) != "" || included != nil {
 		loader := variable.NewLoader()
+		loader.Mem = t.mem
 		vars, err := loader.LoadTag(elem.Content, included, load, attrs["key"])
+		if errors.Is(err, memlimit.ErrLimit) {
+			return fmt.Errorf("<vars>: %w", err)
+		}
 		order = loader.KeyOrder(vars)
 		top = loader.TopKeyOrder(vars)
 		t.Warnings = append(t.Warnings, loader.Warnings...)
@@ -2596,7 +2607,7 @@ func skippedNamesClause(names []string) string {
 // its index ("0", "1", ...), as Python TTP's parse_template names it. It
 // has its parent's base_path unless it sets its own, as Python TTP passes
 // the parent's base_path to its child templates.
-func parseChildTemplate(elem xmlElement, index int, basePath string, policy sandbox.Policy, goMacro func(string) bool) (*Template, error) {
+func parseChildTemplate(elem xmlElement, index int, basePath string, policy sandbox.Policy, goMacro func(string) bool, mem *memlimit.Meter) (*Template, error) {
 	sandboxed := policy.Enabled
 	// Python TTP builds a nested template as a template of its own, which
 	// expands its own <extend> tags with its own macros.
@@ -2609,6 +2620,7 @@ func parseChildTemplate(elem xmlElement, index int, basePath string, policy sand
 	childTmpl := &Template{
 		goMacro:       goMacro,
 		skipFiles:     policy.Skip,
+		mem:           mem,
 		Warnings:      extendWarnings,
 		Sandbox:       sandboxed,
 		Name:          strconv.Itoa(index),

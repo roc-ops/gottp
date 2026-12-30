@@ -153,6 +153,12 @@
 // which fails the compile, with an error matching ErrSandbox, on any side
 // effect, and load saved bytes from such a source with
 // LoadCompiledTemplateWithOptions. Without it gottp does what TTP does.
+// Sandbox also bounds what such a template may take from the host
+// (MacroLimits): each macro call's steps and time, the whole parse's time
+// (30 s), and the values its macros' built-ins make, 1 GiB by default
+// (MacroLimits.ParseAlloc, the parse's own budget), which also bounds the
+// compile's <vars> and <lookup> bodies. A parse that goes over it fails
+// with an error matching ErrMemoryLimit and ErrSandbox.
 //
 // # Examples
 //

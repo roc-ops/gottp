@@ -349,3 +349,105 @@ test('with a library open, the unmatched line gate 1 fails counts once: 1 proble
     assert.equal(ids['notes-list'].children.length, 0);
     assert.equal(ids['status-problems'].textContent, '● 1 problem');
 });
+
+// ------------------------- a single-command parser's input name (#905)
+
+test('a single-command parser: the editor\'s own rows on its input name the shown sample, as the library rows do (#905)', () => {
+    const all = P.collectProblems({
+        inputs: { Default_Input: 'a\nb\nc\n' },
+        sourceMap: { Inputs: { Default_Input: unmatchedMap(3, [1, 2]) } },
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [2] }], warnings: [], input: 'core-1' },
+        guard: { findings: [{ kind: 'ipv4', preview: '203.0.113.x', file: 'p/samples/core-1.txt', line: 1, column: 1 }], input: 'core-1' },
+        inputLabels: { Default_Input: 'core-1' },
+    });
+    assert.deepEqual(all.map(p => P.problemLocation(p)), ['core-1 2', 'core-1 1:1', 'core-1 3']);
+    // What a row is on doesn't change: its jump still goes to the editor's input.
+    const note = all.find(p => p.kind === 'unmatched');
+    assert.equal(note.input, 'Default_Input');
+    assert.equal(note.inputLabel, 'core-1');
+});
+
+test('no input labels (a scratch pad, a multi-input parser): the location is the input\'s name, as before (#905)', () => {
+    const base = { inputs: { Default_Input: 'a\n' }, sourceMap: { Inputs: { Default_Input: unmatchedMap(1, [0]) } } };
+    assert.deepEqual(P.collectProblems(base).map(p => P.problemLocation(p)), ['Default_Input 1']);
+    const other = P.collectProblems(Object.assign({}, base, { inputLabels: { arp: 'set-1' } }));
+    assert.deepEqual(other.map(p => P.problemLocation(p)), ['Default_Input 1'], 'a label for another input changes nothing');
+    // A row that names its sample (#585) keeps input/sample.
+    assert.equal(P.problemLocation({ input: 'routes', sample: 'r2', line: 4 }), 'routes/r2 4');
+});
+
+// ---------------------------- what an input tab's count counts (#906)
+
+test('unmatchedSplit: each input\'s unmatched lines, and how many of them gate 1 lists in Problems (#906)', () => {
+    const src = {
+        inputs: { arp: 'x\ny\n', intf: 'x\ny\n' },
+        sourceMap: { Inputs: { arp: unmatchedMap(2, [0]), intf: unmatchedMap(2, [0, 1]) } },
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, input: 'intf', lines: [1, 2] }], warnings: [], input: 'set-1' },
+    };
+    assert.deepEqual(JSON.parse(JSON.stringify(P.unmatchedSplit(src))), { arp: { lines: 1, inProblems: 0 }, intf: { lines: 2, inProblems: 2 } });
+    assert.deepEqual(JSON.parse(JSON.stringify(P.unmatchedSplit({}))), {});
+});
+
+test('unmatchedTitle says where the counted lines are listed (#906)', () => {
+    assert.equal(P.unmatchedTitle(1, 0), '1 unmatched line, listed in Notes');
+    assert.equal(P.unmatchedTitle(2, 0), '2 unmatched lines, listed in Notes');
+    assert.equal(P.unmatchedTitle(1, 1), '1 unmatched line, listed in Problems (gate 1 fails it)');
+    assert.equal(P.unmatchedTitle(3, 3), '3 unmatched lines, listed in Problems (gate 1 fails them)');
+    assert.equal(P.unmatchedTitle(3, 1), '3 unmatched lines: 1 listed in Problems (gate 1 fails it), 2 in Notes');
+    assert.equal(P.unmatchedTitle(4, 2), '4 unmatched lines: 2 listed in Problems (gate 1 fails them), 2 in Notes');
+});
+
+test('the Notes footer says how many more unmatched lines Problems lists; with none in Notes it stays hidden (#906)', () => {
+    const { app, ids } = setup();
+    app.problemSources = {
+        inputs: { Default_Input: 'a\nb\nc\n' },
+        sourceMap: { Inputs: { Default_Input: unmatchedMap(3, [1, 2]) } },
+    };
+    app.setLibraryProblems([{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [2] }], [], 'edge-1');
+    assert.equal(ids['problems-unmatched'].hidden, false);
+    assert.equal(ids['problems-unmatched'].textContent, '1 unmatched line (1 more in Problems: gate 1 fails it)');
+    app.setLibraryProblems([{ rule: 'unmatched-line', message: UNMATCHED_FAIL, lines: [2, 3] }], [], 'edge-1');
+    assert.equal(ids['problems-unmatched'].hidden, true);
+    app.setLibraryProblems([], [], null);
+    assert.equal(ids['problems-unmatched'].textContent, '2 unmatched lines');
+});
+
+test('problemInputLabels: only a single-command library parser\'s one input is named by its shown sample (#905)', () => {
+    const { app } = setup();
+    const tabs = (sample, capture, name) => ({ isSampleMode: () => sample, isCaptureMode: () => capture, activeName: () => name });
+    app.inputTabs = tabs(true, false, 'core-1');
+    assert.deepEqual(JSON.parse(JSON.stringify(app.problemInputLabels({ Default_Input: 'a\n' }))), { Default_Input: 'core-1' });
+    assert.equal(app.problemInputLabels({ a: '', b: '' }), null);
+    app.inputTabs = tabs(true, true, 'arp');
+    assert.equal(app.problemInputLabels({ arp: '' }), null, 'a capture\'s tab is its input');
+    app.inputTabs = tabs(false, false, 'Default_Input');
+    assert.equal(app.problemInputLabels({ Default_Input: '' }), null, 'the scratch pad');
+});
+
+test('a capture tab\'s count: every unmatched line, with how many Problems lists as gate 1 failures (#906)', () => {
+    const { app } = setup();
+    const got = [];
+    Object.assign(app, {
+        clearInputDecorations: () => {},
+        buildInputNavigation: () => {},
+        inputTabs: { isSampleMode: () => true, isCaptureMode: () => true, modelOf: () => null, setCounts: (...a) => got.push(JSON.parse(JSON.stringify(a))) },
+    });
+    app.problemSources = {
+        inputs: { arp: 'x\ny\n', intf: 'x\ny\n' },
+        library: { failures: [{ rule: 'unmatched-line', message: UNMATCHED_FAIL, input: 'intf', lines: [1] }], warnings: [], input: 'set-1' },
+    };
+    app.visualizeSourceMap({ Inputs: { arp: unmatchedMap(2, [0]), intf: unmatchedMap(2, [0, 1]) } });
+    assert.deepEqual(got, [[{ arp: 1, intf: 2 }, {}, { arp: 0, intf: 1 }]]);
+});
+
+test('a library verdict after the parse updates the capture tabs\' tooltips (#906)', () => {
+    const { app } = setup();
+    const got = [];
+    app.inputTabs = { captures: [{ name: 'arp' }, { name: 'intf' }], isSampleMode: () => true, isCaptureMode: () => true, setCountsInProblems: m => got.push(JSON.parse(JSON.stringify(m))) };
+    app.problemSources = {
+        inputs: { arp: 'x\ny\n', intf: 'x\ny\n' },
+        sourceMap: { Inputs: { arp: unmatchedMap(2, [0]), intf: unmatchedMap(2, [0, 1]) } },
+    };
+    app.setLibraryProblems([{ rule: 'unmatched-line', message: UNMATCHED_FAIL, input: 'intf', lines: [1, 2] }], [], 'set-1');
+    assert.deepEqual(got, [{ arp: 0, intf: 2 }]);
+});

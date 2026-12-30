@@ -301,22 +301,65 @@ under one is required there.
 must
 ~~~~
 
-A ``must`` (RFC 7950 7.5.3) on a data node, its own or one a ``refine`` adds,
-is evaluated with the node as the context node, on each data node of the
-record it is on: each list entry and leaf-list element, a leaf's value, a
-container, and the record itself when the node the ``yang`` path names has
-one. It is evaluated by the same XPath evaluator as a ``when``, so it is true,
-false or unknown in the same cases. False is an error, with the statement's
-``error-message`` when it has one; unknown is a warning that the ``must``
-isn't checked (``Field 'hi' has must ". >= ../lo", which gottp can't decide
-here (...), so it isn't checked``), typically for a ``must`` that reads a
-node the record doesn't hold. This is yangson's check (``validate_yangson``
-checks the same statements on the same nodes), except that gottp reports
-every false ``must``, where yangson stops at the first, and warns where it
-can't decide over a record, where yangson, which sees a whole instance and
-supplies defaults, decides. A ``must`` a ``deviation`` adds, replaces or
-deletes is not applied; a warning says the node's ``must`` statements aren't
-checked.
+A ``must`` (RFC 7950 7.5.3) on a data node, its own or one a ``refine``
+adds, is evaluated with the node as the context node, on each data node of
+the record it is on: each list entry and leaf-list element, a leaf's value,
+a container, and the record itself when the node the ``yang`` path names has
+one. It is evaluated by the same XPath evaluator as a ``when``, so it is
+true, false or unknown in the same cases. False is an error, with the
+statement's ``error-message`` when it has one; unknown is a warning that the
+``must`` isn't checked (``Field 'hi' has must ". >= ../lo", which gottp
+can't decide here (...), so it isn't checked``), typically for a ``must``
+that reads a node the record doesn't hold. An optional leaf the record
+doesn't hold, or a non-presence container holding only such leaves, is
+absent, an empty node-set, so ``not(ds/node) or ds/node = us/node`` is
+decided when neither leaf is there (#931). A missing leaf isn't taken as
+absent, so a ``must`` that needs it stays unknown (one the held data decides
+on its own is still decided), when the record holds only part of its data,
+when another group of the template saves at the record's node or below it (a
+``_`` segment is skipped, so a parent saves into its ``_`` child's node, and
+an unnamed child into its parent's), when the record holds a path value
+(``a`` in ``top.{{ a }}``, which the output holds as a key rather than a
+leaf; a variable filling the bound list's own key segment and named as the
+key, ``k`` in ``top.ent.{{ k }}``, is the key leaf and doesn't count; a
+path value is never read as the record holds it, since the output doesn't
+hold it as a leaf: where the path the record was saved at, its keys as the
+output has them, names the node exactly from the module's top node down
+(a ``*`` in a key value is its text, a ``*`` on a container's segment or
+on a list's name or key segment makes a list where the output has the
+container or the list's keyed map, and segments above the top node are a
+prefix, #785), the
+path value is absent there and the ``must`` is decided, and otherwise a
+``must`` that reads it stays unknown, #956), when the group itemizes its
+records (with an
+``itemize`` attribute or function, any ``chain``, or a ``functions`` that
+names a variable whose value is known only when it runs: one the parse
+passes or the template is compiled with, a getter, or, when the group's
+functions are read from the datum's variables (with the parse's own group
+functions, or when the parse passes a variable the group's functions or
+defaults read), any name a ``record``, ``count`` or ``gpvlookup(...,
+record=...)`` of the template may save, whatever its shape (``gpvlookup``
+saves under its ``record`` as the run keys it, so ``record=True`` saves
+``true`` and ``record=None`` saves ``null``), or any name at all when the
+template calls a match function the parse or the compile registers of its
+own with keyword arguments, or under a name that always gets them
+(``record``, ``set``, ``lookup``, ``gpvlookup`` and the like), which may
+then save one; a template variable whose own value can't itemize, or a name
+no variable can have, such as a function's own, is read as it is), when
+another group's ``itemize`` path saves at the node, above it or below it,
+when a ``<vars name>`` path saves at the node or below it, or above it with
+a variable named as the node's key there or at a dynamic path, when any
+group of the template has a ``chain`` or a ``functions`` that names such a
+variable, when several inputs merge into one ``per_template`` result, or
+when an ``<output>`` has a macro or functions, which may change the results
+after they are validated, and for a mandatory leaf, a key, a leaf with a
+default, a leaf-list, a list, a presence container and a node above the
+record. This is yangson's check (``validate_yangson`` checks the same
+statements on the same nodes), except that gottp reports every false
+``must``, where yangson stops at the first, and warns where it can't decide
+over a record, where yangson, which sees a whole instance and supplies
+defaults, decides. A ``must`` a ``deviation`` adds, replaces or deletes is
+not applied; a warning says the node's ``must`` statements aren't checked.
 
 List keys and unique
 ~~~~~~~~~~~~~~~~~~~~
@@ -495,11 +538,15 @@ changes it:
   and an out-of-range error on item 1. What the record's child groups save
   into the merged dict, and the keys the record doesn't have, come from that
   dict, so the children's data is checked with the record.
-* With ``itemize``, the records the values come from are checked, not the
-  itemized values. When the group has child groups, their records have no
-  dict to go into (the path holds the itemized values), so only the fields
-  the record holds are checked: their types and restrictions, not the keys
-  and other nodes it lacks.
+* With ``itemize``, the records the values come from are checked, and the
+  itemized values at the group's node too: a value that isn't a record where
+  YANG has a container or a list entry is an error (``'top.sys[0]' in the
+  output of input 'Default_Input' is "x", not a record, where YANG has an
+  instance of the container 'sys' there``, #958). Values itemized into a
+  leaf-list are checked as its elements on the records. When the group has
+  child groups, their records have no dict to go into (the path holds the
+  itemized values), so only the fields the record holds are checked: their
+  types and restrictions, not the keys and other nodes it lacks.
 
 Where an error came from
 ------------------------

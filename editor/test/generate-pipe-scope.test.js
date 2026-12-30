@@ -195,3 +195,75 @@ test('#920 the template scopes with a "_" parent: _start_ on its own header, _en
     const voids = /<group void="">\n([\s\S]*?)<\/group>/.exec(tpl);
     assert.ok(!voids || !/Sensor|Fan/.test(voids[1]), tpl);
 }));
+
+// --- #944 item 2: an unseen same-width table after a scoped one ---
+//
+// Known limit. An unseen same-width table under another header, right
+// after a scoped table (between two known ones, or after the last), is
+// read into the scoped group still open when its row line reads the
+// unseen header too: a silent wrong value (#944 item 2, #918 item 4, #813
+// item 5). Ending the group on its closing frame was tried (#955) and
+// left out: a "+---+" frame under the last row is the frame a table
+// draws between row groups too (a grid table frames every row, others
+// frame groups of rows), and no sample shows which one it is. The
+// samples of a table followed by an unseen one are the same as those of
+// a table whose unseen output frames two groups of rows, which reads
+// right today: an _end_ on the frame would leave the second group's rows
+// unmatched (loud on valid output, its rows dropped). Pinned both ways,
+// so a fix shows and the valid shapes stay right.
+
+// unseenAfter: tables with an unseen same-width table under header head
+// right after table k (its rows the shape of table k's, first cell
+// changed).
+function unseenAfter(tables, k, head) {
+    const vrows = tables[k][1].map(R => [R[0] + '9', ...R.slice(1)]);
+    return { tables: tables.slice(0, k + 1).concat([[head, vrows]], tables.slice(k + 1)), vrows };
+}
+// readInto: the unseen table's rows read at a known table's path.
+function readInto(out, known, vrows) {
+    const paths = known.map(([, rows]) => pathOf(out, rows));
+    return records(out).some(([p, x]) => vrows.some(R => has(x, R)) && paths.some(s => s.has(p)));
+}
+for (const style of ['eq', 'md']) {
+    test(`#944 item 2 known limit (${style}): an unseen same-width table after a scoped one is read into its group`, withEngine(async (t, bridge) => {
+        const tables = SCOPED[0][2];
+        const tpl = gc.heuristicTemplate([sample('s', draw(style, '', tables, null))]);
+        // (A header the row line reads: a header it doesn't read is left
+        // unmatched, loud.)
+        const { tables: u, vrows } = unseenAfter(tables, 1, ['Psu0', 'Zone']);
+        const ru = await check(bridge, [sample('u', draw(style, '', u, null))], tpl);
+        assert.equal(ru.gate1.passed && readInto(ru.samples[0].output, tables, vrows), true, 'fixed? drop this pin\n' + JSON.stringify(ru.samples[0].output) + '\n' + tpl);
+    }));
+}
+
+// The valid shapes an _end_ on the closing frame broke (#955 review):
+// unseen output that frames rows, or groups of rows, of a scoped table
+// is read right.
+const G2 = 8;
+const gr = cs => '|' + cs.map(c => ' ' + c.padEnd(G2 - 1)).join('|') + '|';
+const GD = '+' + Array(2).fill('-'.repeat(G2)).join('+') + '+';
+const GE = '+' + Array(2).fill('='.repeat(G2)).join('+') + '+';
+const grid = (h, rows) => [GD, gr(h), GE, ...rows.flatMap(R => [gr(R), GD])];
+const framed = (h, rows) => [GD, gr(h), GE, ...rows.map(gr), GD];
+const groups = (h, a, b) => [GD, gr(h), GE, ...a.map(gr), GD, ...b.map(gr), GD];
+const SR = [['mgmt', '41'], ['rear', '38']], PR = [['eth0', 'up'], ['eth1', 'down']];
+const SH = ['Sensor', 'Temp'], PH = ['Port', 'State'];
+const FRAMES = [
+    ['grid, one row per table', [[...grid(SH, [SR[0]]), '', ...grid(PH, [PR[0]])]], [...grid(SH, SR), '', ...grid(PH, PR)], [[SH, SR], [PH, PR]]],
+    ['grid, one row per table, two samples', [[...grid(SH, [SR[0]]), '', ...grid(PH, [PR[0]])], [...grid(SH, [SR[1]]), '', ...grid(PH, [PR[1]])]], [...grid(SH, SR), '', ...grid(PH, PR)], [[SH, SR], [PH, PR]]],
+    ['grid, one table per sample', [grid(SH, [SR[0]]), grid(PH, [PR[0]])], grid(SH, SR), [[SH, SR]]],
+    ['framed, one row per table, unseen row groups', [[...framed(SH, [SR[0]]), '', ...framed(PH, [PR[0]])]], [...groups(SH, [['core', '12']], [['top', '9']]), '', ...framed(PH, [['xe5', 'idle']])], [[SH, [['core', '12'], ['top', '9']]], [PH, [['xe5', 'idle']]]]],
+    ['framed, two rows per table, unseen row groups', [[...framed(SH, SR), '', ...framed(PH, PR)]], [...groups(SH, [['core', '12']], [['top', '9']]), '', ...framed(PH, [['xe5', 'idle']])], [[SH, [['core', '12'], ['top', '9']]], [PH, [['xe5', 'idle']]]]],
+    ['framed, two rows per table, unseen row groups second', [[...framed(PH, PR), '', ...framed(SH, SR)]], [...framed(PH, [['xe5', 'idle']]), '', ...groups(SH, [['core', '12']], [['top', '9']])], [[PH, [['xe5', 'idle']]], [SH, [['core', '12'], ['top', '9']]]]],
+];
+for (const [name, seen, unseen, utables] of FRAMES) {
+    test(`#944 item 2 (#955): ${name}: the unseen output is read right`, withEngine(async (t, bridge) => {
+        const samples = seen.map((lines, q) => sample('s' + q, lines));
+        const tpl = gc.heuristicTemplate(samples);
+        const r = await check(bridge, samples, tpl);
+        assert.equal(r.gate1.passed, true, JSON.stringify(r.gate1.failures) + '\n' + tpl);
+        const ru = await check(bridge, [sample('u', unseen)], tpl);
+        assert.equal(ru.gate1.passed, true, JSON.stringify(ru.gate1.failures) + '\n' + tpl);
+        assert.deepEqual(judge(ru.samples[0].output, utables, 0, null), [], JSON.stringify(ru.samples[0].output) + '\n' + tpl);
+    }));
+}

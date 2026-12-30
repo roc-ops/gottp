@@ -5,7 +5,9 @@
  * failures, refines it with the model, binds an inferred schema (gate 2),
  * and in library mode saves it as a generated, unapproved parser.
  *
- * - The heuristic (GenerateCore.heuristicTemplate) always runs.
+ * - The heuristic always runs, through GenerateCore.heuristicCandidate:
+ *   the key=value readings of #984 only where they change no gate 1
+ *   verdict on the samples, else generate-core/60's template.
  * - The model is opt-in, from one of two sources: in this browser
  *   (Qwen2.5-Coder-3B through WebLLM, js/generate-webllm.js; nothing
  *   downloads until the person clicks Download), or a model server the
@@ -986,8 +988,10 @@
         } catch (err) {
             allowlistVersion = undefined;
         }
-        const heuristicTemplate = GC.heuristicTemplate(a.samples, { explain: !!a.explain, allowlistVersion });
-        const heuristic = withMeta(await GC.checkCandidate(a.engine, a.source, heuristicTemplate, { generator: 'heuristic' }), { label: 'heuristic' });
+        // (The key=value readings of #984 only where generate-core/60's
+        // template passes gate 1: heuristicCandidate.)
+        const heuristic = withMeta(await GC.heuristicCandidate(a.engine, a.source, a.samples, { explain: !!a.explain, allowlistVersion }), { label: 'heuristic' });
+        const heuristicTemplate = heuristic.template;
         const out = [heuristic];
         let blocked = null;
         const stale = a.runner ? await refreshRunner(a.runner, step) : '';
@@ -1603,7 +1607,7 @@
             const note = this.ui.note.value;
             await this.run(async signal => {
                 this.setStatus('The model is refining the template…');
-                const failures = check ? check.gate1.failures : (await GC.checkCandidate(this.engine, src.check, template, { generator })).gate1.failures;
+                const failures = check ? check.gate1.failures : (await GC.checkCandidate(this.engine, src.check, template, { generator, keyValue: this.keyValue() })).gate1.failures;
                 const c = await refineCandidate({
                     engine: this.engine, source: src.check, samples: src.samples, runner: this.runner, template, generator, failures, note,
                     command: src.command, referenceDoc: doc && doc.text, signal, round: ++this.refineRound, onStep: t => this.setStatus(t),
@@ -1637,6 +1641,15 @@
             const src = this.source();
             if (src.error) return;
             this.load(c, src);
+        }
+
+        /**
+         * keyValue: the candidate shown is a heuristic template built with
+         * the #984 readings on (heuristicCandidate's 'kept'), so a check of
+         * it uses that build's rows in doubt.
+         */
+        keyValue() {
+            return !!(this.current && this.current.candidate && this.current.candidate.keyValue === 'kept');
         }
 
         /** load shows a checked candidate in Template (no question asked). */
@@ -1689,7 +1702,7 @@
             }
             const seq = ++this.checkSeq;
             const template = this.templateText();
-            const c = await GC.checkCandidate(this.engine, src.check, template, { generator: this.current.generator });
+            const c = await GC.checkCandidate(this.engine, src.check, template, { generator: this.current.generator, keyValue: this.keyValue() });
             if (seq !== this.checkSeq || !this.current) return;
             c.docUsed = this.current.candidate.docUsed;
             c.label = this.current.candidate.label;
@@ -1760,7 +1773,7 @@
                 this.setTemplate(r.template);
                 this.keepDraftSchema();
                 const generator = this.current.generator;
-                const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator });
+                const c = await GC.checkCandidate(this.engine, Object.assign({}, src.check, { schema: r.schema }), r.template, { generator, keyValue: this.keyValue() });
                 if (key !== this.contextKeyNow() || !this.current) return;
                 c.docUsed = this.current.candidate.docUsed;
                 c.label = this.current.candidate.label;

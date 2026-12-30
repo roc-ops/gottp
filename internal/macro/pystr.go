@@ -132,7 +132,7 @@ var (
 	pyLen  = starlark.NewBuiltin("len", pyLenBuiltin)
 )
 
-// str(object=''), as Python's: Python's text of a value. Any other call
+// str(object=""), as Python's: Python's text of a value. Any other call
 // is Starlark's str.
 func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	if len(kwargs) == 0 {
@@ -140,6 +140,9 @@ func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 		case 0:
 			return starlark.String(""), nil
 		case 1:
+			if err := ctorCheck(thread, "str", args, 0); err != nil {
+				return nil, err
+			}
 			return starlark.String(pyStrOf(args[0])), nil
 		}
 	}
@@ -149,6 +152,9 @@ func pyStrBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 // repr(object), as Python's.
 func pyReprBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	if len(args) == 1 && len(kwargs) == 0 {
+		if err := reprCheck(thread, "repr()", args[0]); err != nil {
+			return nil, err
+		}
 		return starlark.String(pyReprOf(args[0])), nil
 	}
 	return starlark.Call(thread, starlark.Universe["repr"], args, kwargs)
@@ -225,18 +231,20 @@ func pyIndexBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 		y, _ = boolNumber(y)
 	}
 	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
-		r := []rune(string(s))
 		i, err := starlark.AsInt32(y)
 		if err != nil {
 			return nil, fmt.Errorf("TypeError: string indices must be integers, not '%s'", pyTypeName(y))
 		}
+		n := utf8.RuneCountInString(string(s))
 		if i < 0 {
-			i += len(r)
+			i += n
 		}
-		if i < 0 || i >= len(r) {
+		if i < 0 || i >= n {
 			return nil, fmt.Errorf("IndexError: string index out of range")
 		}
-		return starlark.String(string(r[i])), nil
+		var c rune
+		eachSliceRune(string(s), n, i, i+1, 1, func(r rune) { c = r })
+		return starlark.String(string(c)), nil
 	}
 	switch c := x.(type) {
 	case *starlark.Dict:
@@ -284,51 +292,81 @@ func starlarkIndex(x, y starlark.Value) (starlark.Value, error) {
 
 // x[lo:hi:step], with None for a missing part: a non-ASCII string sliced
 // by characters, else Starlark's slice.
-func pySliceBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+func pySliceBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 4 {
 		return nil, fmt.Errorf("%s: want 4 arguments", pySliceName)
 	}
 	x := args[0]
+	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
+		return runeSlice(thread, string(s), args[1], args[2], args[3])
+	}
 	sliceable, ok := x.(starlark.Sliceable)
 	if !ok {
 		return nil, fmt.Errorf("invalid slice operand %s", x.Type())
-	}
-	if s, ok := x.(starlark.String); ok && !isASCII(string(s)) {
-		sliceable = runeSeq([]rune(string(s)))
 	}
 	start, end, step, err := sliceIndices(args[1], args[2], args[3], sliceable.Len())
 	if err != nil {
 		return nil, err
 	}
+	if err := sliceCheck(thread, x, start, end, step); err != nil {
+		return nil, err
+	}
 	return sliceable.Slice(start, end, step), nil
 }
 
-// runeSeq is a string's characters, for slicing.
-type runeSeq []rune
-
-func (r runeSeq) Len() int { return len(r) }
-func (r runeSeq) Slice(start, end, step int) starlark.Value {
+// runeSlice is s[lo:hi:step] for a non-ASCII s, by characters (a bad
+// byte is one, and becomes U+FFFD), as a new string. It is checked at
+// its real size (#952 review r952e M4), and walks s rather than making
+// a []rune of it (4 bytes a character, which was not counted).
+func runeSlice(thread *starlark.Thread, s string, lo, hi, step starlark.Value) (starlark.Value, error) {
+	n := utf8.RuneCountInString(s)
+	start, end, st, err := sliceIndices(lo, hi, step, n)
+	if err != nil {
+		return nil, err
+	}
+	var size int
+	eachSliceRune(s, n, start, end, st, func(r rune) { size += utf8.RuneLen(r) })
+	if memOn(thread) {
+		if err := memCheck(thread, int64(size), func() string { return "a slice of a str" }); err != nil {
+			return nil, err
+		}
+	}
 	var b strings.Builder
-	if step == 1 {
-		return starlark.String(string(r[start:end]))
-	}
-	if step > 0 {
-		for i := start; i < end; i += step {
-			b.WriteRune(r[i])
-		}
-	} else {
-		for i := start; i > end; i += step {
-			b.WriteRune(r[i])
-		}
-	}
-	return starlark.String(b.String())
+	b.Grow(size)
+	eachSliceRune(s, n, start, end, st, func(r rune) { b.WriteRune(r) })
+	return starlark.String(b.String()), nil
 }
-func (r runeSeq) Index(i int) starlark.Value { return starlark.String(string(r[i])) }
-func (runeSeq) String() string               { return "runes" }
-func (runeSeq) Type() string                 { return "string" }
-func (runeSeq) Freeze()                      {}
-func (runeSeq) Truth() starlark.Bool         { return true }
-func (runeSeq) Hash() (uint32, error)        { return 0, fmt.Errorf("unhashable") }
+
+// eachSliceRune calls f with each character of s[start:end:step] (as
+// Slice takes them; n is s's character count), in order. A bad byte is
+// one character, utf8.RuneError, as []rune(s) has it.
+func eachSliceRune(s string, n, start, end, step int, f func(rune)) {
+	if step > 0 {
+		i := 0
+		for _, r := range s {
+			if i >= end {
+				return
+			}
+			if i >= start && (i-start)%step == 0 {
+				f(r)
+			}
+			i++
+		}
+		return
+	}
+	i := n
+	for j := len(s); j > 0; {
+		r, w := utf8.DecodeLastRuneInString(s[:j])
+		j -= w
+		i--
+		if i <= end {
+			return
+		}
+		if i <= start && (start-i)%(-step) == 0 {
+			f(r)
+		}
+	}
+}
 
 // sliceIndices are Python's (and Starlark's) slice indices of lo:hi:step
 // over n items, as Slice takes them.
@@ -419,9 +457,19 @@ func pyStrMethodBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starl
 			}
 		}
 	}
+	if memMethods[name] {
+		if err := memMethodCheck(thread, x, name, rest, len(kwargs)); err != nil {
+			return nil, err
+		}
+	}
 	method, err := getattr(x, name)
 	if err != nil {
 		return nil, err
+	}
+	if !pyStrMethods[name] {
+		// A method memMethods names, which takes no offsets.
+		r, err := starlark.Call(thread, method, rest, kwargs)
+		return memResult(thread, x, name, r), err
 	}
 	s, ok := x.(starlark.String)
 	if !ok || isASCII(string(s)) || len(kwargs) > 0 {
@@ -556,13 +604,18 @@ func pyExcError(err error) error {
 
 // x % y: Python's printf-style formatting for a string x; Starlark's %
 // (a number's remainder) for anything else.
-func pyPercentBuiltin(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+func pyPercentBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s: want 2 arguments", pyPercentName)
 	}
 	s, ok := args[0].(starlark.String)
 	if !ok {
 		return starlark.Binary(syntax.PERCENT, args[0], args[1])
+	}
+	if memOn(thread) {
+		if err := formatCheck(thread, "% formatting", string(s), '%', args[1]); err != nil {
+			return nil, err
+		}
 	}
 	out, err := pyPercent(string(s), args[1])
 	if err != nil {
@@ -915,7 +968,16 @@ func pyFormatBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 		}
 		return starlark.Call(thread, method, args[1:], kwargs)
 	}
-	f := &pyFormatter{pos: args[1:], kw: make(map[string]starlark.Value, len(kwargs))}
+	if memOn(thread) {
+		vals := append(starlark.Tuple(nil), args[1:]...)
+		for _, kv := range kwargs {
+			vals = append(vals, kv[1])
+		}
+		if err := formatCheck(thread, "str.format", string(s), '{', vals...); err != nil {
+			return nil, err
+		}
+	}
+	f := &pyFormatter{thread: thread, pos: args[1:], kw: make(map[string]starlark.Value, len(kwargs))}
 	for _, kv := range kwargs {
 		k, _ := starlark.AsString(kv[0])
 		f.kw[k] = kv[1]
@@ -929,6 +991,7 @@ func pyFormatBuiltin(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 
 // pyFormatter is str.format's state.
 type pyFormatter struct {
+	thread         *starlark.Thread
 	pos            starlark.Tuple
 	kw             map[string]starlark.Value
 	auto           int
@@ -1056,6 +1119,12 @@ func (f *pyFormatter) field(text string, depth int) (string, error) {
 		v = starlark.String(asciiOf(pyReprOf(v)))
 	default:
 		return "", fmt.Errorf("ValueError: Unknown conversion specifier %c", conv)
+	}
+	if w := specWidth(spec); w >= memSmall {
+		// "{:>800000000}" pads its field to that size (#929).
+		if err := memCheck(f.thread, sat(w+reprSize(v, 1<<62), 2), func() string { return fmt.Sprintf("str.format width or precision of %d", w) }); err != nil {
+			return "", err
+		}
 	}
 	return formatSpec(v, spec)
 }

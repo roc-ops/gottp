@@ -20,3 +20,25 @@ func TestFindGroupTagFallbackSkipsLiterals(t *testing.T) {
 		t.Errorf("findGroupTag(8) = %d, want 11", got)
 	}
 }
+
+// TestReadElementsTemplateAfterTag: a <template> after another tag is a
+// child template, as gottp's compiler reads it (parseRoot wraps a text
+// that doesn't start with its template tag), so its groups are numbered
+// as the compiled ones and placed (#952 review); one at the start is the
+// top template.
+func TestReadElementsTemplateAfterTag(t *testing.T) {
+	const g = "<template>\n<group name=\"i\">\ninterface {{ intf }}\n</group>\n</template>\n"
+	for text, want := range map[string]int{
+		g:                              0,
+		"<vars>\nx = 1\n</vars>\n" + g: 1,
+		"<macro>\ndef f(d):\n    return d\n</macro>\n" + g: 1,
+	} {
+		tree := readElements(text)
+		if tree == nil || tree.doubt || len(tree.top) != 1 {
+			t.Fatalf("%q: tree %+v", text, tree)
+		}
+		if got := tree.top[0].tmpl; got != want {
+			t.Errorf("%q: group in template %d, want %d", text, got, want)
+		}
+	}
+}

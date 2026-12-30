@@ -20,7 +20,7 @@ import (
 // exportCommands are the subcommands of gottp export.
 var exportCommands = []command{
 	{"export bundle", "[--library <dir>] --out <dir> [--namespace-base <base>] [--confirm-incompatible <module>@<date>]... [--raise <module>@<date>=<class>]... [--record] [--yang-dir <dir>] [--dry-run] <platform>...", "build, prove and write the schema bundle of each platform named, outside the library (a person step)", runExportBundle},
-	{"export ttp", "[--library <dir>] [--out <file>] <template-file> | <template> | <parser>", "write a copy of a template that Python TTP runs: every gottp-only column() check and yang= binding removed, with a warning on stderr for each; writes nothing in the library", runExportTTP},
+	{"export ttp", "[--library <dir>] [--out <file>] <template-file> | <template> | <parser>", "write a copy of a template that Python TTP runs: every gottp-only column() check and yang= binding removed, with a warning on stderr for each, and a warning for each part kept that Python TTP, which has no sandbox, runs as code or that touches the host (a <macro>, a python body that is more than name = value lines with literal values, a file, syslog or terminal returner, a file read, dns or rdns); writes nothing in the library", runExportTTP},
 }
 
 func runExport(ctx context.Context, e *env, args []string) error {

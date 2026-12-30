@@ -55,6 +55,10 @@ type Converter struct {
 	// flushing is set while Flush writes back the shared dicts, which may
 	// hold themselves; cyclic records that one did (see Flush).
 	flushing, cyclic bool
+	// tuples is how many tuples ToGo is inside of, which count toward
+	// ResultNest with the stack (a tuple can't hold itself). An int32,
+	// in the bools' padding, so a Converter is no bigger.
+	tuples int32
 	// orders, when set, gives each Go map's keys in order (the results'
 	// key order, #414, #410), and records the order of each map ToGo
 	// writes: the dict's.
@@ -273,6 +277,11 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 		return bool(val), nil
 	case starlark.Tuple:
 		// A tuple is a list in Python TTP's JSON results (#146).
+		if len(c.stack)+int(c.tuples) >= ResultNest {
+			return nil, resultNestError()
+		}
+		c.tuples++
+		defer func() { c.tuples-- }()
 		result := make([]interface{}, len(val))
 		for i, item := range val {
 			x, err := c.ToGo(item)
@@ -308,7 +317,7 @@ func (c *Converter) ToGo(v starlark.Value) (interface{}, error) {
 			}
 		}
 		if err := c.enter(val); err != nil {
-			if c.flushing && at >= 0 {
+			if c.flushing && at >= 0 && err == ErrCyclicResult {
 				// A shared dict that holds itself: its Go map holds itself
 				// too, as in Python (see Flush).
 				c.cyclic = true
@@ -399,8 +408,11 @@ func (c *Converter) Cyclic() bool { return c != nil && c.cyclic }
 func HoldsItself(v interface{}) bool { return holdsItself(v) }
 
 // enter pushes x, a dict or list ToGo converts, failing when ToGo is
-// already inside it: a value that holds itself.
+// already inside it, a value that holds itself, or is ResultNest deep.
 func (c *Converter) enter(x starlark.Value) error {
+	if len(c.stack)+int(c.tuples) >= ResultNest {
+		return resultNestError()
+	}
 	for _, y := range c.stack {
 		if y == x {
 			return ErrCyclicResult

@@ -92,8 +92,8 @@ func set(kv ...interface{}) func(map[string]interface{}) {
 var clusterCases = []clusterCase{
 	// #652: must statements are checked, on each data node: a false one
 	// is an error, with its error-message; one that reads a node the
-	// record doesn't hold is undecided, and a warning says it isn't
-	// checked.
+	// record doesn't hold (other than an optional leaf, #931) is
+	// undecided, and a warning says it isn't checked.
 	{name: "must true", edit: set("mx", 5.0)},
 	{name: "must false, with its error-message", edit: set("mx", 1.0),
 		errs: []string{`mx: Field 'mx' fails must ". > 2": mx must exceed 2`}},
@@ -102,9 +102,10 @@ var clusterCases = []clusterCase{
 		errs: []string{`mc: Field 'mc' fails must "lo <= hi"`}},
 	{name: "must on each leaf-list element", edit: set("mv", []interface{}{1.0, 0.0}),
 		errs: []string{`mv: Field 'mv' leaf-list element [1] fails must ". != 0"`}},
-	{name: "must reading a node the record lacks", edit: set("mn", "a"),
-		warns:          []string{`mn: Field 'mn' has must "../name = 'q'", which gottp can't decide here`},
-		yangsonInvalid: "the instance has no name, so the must is false; over a record another group may give it, so gottp warns that the must isn't checked"},
+	// #931: name is an optional leaf of the record, which holds all its
+	// data: absent, an empty node-set, so the must is false.
+	{name: "must reading an optional leaf the record lacks", edit: set("mn", "a"),
+		errs: []string{`mn: Field 'mn' fails must "../name = 'q'"`}},
 	{name: "must reading a present node, true", edit: set("mn", "a", "name", "q"), undecided: []string{"big", "eth", "up"}},
 	{name: "must reading a present node, false", edit: set("mn", "a", "name", "r"), undecided: []string{"big", "eth", "up"},
 		errs: []string{`mn: Field 'mn' fails must "../name = 'q'"`}},
@@ -489,6 +490,24 @@ func TestFeaturesSupported(t *testing.T) {
 	}
 }
 
+// yangsonHangs holds the cluster cases whose documents yangson 1.6.7
+// doesn't finish validating (TestYangsonOracle).
+var yangsonHangs = map[string]bool{
+	"absent np container":             true,
+	"np container from a grouping":    true,
+	"config false np container":       true,
+	"container with a true when":      true,
+	"uses with a true when":           true,
+	"active case's np container":      true,
+	"list under min-elements, absent": true,
+}
+
+// yangsonTimedOut reports whether the oracle's verdict line is a timeout
+// (yangson_oracle.py): no verdict, never an agreement.
+func yangsonTimedOut(line string) bool {
+	return strings.HasPrefix(line, "timeout:")
+}
+
 // TestYangsonOracle checks the cases' verdicts against yangson. Set
 // GOTTP_YANGSON_PYTHON to a Python with yangson (1.6.7) installed.
 func TestYangsonOracle(t *testing.T) {
@@ -519,6 +538,19 @@ func TestYangsonOracle(t *testing.T) {
 		t.Fatalf("yangson gave %d verdicts for %d cases:\n%s", len(lines), len(clusterCases), out)
 	}
 	for i, c := range clusterCases {
+		if yangsonTimedOut(lines[i]) {
+			// yangson 1.6.7 doesn't finish on the seven documents
+			// yangsonHangs names (absent np container, np container from
+			// a grouping, config false np container, container with a true
+			// when, uses with a true when, active case's np container,
+			// list under min-elements, absent), each in a fresh process
+			// too, on base as well; the oracle gives up on them. Any other
+			// timeout is a lost verdict.
+			if !yangsonHangs[c.name] {
+				t.Errorf("%s: no yangson verdict: %s", c.name, lines[i])
+			}
+			continue
+		}
 		if c.gottpOnly != "" {
 			continue
 		}
@@ -716,7 +748,14 @@ func TestEntryCountsYangsonOracle(t *testing.T) {
 		t.Fatalf("yangson oracle: %v\n%s", err, out)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("yangson gave %d verdicts for 4 documents:\n%s", len(lines), out)
+	}
 	for n := 1; n <= 4; n++ {
+		if yangsonTimedOut(lines[n-1]) {
+			t.Errorf("%d entries: no yangson verdict: %s", n, lines[n-1])
+			continue
+		}
 		if valid, want := lines[n-1] == "valid", n >= 2 && n <= 3; valid != want {
 			t.Errorf("%d entries: yangson says %s, want valid=%v", n, lines[n-1], want)
 		}

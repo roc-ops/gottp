@@ -63,6 +63,10 @@ type Runtime struct {
 	// yangPathKeys maps a bound group to its path variables that are the
 	// key of a list above its node (yang.Validator.PathVarPlan).
 	yangPathKeys map[*compiler.CompiledGroup]yang.PathKeys
+	// yangFormed holds, per record YANG validates with path values put
+	// back (by identity: the saved record, then its copy), the path it was
+	// saved at, for RecordOptions.PathOf (noteFormed).
+	yangFormed mapTable[[]yang.PathSeg]
 	// yangPathLits maps a bound group to its literal path segments at a
 	// single-key list's key, with their keys in the output (#740).
 	yangPathLits map[*compiler.CompiledGroup][]yang.PathLit
@@ -214,6 +218,11 @@ type Runtime struct {
 	// (#104, pythonMacroCall and pythonNotFound).
 	pythonMacros    map[string]bool
 	hasPythonMacros bool
+	// blockErr is the error of the first JavaScript <macro> block whose
+	// top-level code failed as it was registered (a limit, a thrown
+	// error, its 2 s): every parse, stream check and RunOutputs fails
+	// with it, so the block's macros aren't left out silently (#970).
+	blockErr error
 	// macroLimits are the template's macro limits (SetMacroLimits), and
 	// parseMacroLimits the parse's (ParseOptions.MacroLimits), unresolved
 	// (macro.ResolveLimits; see callLimits).
@@ -351,7 +360,7 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 	}
 
 	// Register macros from compiled template
-	for _, m := range compiled.Macros {
+	for i, m := range compiled.Macros {
 		if macro.IsPythonLanguage(m.Language) {
 			// No engine runs it: its macros' calls fail the parse.
 			rt.hasPythonMacros = true
@@ -371,9 +380,12 @@ func NewChildRuntime(compiled *compiler.CompiledTemplate, compileFns *RuntimeFun
 		} else {
 			err = rt.macroRegistry.RegisterMacro(m.Language, "", m.Source)
 		}
+		if err != nil && rt.blockErr == nil && (m.Language == "javascript" || m.Language == "js") {
+			rt.blockErr = fmt.Errorf("<macro language=%q> block %d of the template: its top-level code failed, so its macros can't run: %w", m.Language, i+1, err)
+		}
 		if err != nil {
-			// Log the error but don't fail - allow template to continue
-			// This matches Python TTP behavior where macro errors are handled gracefully
+			// A JavaScript block's error fails each parse (blockErr);
+			// another language's is left as it was.
 			// The macro simply won't be available if registration fails
 			// TODO: Consider adding a logger here for debugging
 			_ = err
@@ -693,8 +705,21 @@ type ParseOptions struct {
 	// YANGStrictListKeys makes a missing list key an error, not a warning
 	// (yang.Validator.StrictListKeys).
 	YANGStrictListKeys bool
-	EnableSourceMap    bool                              // Enable source map collection
-	Lookups            map[string]map[string]interface{} // Runtime lookup tables
+	EnableSourceMap    bool // Enable source map collection
+	// (The bools sit together so the struct packs: a parse allocates it.)
+	//
+	// ClearedInputs parses as Python TTP does after clear_input: the
+	// template's <input> tags and its groups' input= files give no data,
+	// and an input passed under a tag's name gets none of the tag's
+	// groups= or functions. A group's input= still picks the inputs that
+	// group parses.
+	ClearedInputs bool
+	// SourceMapDetail, with EnableSourceMap, also records each match's
+	// compiled group and dropped variables (SourceMap.Detail) and the matches no record took
+	// (SourceMap.Unused), for gottp's
+	// parser package (internal/smhook).
+	SourceMapDetail bool
+	Lookups         map[string]map[string]interface{} // Runtime lookup tables
 	// LookupKeyOrders is the written key order of Lookups tables, by
 	// name, where the caller loaded the table from text and knows it
 	// (the Python-style API's AddLookup): rlookup and gpvlookup take a
@@ -729,12 +754,6 @@ type ParseOptions struct {
 	// before its outputs run (PriorResults included): what a later parse
 	// passes as PriorResults.
 	FormedResults func(results interface{})
-	// ClearedInputs parses as Python TTP does after clear_input: the
-	// template's <input> tags and its groups' input= files give no data,
-	// and an input passed under a tag's name gets none of the tag's
-	// groups= or functions. A group's input= still picks the inputs that
-	// group parses.
-	ClearedInputs bool
 	// GlobalVars, when not nil, is the map the parse's record() and
 	// count(globvar=) write and its functions and macros read (TTP's
 	// _ttp_["global_vars"]) in place of a new one: the parses of a
@@ -781,11 +800,6 @@ type ParseOptions struct {
 	// after them), made by the first; the caller releases it. A parse
 	// without one makes its own.
 	Shared *ParseShared
-	// SourceMapDetail, with EnableSourceMap, also records each match's
-	// compiled group and dropped variables (SourceMap.Detail) and the matches no record took
-	// (SourceMap.Unused), for gottp's
-	// parser package (internal/smhook).
-	SourceMapDetail bool
 }
 
 // Parse executes the compiled template with given inputs and variables.
@@ -900,6 +914,9 @@ func (r *Runtime) ParseStream(
 	if err := r.staticStreamGate(); err != nil {
 		return err
 	}
+	if r.blockErr != nil {
+		return r.blockErr
+	}
 
 	// --- Setup: shared with Parse ---
 
@@ -1004,6 +1021,9 @@ func (r *Runtime) CheckStream(vars map[string]interface{}, options *ParseOptions
 	}
 	if err := r.staticStreamGate(); err != nil {
 		return err
+	}
+	if r.blockErr != nil {
+		return r.blockErr
 	}
 	run := r.beginParse()
 	vars = run.applyParseOptions(vars, options)
@@ -1175,7 +1195,7 @@ func (r *Runtime) validateYANG(jobs []yangJob) {
 		_, shaped := ls.shaped[j.group]
 		shaped = shaped || ls.underBound[j.group]
 		o := yang.RecordOptions{
-			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting}
+			Loc: j.loc, Incomplete: j.incomplete, Dynamic: dynPathVarRe.MatchString(j.group.Name), Counted: counted, Shaped: shaped, Secondary: j.secondary, NullKey: r.nullKeyMessage, PathVar: r.isPathVar, HeldPathValue: r.heldPathValue, PathKeys: r.yangPathKeys[j.group], PathOf: r.formedPath, PathLits: r.recordLits(j.group), DynamicKeys: r.dynKeys, DynamicKeyList: r.dynKeyList, LocateIn: r.locateIn, Nesting: j.nesting, Shared: r.sharedNode(j.group)}
 		r.checkOptions(&o, j.group)
 		res := r.yangValidator.ValidateRecordsWith(j.data, j.path, j.name, o)
 		if r.yangInput != "" && r.yangInputs > 1 {
@@ -1457,6 +1477,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 			return false, nil
 		}
 		fs.pathVals.note(m, taken)
+		fs.r.noteFormed(m, taken, parts)
 	}
 	yrec := m
 	merges := fs.yang && parts[len(parts)-1].formatter == "**"
@@ -1483,6 +1504,7 @@ func (fs *flatSaver) save(m map[string]interface{}, smr *smRecord) (bool, error)
 	if noteYANG {
 		if merges {
 			fs.pathVals.note(yrec, fs.pathVals.of(m))
+			fs.r.yangFormed.copyTo(m, yrec)
 		}
 		fs.noteYANG(yrec, smr)
 	}
@@ -2373,7 +2395,7 @@ func (r *Runtime) processFunctions(value interface{}, calls []*call.Call, bound 
 
 		// Only create kwargs map if function needs it (chain, a user macro function, or functions that use vars)
 		// This avoids unnecessary map creation and copying for most functions
-		needsKwargs := funcName == "equal" || funcName == "notequal" || funcName == "macro" || funcName == "lookup" || funcName == "gpvlookup" || funcName == "rlookup" || funcName == "let" || funcName == "record" || funcName == "set" || funcName == "replaceall" || funcName == "resuball" || funcName == "unrange" || hasKeywordArgs
+		needsKwargs := matchCallGetsKwargs(funcName, c)
 		if needsKwargs {
 			if !needsVars {
 				kwargs = make(map[string]interface{}, len(vars)+len(keywordArgs)+3) // Pre-allocate with capacity
@@ -2962,6 +2984,19 @@ func (r *Runtime) extractMatchTTP(match []string, compiledPattern *pattern.Compi
 // (#338), where TTP never sets the variable.
 func setExtensionLine(cp *pattern.CompiledPattern) bool {
 	return cp.SetMatchLine == "" && !cp.UnconditionalSet
+}
+
+// matchCallGetsKwargs reports whether the match function name, called as
+// c, gets the keyword map, which carries the datum's vars
+// (kwargs["_datum_vars"]): the functions that read the vars, by name, and
+// any call with keyword arguments. The YANG must check reads it too
+// (customMatchWrites).
+func matchCallGetsKwargs(name string, c *call.Call) bool {
+	switch name {
+	case "equal", "notequal", "macro", "lookup", "gpvlookup", "rlookup", "let", "record", "set", "replaceall", "resuball", "unrange":
+		return true
+	}
+	return len(c.Kwargs) > 0
 }
 
 // matchFuncOverridden reports whether a parse or compile option replaces

@@ -248,10 +248,11 @@ interface {{ intf }}
 }
 
 // TestJavaScriptMacroBlockRedeclares: a block whose top-level let repeats
-// an earlier block's is skipped, as a block that fails to load is, rather
-// than fail every call: its macro is not found, and the data is kept.
+// an earlier block's fails to load, and the parse fails with its
+// SyntaxError, naming the block, rather than run without its macro
+// (PR #997 round 7).
 func TestJavaScriptMacroBlockRedeclares(t *testing.T) {
-	got := parseJSON(t, `
+	ct := compileT(t, `
 <macro language="js">
 let n = 1;
 function a(d) { d.a = n; return d; }
@@ -263,10 +264,10 @@ function b(d) { d.b = n; return d; }
 <group name="g" macro="a, b">
 interface {{ intf }}
 </group>
-`, "interface Gi1\n")
-	want := `[{"g":{"a":1,"intf":"Gi1"}}]`
-	if got != want {
-		t.Errorf("got %s, want %s", got, want)
+`, nil)
+	_, err := ct.Parse(gottp.Inputs{"Default_Input": "interface Gi1\n"}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), `<macro language="js"> block 2 of the template`) || !strings.Contains(err.Error(), "Identifier 'n' has already been declared") {
+		t.Errorf("error %v, want block 2's SyntaxError", err)
 	}
 }
 

@@ -251,7 +251,10 @@ were.
   per input, in the engine's order (the `input=` names in group order,
   then the rest sorted by name).
 * **Source maps** are per input: every tab gets its matched and unmatched
-  marks, and a red count of its unmatched lines. Hovering or clicking an
+  marks, and a red count of its unmatched lines (all of them, as the red
+  gutter marks show). With a library open, the count's tooltip says how
+  many of them gate 1 fails, which Problems lists, and how many Notes
+  lists (#906). Hovering or clicking an
   output value shows the tab of the input it came from; Problems rows and
   marker links open the input's tab.
 * **Samples** (#585): an input is one command or source, and it can hold
@@ -359,13 +362,17 @@ by its colour (`blocks` and `KIND_BLOCKS` in `js/problems.js`, #867).
   findings (with Accept… and Anonymize…), the verdict's schema note and
   input lines no group matched. With a library open, a line gate 1's
   `unmatched-line` rule fails is listed once, as that failure in Problems,
-  and a line gate 1 didn't fail stays a note (#886). Its badge is
+  and a line gate 1 didn't fail stays a note (#886); the Notes count of
+  unmatched lines adds how many more Problems lists (#906). Its badge is
   neutral. A verdict that passes with gate 1 warnings says so: "Gate 1 and
   gate 2 pass on edge-1, 2 notes". The Library panel's verdict splits its
   rows by the same rule (#885): the failures, then gate 1's warnings under
   **Notes**, never as warning rows.
 
-Each row is the same in either tab. Click a row to go to the output value, the input line or
+Each row is the same in either tab. A row's input is named as the Input
+pane names it: a single-command library parser's one input is the shown
+sample (`core-1 3`), as the Library panel's rows name it, not the engine's
+`Default_Input` (#905). Click a row to go to the output value, the input line or
 the template line; with several inputs, its chip opens its input. In JSON and YAML, each YANG problem and each difference
 from the approved output has a wavy marker on its output value; a YANG
 marker's hover links to the input line it came from. Table and CSV have no

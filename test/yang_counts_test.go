@@ -342,7 +342,15 @@ interface {{ name }} {{ dev }}
 		t.Fatalf("yangson oracle: %v\n%s", err, out)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != len(cases) {
+		t.Fatalf("yangson gave %d verdicts for %d cases:\n%s", len(lines), len(cases), out)
+	}
 	for i, tc := range cases {
+		if strings.HasPrefix(lines[i], "timeout:") {
+			// No verdict, never an agreement (yangson_oracle.py).
+			t.Errorf("%s: no yangson verdict: %s", tc.name, lines[i])
+			continue
+		}
 		if valid := lines[i] == "valid"; valid != tc.wantValid {
 			t.Errorf("%s: yangson says %s, want valid=%v", tc.name, lines[i], tc.wantValid)
 		}

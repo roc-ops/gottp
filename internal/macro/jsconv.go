@@ -127,7 +127,21 @@ func (c *jsConverter) toGo(v goja.Value, writeRoot bool) (interface{}, error) {
 	if !ok {
 		return jsExported(v.Export()), nil
 	}
-	switch obj.ClassName() {
+	// goja's Export walks the values of an Error, a RegExp, the arguments
+	// object or any other object it exports as a map or a list in Go's
+	// recursion, with no bound: those go through toGo too, as an Object
+	// or an Array, so a deep one fails with ResultNest's RecursionError
+	// rather than crashing the host (PR #997 round 2).
+	class := obj.ClassName()
+	if class != "Array" && class != "Object" {
+		switch {
+		case class == "Arguments":
+			class = "Array"
+		case obj.ExportType() == jsExportMapType:
+			class = "Object"
+		}
+	}
+	switch class {
 	case "Array":
 		if err := c.enter(obj); err != nil {
 			return nil, err
@@ -197,9 +211,12 @@ func (c *jsConverter) flush() error {
 	return nil
 }
 
-// enter pushes obj, failing when toGo is already inside it: a value that
-// holds itself, which a result can't (#396).
+// enter pushes obj, failing when toGo is already inside it, a value that
+// holds itself, which a result can't (#396), or is ResultNest deep.
 func (c *jsConverter) enter(obj *goja.Object) error {
+	if len(c.stack) >= ResultNest {
+		return resultNestError()
+	}
 	for _, o := range c.stack {
 		if o == obj {
 			return ErrCyclicResult
@@ -210,6 +227,9 @@ func (c *jsConverter) enter(obj *goja.Object) error {
 }
 
 func (c *jsConverter) leave() { c.stack = c.stack[:len(c.stack)-1] }
+
+// jsExportMapType is the type goja exports a plain object as.
+var jsExportMapType = reflect.TypeOf(map[string]interface{}(nil))
 
 // jsExported is a value goja exported, as a macro's result: a map with
 // keys that aren't strings gets string keys.

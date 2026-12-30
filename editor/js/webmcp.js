@@ -667,7 +667,12 @@
                     // (The draft is written for the allowlist check_template
                     // checks it against, the engine's latest: under version
                     // 6, notequal() for a header cell, #889.)
-                    const template = GC.heuristicTemplate(s.src.samples, { explain: true, allowlistVersion: await allowlistOf(page.engine) });
+                    // (Through heuristicCandidate, as the Generate panel:
+                    // the key=value readings of #984 only where they change
+                    // no gate 1 verdict on the samples, review r985d S2.
+                    // check_template checks as a model's template, with no
+                    // rows in doubt, so neither build's are needed there.)
+                    const template = (await GC.heuristicCandidate(page.engine, s.src.check, s.src.samples, { explain: true, allowlistVersion: await allowlistOf(page.engine) })).template;
                     const t = await guard.checkText(template, 'template', snap);
                     if (!t.ok) return blockedResult(page, t, shown);
                     return { template, notes: docNotes(template) };

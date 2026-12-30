@@ -26,7 +26,7 @@ func exportTTP(t *testing.T, tmpl string) (string, []parser.TTPExportWarning) {
 		t.Fatalf("ExportTTP of the export: %v\n%s", err, out)
 	}
 	ws2 = slices.DeleteFunc(ws2, func(w parser.TTPExportWarning) bool {
-		return w.Kind == parser.TTPExportExtend || w.Kind == parser.TTPExportColumnInVars
+		return w.Kind == parser.TTPExportExtend || w.Kind == parser.TTPExportColumnInVars || slices.Contains(parser.TTPExportHostKinds, w.Kind)
 	})
 	if string(again) != string(out) || len(ws2) != 0 {
 		t.Fatalf("ExportTTP isn't idempotent:\nfirst:\n%s\nsecond:\n%s\nwarnings %v", out, again, ws2)
@@ -171,7 +171,8 @@ func TestExportTTPNoOp(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ws := exportTTP(t, in)
-			if got != in || len(ws) != 0 {
+			// A macro's warning (#930) is TestExportTTPHostAccess's.
+			if got != in || len(withoutHost(ws)) != 0 {
 				t.Fatalf("changed:\n%q\nto\n%q\nwarnings %v", in, got, ws)
 			}
 		})
@@ -335,7 +336,8 @@ func TestExportTTPSideEffectTemplates(t *testing.T) {
 			if got != exported+tail {
 				t.Fatalf("got\n%s\nwant\n%s", got, exported+tail)
 			}
-			if len(ws) != 1 || ws[0].Kind != "column" {
+			// And what Python TTP does on the host (#930).
+			if c := withoutHost(ws); len(c) != 1 || c[0].Kind != "column" || len(ws) < 2 {
 				t.Fatalf("warnings %v", ws)
 			}
 		})
@@ -352,7 +354,7 @@ func TestExportTTPExtend(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 	var lines []string
-	for _, w := range ws {
+	for _, w := range withoutHost(ws) {
 		lines = append(lines, w.Kind+" "+w.Name+" "+strings.Fields(w.String())[2])
 	}
 	wantWs := []string{"extend /nonexistent-dir/base.ttp 1:", "column a 3:", "extend /nonexistent-dir/inner.ttp 4:"}
@@ -363,6 +365,7 @@ func TestExportTTPExtend(t *testing.T) {
 	// stays, since the extended template is not checked.
 	only := "<extend template=\"/nonexistent-dir/base.ttp\"/>\n"
 	got, ws = exportTTP(t, only)
+	ws = withoutHost(ws)
 	if got != only || len(ws) != 1 || ws[0].Kind != parser.TTPExportExtend {
 		t.Fatalf("got %q, warnings %v", got, ws)
 	}
@@ -394,6 +397,7 @@ func TestExportTTPExtendChainRefused(t *testing.T) {
 	// No chain(): exported, with the <extend> warning.
 	const none = "<vars>v = \"upper\"</vars>\n<extend template=\"/nonexistent-dir/base.ttp\"/>\n<group name=\"t\">\n{{ a | upper }} {{ b | column(\"B\") }}\n</group>\n"
 	got, ws := exportTTP(t, none)
+	ws = withoutHost(ws)
 	if got != strings.Replace(none, ` | column("B")`, "", 1) || len(ws) != 2 || ws[0].Kind != "extend" || ws[1].Kind != "column" {
 		t.Fatalf("got\n%s\nwarnings %v", got, ws)
 	}
@@ -628,6 +632,65 @@ func TestExportTTPColumnInVarsDuplicate(t *testing.T) {
 			"<vars>\nk = \"upper\"\nif True:\n    k = \"column('A')\"\n</vars>\n" + group,
 			[]want{{4, []string{"column('A')"}}},
 		},
+		// Layouts where no definition line gives the value with the
+		// others renamed, or where the live definition isn't a line that
+		// reads like one: the warning is on the statement that last sets
+		// the name when gottp runs the body (#907).
+		"redefined from itself": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		"redefined from itself, then kept": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nk = k\nw = \"lower\"\n</vars>\n" + group,
+			[]want{{4, []string{"upper", "column('A')"}}},
+		},
+		"a later call": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nw = len(k)\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		"kept from an earlier one": {
+			"<vars>\nk = \"column('A')\"\nk = k\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"an augmented assignment": {
+			"<vars>\nk = \"upper\"\nk += \" | column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		"an if on one line": {
+			"<vars>\nk = \"upper\"\nif True: k = \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"after a semicolon": {
+			"<vars>\nk = \"upper\"\nw = 1; k = \"column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"column('A')"}}},
+		},
+		"in CDATA, redefined from itself": {
+			"<vars>\n<![CDATA[\nk = \"upper\"\nk = k + \" | column('A')\"\n]]>\n</vars>\n" + group,
+			[]want{{4, []string{"upper", "column('A')"}}},
+		},
+		"load python, an augmented assignment": {
+			"<vars load=\"python\">\nk = \"upper\"\nk += \" | column('A')\"\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		// A later statement gottp doesn't run may set any name (a
+		// call), so running the body can't tell which statement set it
+		// last, and with the other lines renamed, none gives the value:
+		// the warning, still given, is on the last line that reads like a
+		// definition (#907).
+		"a later call: the last such line": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nprint(k)\n</vars>\n" + group,
+			[]want{{3, []string{"upper", "column('A')"}}},
+		},
+		// There, a += is no line that reads like a definition: the
+		// warning is on the one that does.
+		"a later call, an augmented assignment": {
+			"<vars>\nk = \"upper\"\nk += \" | column('A')\"\nprint(k)\n</vars>\n" + group,
+			[]want{{2, []string{"upper", "column('A')"}}},
+		},
+		"a later call, kept: the last such line": {
+			"<vars>\nk = \"upper\"\nk = k + \" | column('A')\"\nk = k\nprint(k)\n</vars>\n" + group,
+			[]want{{4, []string{"upper", "column('A')"}}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ws := exportTTP(t, tc.in)
@@ -644,6 +707,41 @@ func TestExportTTPColumnInVarsDuplicate(t *testing.T) {
 				if w.Kind != parser.TTPExportColumnInVars || w.Name != "k" || w.Line != tc.want[i].line || !reflect.DeepEqual(w.Values, tc.want[i].values) {
 					t.Fatalf("warning %d: %+v %q, want %+v", i, w, w.Values, tc.want[i])
 				}
+			}
+		})
+	}
+}
+
+// The column-in-vars warning's line counts the lines before a <vars>
+// body the way the line of the statement in it is counted, and as the
+// export's other warnings count lines: by "\n" (#953). A body whose
+// lines end in a lone "\r" is one line there, as the whole template is;
+// one with CRLF or LF endings has the statement's own line.
+func TestExportTTPColumnInVarsLineEnds(t *testing.T) {
+	group := "<group name=\"g\">\n{{ a }} {{ b }}\n</group>\n"
+	for name, tc := range map[string]struct {
+		in   string
+		line int
+	}{
+		"LF":      {"<x/>\n<vars>\nk = 'y'\nk += \" | column('A')\"\n</vars>\n" + group, 4},
+		"CRLF":    {"<x/>\r\n<vars>\r\nk = 'y'\r\nk += \" | column('A')\"\r\n</vars>\r\n" + strings.ReplaceAll(group, "\n", "\r\n"), 4},
+		"lone CR": {"<vars>\rk = 'y'\rk += \" | column('A')\"\r</vars>\n" + group, 1},
+		// Lone CRs in the body, after LF lines above it: the "\n" lines.
+		"lone CR after LF lines": {"<x/>\n\n<vars>\rk = 'y'\rk += \" | column('A')\"\r</vars>\n" + group, 3},
+		// A mix: the statement after a lone CR is on the line the "\n"s
+		// before it give.
+		"lone CR inside LF lines": {"<vars>\nk = 'y'\rw = 1\nk += \" | column('A')\"\n</vars>\n" + group, 3},
+		// The same in CDATA.
+		"lone CR in CDATA": {"<vars><![CDATA[\rk = 'y'\rk += \" | column('A')\"\r]]></vars>\n" + group, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, ws := exportTTP(t, tc.in)
+			if out != tc.in {
+				t.Fatalf("changed:\n%q", out)
+			}
+			ws = slices.DeleteFunc(ws, func(w parser.TTPExportWarning) bool { return w.Name != "k" })
+			if len(ws) != 1 || ws[0].Kind != parser.TTPExportColumnInVars || ws[0].Line != tc.line {
+				t.Fatalf("warnings %+v, want k at line %d", ws, tc.line)
 			}
 		})
 	}
@@ -670,6 +768,9 @@ func TestExportTTPColumnInVarsMalformed(t *testing.T) {
 		// (#888).
 		"a duplicate, unclosed tag": {"<x>\n<vars>\nk = \"upper\"\n" + body + "</vars>\n" + group, 4},
 		"<v> duplicate":             {"<x>\n<v>\nk = \"upper\"\n" + body + "</v>\n" + group, 4},
+		// The statement that last sets it, when the line that reads
+		// like a definition isn't it (#907).
+		"an augmented assignment": {"<x>\n<vars>\nk = \"\"\nk += \"column('A')\"\n</vars>\n" + group, 4},
 		// The first <vars> defines the name twice, never with the value:
 		// the next one's definition (#894 review).
 		"a later <vars>": {"<x>\n<vars>\nk = \"lower\"\nk = \"upper\"\n</vars>\n<vars>\nk = \"x\"\n" + body + "</vars>\n" + group, 8},

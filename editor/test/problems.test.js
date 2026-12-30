@@ -285,3 +285,8 @@ test('collectProblems lists the Generate panel\'s failures as errors at their sa
     assert.equal(P.problemLocation(got[0]), 'Edge 1 3');
     assert.equal(P.problemLocation(got[1]), 'template line 2');
 });
+
+test('an export warning is listed with its line, and one with no line (0) without "line 0"', () => {
+    assert.equal(P.exportWarningText({ line: 4, message: 'kept' }), 'line 4: kept');
+    assert.equal(P.exportWarningText({ line: 0, message: 'the template text can\'t be read as XML' }), 'the template text can\'t be read as XML');
+});

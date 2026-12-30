@@ -1,0 +1,73 @@
+# Weekly dependency updates into main. GitHub Actions updates come as one
+# grouped pull request; Go module updates as one pull request per module
+# updated, covering both go.mod files (see group-by below). Security updates
+# (Dependabot alerts) come as they're published, outside these groups, but
+# the ignores below apply to them too: no usable fix is lost, since every
+# version ignored needs Go 1.26.
+version: 2
+updates:
+  # The root module and the gottp command. cmd/gottp requires the gottp
+  # release it ships with; the release process changes that, not Dependabot.
+  - package-ecosystem: gomod
+    directories:
+      - "/"
+      - "/cmd/gottp"
+    schedule:
+      interval: weekly
+      day: monday
+    target-branch: main
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: github.com/roc-ops/gottp
+      # These versions need Go 1.26, which the root module (Go 1.24) and
+      # cmd/gottp (Go 1.25) don't require yet, so an update would raise
+      # their go version and the grouped pull request would fail CI. Remove
+      # these ignores once the root module moves to Go 1.26 (the owner's
+      # call). Updates that need Go 1.25 still come, and raise the root
+      # module's go version: that pull request shows it in go.mod.
+      - dependency-name: github.com/xuri/excelize/v2
+        versions: [">= 2.11.1"]
+      - dependency-name: golang.org/x/text
+        versions: [">= 0.42.0"]
+      - dependency-name: golang.org/x/crypto
+        versions: [">= 0.56.0"]
+      - dependency-name: golang.org/x/net
+        versions: [">= 0.59.0"]
+      - dependency-name: golang.org/x/sys
+        versions: [">= 0.48.0"]
+      - dependency-name: golang.org/x/sync
+        versions: [">= 0.23.0"]
+      - dependency-name: golang.org/x/oauth2
+        versions: [">= 0.37.0"]
+      - dependency-name: golang.org/x/time
+        versions: [">= 0.16.0"]
+      # Untagged: commits from these dates on need Go 1.26.
+      - dependency-name: github.com/dop251/goja
+        versions: [">= 0.0.0-20261010000000-000000000000"]
+      - dependency-name: github.com/google/pprof
+        versions: [">= 0.0.0-20261006000000-000000000000"]
+    # One pull request per module, bumped in the root and cmd/gottp at once:
+    # a pull request for the root alone would leave cmd/gottp's go.mod
+    # (which go install and test.yml's "Same dependencies" check build
+    # from) behind the release build, which uses go.work. Every module
+    # cmd/gottp links is in its go.mod, so it is bumped there too.
+    # group-by applies to version updates only.
+    groups:
+      go-modules:
+        group-by: dependency-name
+        patterns: ["*"]
+    commit-message:
+      prefix: "build(deps)"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    target-branch: main
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
