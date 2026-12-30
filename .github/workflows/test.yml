@@ -146,8 +146,16 @@ jobs:
       # The release builds with go.work; go install builds from
       # cmd/gottp/go.mod alone. Both must link the same module versions
       # (only gottp itself differs: this checkout, or the release required).
+      # A release pull request requires a version not yet tagged, which
+      # GOWORK=off can't fetch: the step is skipped with a notice, and
+      # .github/scripts/release-sum.sh checks go install on the commit to tag.
       - name: Same dependencies with and without go.work
         run: |
+          v="$(awk '$1 == "github.com/roc-ops/gottp" { print $2 }' go.mod)"
+          if [[ -z "$(git ls-remote --tags origin "refs/tags/$v")" ]]; then
+            echo "::notice file=cmd/gottp/go.mod::github.com/roc-ops/gottp $v isn't tagged yet (a release pull request): skipped; release-sum.sh checks go install"
+            exit 0
+          fi
           deps() { go version -m "$1" | awk '$1 == "dep" && $2 != "github.com/roc-ops/gottp" { print $2, $3 }'; }
           go build -trimpath -o "$RUNNER_TEMP/ws" .
           GOWORK=off go build -trimpath -o "$RUNNER_TEMP/off" .
