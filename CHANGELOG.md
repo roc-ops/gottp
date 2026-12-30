@@ -4,6 +4,10 @@ All notable changes to GoTTP are documented in this file. The format follows [Ke
 
 ## [Unreleased]
 
+## [v0.5.6] - 2026-12-30
+
+Untrusted templates are safer, with `generate-core/67`. `Sandbox` bounds the memory a parse may take (`MacroLimits.ParseAlloc`, 1 GiB by default), and JavaScript macros no longer end the host process on self-joining arrays, deep source, deep results or regular expressions goja can't match. `gottp export ttp` warns about what Python TTP runs as code. Release archives carry build provenance attestations, and the binaries are built with Go 1.26. ADR 0008 writes down what a library's format version promises. Generate leaves fewer silent wrong values in dash-ruled, `=`-ruled, `|`, key=value, tabbed and fixed-width tables, and YANG `must` checks read only values the output holds.
+
 ### Library format
 
 No change.
@@ -984,7 +988,8 @@ This release makes GoTTP's matching and results follow Python TTP 0.10.1 much mo
 - **Parent span bookkeeping.** Parent-to-match index lists are stored as `{lo, hi}` ranges, cutting allocations on the same input from 4.32M to 1.28M (−70%) and 426 MB to 164 MB (−62%).
 - **Dynamic path resolution.** The `{{ variable }}` regex is compiled once instead of on every call, and substitution no longer compiles a regex per placeholder. This affects every template with a named group.
 
-[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/roc-ops/gottp/compare/v0.5.6...HEAD
+[v0.5.6]: https://github.com/roc-ops/gottp/compare/v0.5.5...v0.5.6
 [v0.5.5]: https://github.com/roc-ops/gottp/compare/v0.5.4...v0.5.5
 [v0.5.4]: https://github.com/roc-ops/gottp/compare/v0.5.3...v0.5.4
 [v0.5.3]: https://github.com/roc-ops/gottp/compare/v0.5.2...v0.5.3
