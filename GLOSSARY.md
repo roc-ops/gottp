@@ -128,9 +128,25 @@ The structured record a self-validating parser emits when it fails: enough input
 A versioned collection of self-validating parsers, arranged by platform, then command; each software version's version list says which of a command's templates and schema revisions apply to it, and its parser is put together from them. Its version identity is its library digest; its format version names the folder format it follows, not the library's version.
 _Avoid_: repo, catalog, collection
 
+**Format version**:
+The number in a parser library that names the folder format it follows. A library that loads cleanly under a format version keeps loading, and keeps its meaning, in every later gottp that reads that version; the number rises only when that would stop being true.
+_Avoid_: library version (a library's version identity is its library digest), schema version
+
 **Library digest**:
 The fingerprint of a parser library's exact contents, and the library's only version identity: the same contents always give the same digest, and any change gives a new one.
 _Avoid_: library version, release, revision
+
+**Parser id**:
+The name of one self-validating parser inside a parser library: its platform, software version and command stem, each in its cleaned form. It stays the same while those three keep their names, whichever template or revision the software version uses.
+_Avoid_: parser path (for the name), parser name (a multi-input parser has a name of its own)
+
+**Parser address**:
+What names one parser from outside its library: the library's id and the parser id, and, to pin it to one exact state of the library, the library digest.
+_Avoid_: parser URL, parser reference
+
+**Command stem**:
+The name a command has in a parser library: its full keywords with abbreviations expanded, each argument value replaced by the name of its type, the keywords that change the output's shape kept and output filters dropped, in cleaned form. A multi-input parser's command stem is its name, cleaned.
+_Avoid_: command name, command key, slug
 
 **Platform**:
 The device operating-system family a self-validating parser is keyed to, such as Cisco IOS; the top level of a parser library.
