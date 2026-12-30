@@ -239,6 +239,7 @@ func (e *JavaScriptEngine) call(name string, data interface{}, ttp func(vm *goja
 	// finished call leaves, and the timers hold the VM as they did
 	// before, at no cost of their own (#952 review r952p M3).
 	defer stops.done()
+	stops.start()
 	// The parse's context stops the call too (#363).
 	if err := b.Err(); err != nil {
 		return nil, nil, fmt.Errorf("failed to call macro function %s: %w", name, err)

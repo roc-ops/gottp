@@ -253,10 +253,35 @@ var jsBuiltins struct {
 var jsTypes struct {
 	regexp, array reflect.Type
 	values        []int // arrayObject.values
-	rxSource      []int // regexpObject.source
+	// objCount is arrayObject.objCount (its items, not its holes), and
+	// sparse and items sparseArrayObject and its items (#959); nil where
+	// this goja's have other names.
+	objCount, items []int
+	sparse          reflect.Type
+	rxSource        []int // regexpObject.source
 	// plain is *baseObject, an ordinary object's (one JSON.parse
-	// makes), or nil if goja's has another name.
-	plain reflect.Type
+	// makes), or nil if goja's has another name, and propNames its own
+	// properties' names (nil where it has none of that name).
+	plain     reflect.Type
+	propNames []int
+	// ints and floats are the types of goja's numbers (jsValueBytes).
+	ints, floats reflect.Type
+	// arrayIter is goja's array iterator's, iterObj and iterIdx its
+	// array and the index of its next item (jsIterOf); nil where it has
+	// other names.
+	arrayIter        reflect.Type
+	iterObj, iterIdx []int
+	// typed is goja's typed array's, typedLen and typedElem its length
+	// and the bytes of an item (jsObjectBytes); nil where it has other
+	// names.
+	typed               reflect.Type
+	typedLen, typedElem []int
+	// prop is the type goja stores in an array's values for an index
+	// that is an accessor or isn't writable (its valueProperty), and
+	// propValue its value's field (jsPropValue); bigint a BigInt's
+	// (jsValueBytes). nil where goja has other ones.
+	prop, bigint reflect.Type
+	propValue    []int
 }
 
 func init() { jsBuiltinsPatched() }
@@ -290,14 +315,58 @@ func jsBuiltinsPatched() (ok bool) {
 	rxo := rx.ToObject(vm)
 	jsTypes.regexp = dyn(rxo.Get("0").ToObject(vm)).Type()
 	jsTypes.array = dyn(arr).Type()
+	jsTypes.ints, jsTypes.floats = reflect.TypeOf(vm.ToValue(1)), reflect.TypeOf(vm.ToValue(1.5))
+	if it, err := vm.RunString(`[][Symbol.iterator]()`); err == nil {
+		if t := dyn(it.ToObject(vm)).Type(); t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			obj, ok1 := t.Elem().FieldByName("obj")
+			idx, ok2 := t.Elem().FieldByName("nextIdx")
+			if ok1 && ok2 && obj.Type == reflect.TypeOf((*goja.Object)(nil)) && idx.Type.Kind() == reflect.Int64 {
+				jsTypes.arrayIter, jsTypes.iterObj, jsTypes.iterIdx = t, obj.Index, idx.Index
+			}
+		}
+	}
+	if ta, err := vm.RunString(`new Float64Array(2)`); err == nil {
+		if t := dyn(ta.ToObject(vm)).Type(); t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			n, ok1 := t.Elem().FieldByName("length")
+			e, ok2 := t.Elem().FieldByName("elemSize")
+			if ok1 && ok2 && n.Type.Kind() == reflect.Int && e.Type.Kind() == reflect.Int {
+				jsTypes.typed, jsTypes.typedLen, jsTypes.typedElem = t, n.Index, e.Index
+			}
+		}
+	}
 	if t := dyn(vm.NewObject()).Type(); t.Kind() == reflect.Pointer && t.String() == "*goja.baseObject" {
 		jsTypes.plain = t
+		if f, ok := t.Elem().FieldByName("propNames"); ok && f.Type.Kind() == reflect.Slice {
+			jsTypes.propNames = f.Index
+		}
 	}
 	vf, found := jsTypes.array.Elem().FieldByName("values")
 	if !found || vf.Type != reflect.TypeOf([]goja.Value(nil)) {
 		return false
 	}
 	jsTypes.values = vf.Index
+	if f, ok := jsTypes.array.Elem().FieldByName("objCount"); ok && f.Type.Kind() == reflect.Int {
+		jsTypes.objCount = f.Index
+	}
+	if p, err := vm.RunString(`var p = [0]; Object.defineProperty(p, 0, {get() { return 0; }}); p`); err == nil {
+		if vs, ok := jsDense(p.ToObject(vm)); ok && len(vs) == 1 && vs[0] != nil {
+			if t := reflect.TypeOf(vs[0]); t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+				if f, ok := t.Elem().FieldByName("value"); ok && f.Type == reflect.TypeOf((*goja.Value)(nil)).Elem() {
+					jsTypes.prop, jsTypes.propValue = t, f.Index
+				}
+			}
+		}
+	}
+	if b, err := vm.RunString(`10n`); err == nil {
+		jsTypes.bigint = reflect.TypeOf(b)
+	}
+	if sp, err := vm.RunString(`var s = []; s[100000000] = 1; s`); err == nil {
+		if t := dyn(sp.ToObject(vm)).Type(); t != jsTypes.array && t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			if f, ok := t.Elem().FieldByName("items"); ok && f.Type.Kind() == reflect.Slice {
+				jsTypes.sparse, jsTypes.items = t, f.Index
+			}
+		}
+	}
 	sf, found := jsTypes.regexp.Elem().FieldByName("source")
 	if !found || sf.Type != reflect.TypeOf((*goja.String)(nil)).Elem() {
 		return false
@@ -966,6 +1035,52 @@ func jsArrayValues(o *goja.Object) []goja.Value {
 	vs := impl.Elem().FieldByIndex(jsTypes.values)
 	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
 	return vs.Interface().([]goja.Value)
+}
+
+// jsDense is the items of o when goja keeps them in one slice (a plain
+// array that isn't sparse), and false for any other object (#959): as
+// goja stores them, so a hole is nil and an accessor or a non-writable
+// index goja's own record of it (jsPropValue), never to be exported.
+func jsDense(o *goja.Object) ([]goja.Value, bool) {
+	if jsTypes.array == nil || jsTypes.values == nil {
+		return nil, false
+	}
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	if impl.Type() != jsTypes.array {
+		return nil, false
+	}
+	vs := impl.Elem().FieldByIndex(jsTypes.values)
+	vs = reflect.NewAt(vs.Type(), unsafe.Pointer(vs.UnsafeAddr())).Elem()
+	return vs.Interface().([]goja.Value), true
+}
+
+// jsPropValue reports whether v, read from an array's values, is goja's
+// own record of an index that is an accessor or isn't writable (never
+// exported: its Export panics), and then the value it holds (nil for
+// an accessor's, whose getter makes one at each read) (#959 review
+// r1016j M-3).
+func jsPropValue(v goja.Value) (goja.Value, bool) {
+	if v == nil || jsTypes.prop == nil || reflect.TypeOf(v) != jsTypes.prop {
+		return nil, false
+	}
+	f := reflect.ValueOf(v).Elem().FieldByIndex(jsTypes.propValue)
+	f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
+	inner, _ := f.Interface().(goja.Value)
+	return inner, true
+}
+
+// jsArrayHas is how many items o, an array goja made, has (not its
+// holes), or -1 if this goja's arrays aren't what jsBuiltinsPatched
+// found (#959): read where goja keeps it, without a step per item.
+func jsArrayHas(o *goja.Object) int {
+	impl := reflect.ValueOf(o).Elem().Field(jsNativeFuncLayout().self).Elem()
+	switch t := impl.Type(); {
+	case t == jsTypes.array && jsTypes.objCount != nil:
+		return int(impl.Elem().FieldByIndex(jsTypes.objCount).Int())
+	case t == jsTypes.sparse && jsTypes.sparse != nil:
+		return impl.Elem().FieldByIndex(jsTypes.items).Len()
+	}
+	return -1
 }
 
 // jsRegExpOwnSource is the source o, one of goja's RegExps, was

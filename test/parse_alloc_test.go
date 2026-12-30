@@ -251,11 +251,9 @@ func TestParseAllocFlatPieces(t *testing.T) {
 // so 40 levels kept 4.2 times a 64 MiB budget and peaked at 7.4 times
 // (#952 review r952n M1), and an array of 4,096 nulls inside itself
 // reached 780 MB on a 64 MiB budget (#952 review r952o M2: each level's
-// slots and overhead went uncounted). What the script keeps stays within the budget
-// and an eighth, and failing, the peak within a quarter over it (most
-// rows peak within an eighth; the arrays inside each other are made by
-// slice and push, which the join doesn't see); a nesting that fits gives
-// its text.
+// slots and overhead went uncounted). What the script keeps, and
+// failing, the heap's peak, stay within the budget and an eighth; a
+// nesting that fits gives its text.
 func TestParseAllocJoinNested(t *testing.T) {
 	if raceEnabled {
 		t.Skip("large values; runs without -race")
@@ -289,7 +287,9 @@ func TestParseAllocJoinNested(t *testing.T) {
 			if max := budget + budget/8; kept > max {
 				t.Errorf("the heap kept %d MiB, past %d MiB", kept>>20, max>>20)
 			}
-			if max := budget + budget/4; grew > max {
+			// The 40 arrays' setup (slice and push) peaked 1.17 to 1.21
+			// times the budget before its garbage was measured (#959).
+			if max := budget + budget/8; grew > max {
 				t.Errorf("the heap grew by %d MiB, past %d MiB", grew>>20, max>>20)
 			}
 		})
@@ -324,9 +324,9 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 	keep := func(n int, item string) string {
 		return fmt.Sprintf("var keep = 'x'.repeat(48 << 20); var e = %s; var a = new Array(%d).fill(e); data.n = a.join('').length + keep.length;", item, n)
 	}
-	// An array built by push is counted less than one built by fill
-	// (#959), so less of the margin is left for what is made between
-	// measures (#952 review r952t M-a: 1.14 to 1.15 times the budget).
+	// An array built by push isn't counted as it is built, one built by
+	// fill is: what the push loop makes is measured as garbage instead
+	// (#959; #952 review r952t M-a: 1.14 to 1.15 times the budget).
 	keepPush := func(n int, item string) string {
 		return fmt.Sprintf("var keep = 'x'.repeat(48 << 20); var e = %s; var a = []; for (var i = 0; i < %d; i++) a.push(e); data.n = a.join('').length + keep.length;", item, n)
 	}
@@ -431,6 +431,15 @@ func TestParseAllocJoinWithinEighth(t *testing.T) {
 		{"toString making an object literal, 48 MiB kept", 64 << 20, keep(65536, obj), true, 0},
 		{"pushed, toString making an array literal, 48 MiB kept", 64 << 20, keepPush(65536, arr), true, 0},
 		{"pushed, toString making repeat(1e4), 48 MiB kept", 64 << 20, keepPush(65536, rep), true, 0},
+		// A script's own push loop, and goja's own slice (about 200
+		// bytes an item allocated, 16 kept), make garbage no count sees:
+		// numbers pushed beside 48 MiB kept reached 1.17 times the
+		// budget, a push loop then a join of another array 1.22 times,
+		// and 40 slices of 65,536 items, joined or not, 1.17 to 1.21
+		// times; the checks now give it to Junk (#959).
+		{"pushed numbers, 48 MiB kept", 64 << 20, keepPush(65536, "1.5"), true, 0},
+		{"pushed numbers, then another array joined, 48 MiB kept", 64 << 20, "var keep = 'x'.repeat(48 << 20); var p = []; for (var i = 0; i < 65536; i++) p.push(1.5); var a = new Array(65536).fill(1.5); data.n = a.join('').length + keep.length + p.length;", true, 0},
+		{"40 slices of 65,536 items kept", 64 << 20, "var s = 'x'.repeat(100), b = new Array(65536).fill(s), cur = 'end'; for (var k = 0; k < 40; k++) { var n = b.slice(); n.push(cur); cur = n; } data.n = cur.length;", true, 0},
 		{"objects that fit, 200 levels", 64 << 20, "var e = {toString: function () { return ''; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 200 ? a.join('') : ''; }}); data.n = a.join('').length;", true, 0},
 		{"objects that fit, 20 levels", 64 << 20, "var e = {toString: function () { return 'ab'; }}; var a = new Array(4096).fill(e), c = 0; a.push({toString: function () { return c++ < 20 ? a.join('') : ''; }}); data.n = a.join('').length;", true, 0},
 		{"toString making ten 10,000-element literals, 64 MiB of nodes held", 64 << 20, pushed(327, huge), true, 64},
