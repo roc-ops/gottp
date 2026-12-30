@@ -41,12 +41,12 @@ jobs:
     env:
       GOWORK: ${{ matrix.gowork }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The standard library is checked at this Go version: the one
       # release.yml builds the binaries with. (govulncheck can't load these
       # modules' packages with Go 1.27: their go.mod files say 1.24 and 1.25.)
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26"
           check-latest: true
